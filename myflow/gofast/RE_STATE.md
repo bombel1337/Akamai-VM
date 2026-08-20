@@ -3777,3 +3777,49 @@ orchestrates). So live dvc/ajr ground truth needs the wred-style flow, not a bar
 
 Everything is committed; the working `gofast bridge` clears today. The offline generator's whole remaining gap is
 these two bytecode producers.
+
+---
+
+## Session 13 cont.14 — runtime producer trace: ajr captured & ported; dvc needs CDP breakpoints
+
+Ran `jsrun/dvctrace.js` (wred `solve`, post:false, this delivery) with a prelude hooking
+`String.fromCharCode`, `String.prototype.charAt`, and `Array.prototype.join`.
+
+### ajr — 7 REAL producer values captured (this delivery), synthAjr corrected
+```
+idle  1,2901528,2,1450764,3,967176|-1|3,1,42,114,202
+idle  1,1360218,2,680109,3,453406|-1|2,1,31,103,213
+act   1,46012140024,2,23006070012,3,15337380008|17|17,1,70883,344,111
+act   1,42014180800,2,21007090400,4,10503545200|16|16,1,70855,340,109   (K=4)
+act   1,98601593112,2,49300796556,3,32867197704|33|33,1,75066,372,107
+act   1,10755277296,2,5377638648,3,3585092432|0|0,3,75814,514,92,-1       (N=0: 6-elem tail)
+```
+Confirmed + ported into `sensor/login.go synthAjr`:
+- V/2 and V/K are exact integer divisions (kept). K almost always 3, occasionally 4.
+- N repeats as tail[0]; **N tracks mc from just below** (fresh N=16,17,33 — NOT single-digit as I'd
+  assumed). Restored `n = mc - (1+rng)`.
+- **col3 ≈ ssts** confirmed again (fresh col3 ~70-76k matched this run's inflated ssts; fixture col3
+  ~3-13k matched its ssts). Kept `col3 = ssts - few hundred`.
+- **col4 ~325-515, col5 ~92-111** — fresh AND fixture agree; my old 215-265 / 60-80 were both too low
+  (mis-decoded fixture). Corrected.
+- idle: T0∈{2,3,4}, col3 ~23-42 (old 52-59 wrong), col4 ~103-212, col5 ~202-291. Corrected.
+- `go test ./sensor -run Ajr` green.
+
+### dvc — producer is NOT reachable by prototype hooks
+- The string decoder builds every string **one char at a time** (the 238-entry "string table" is ALL
+  length-1 strings) and concatenates with `+=`. Field names never pass through `fromCharCode` whole.
+- The `dvc` 20-char prefix is assembled by **bracket-indexing a 25-char alphabet** (`ALPHA[idx]`) — the
+  `charAt` hook caught ZERO (alphabet never accessed via charAt), and no 25-char alphabet appears in the
+  fromCharCode table. **Bracket access on a string primitive is uninterceptable via prototypes.**
+- => dvc cannot be traced with the wred prelude-hook path. It needs a **CDP breakpoint / VM step trace**
+  on the producer function (ghostwire `gw_vm`/`gw_hook` with a real debugger), OR offline hash-matching
+  of the committed fixture's dvc prefixes against its device-block fields (alphabet order + hash unknown,
+  so this is cryptanalysis, not a lookup).
+
+### NEXT SESSION — dvc, two tracks
+1. **CDP breakpoint trace** (preferred): attach ghostwire real-Chrome, let telemetry build (no POST
+   needed — dvc is produced during collection), set a breakpoint where the 20-char prefix is assembled,
+   read the alphabet string + the 20 indices + their hash input. Prototype hooks proven insufficient.
+2. **Offline hash-match** (free, no browser): fixture fx0-7 have real dvc + full device grids. Positions
+   0,2,4,6,7 are device-stable across posts; the rest are post-varying ⇒ dvc = encode(deviceHash ⊕
+   postState). Test candidate primitives (djb2/murmur from signals.go) → base-25 encode → match prefix.

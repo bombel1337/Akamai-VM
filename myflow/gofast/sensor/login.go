@@ -805,25 +805,36 @@ func synthAjr(rng *rand.Rand, postIdx, mc, ssts int) string {
 	pairs := fmt.Sprintf("1,%d,2,%d,%d,%d", iv, iv/2, k, iv/k)
 
 	if postIdx <= 1 {
-		// idle: N is -1, tail = [2,1,~55,~200,~255]. Captured (hook, sandbox): [2,1,57,253,236] and
-		// [2,1,54,145,275] — tail[0]=2, col3 ~55 (NOT ~30), col4 145-253, col5 236-275.
-		return pairs + fmt.Sprintf("|-1|2,1,%d,%d,%d",
-			52+rng.Intn(8), 140+rng.Intn(120), 230+rng.Intn(50))
+		// idle: N is -1, tail = [T0,1,col3,col4,col5]. Direct producer capture (wred solve, THIS delivery)
+		// plus the cleared fixture agree on the magnitudes:
+		//   [3,1,42,114,202] [2,1,31,103,213]  (fresh)   [4,1,37,212,288] [2,1,23,144,291]  (fixture)
+		// => T0 in {2,3,4}; col3 ~23-42 (NOT ~55 — the old reading was from an inflated-clock sandbox);
+		//    col4 ~103-212; col5 ~202-291. Ranges span both sources.
+		return pairs + fmt.Sprintf("|-1|%d,1,%d,%d,%d",
+			2+rng.Intn(3), 22+rng.Intn(22), 100+rng.Intn(120), 200+rng.Intn(95))
 	}
-	// active: N is a small ajax-request count (captured 3/5/8 — NOT mc), tail = [N,1,COL3,~240,~70].
+	// active: tail = [N,1,COL3,COL4,COL5], with N repeated as tail[0].
 	//
-	// ★ COL3 ≈ ssts. It is the session ELAPSED TIME, not a constant: fixture col3 3241/3369/12581 tracks
-	// ssts 3337/3714/12943 (col3 = ssts minus a few hundred ms). An earlier "~67100" reading came from a
-	// sandbox capture whose clock was inflated — its ssts was ~67000 too. gofast emitted a disconnected
-	// random col3, so ajr was INCONSISTENT with the post's own ssts, which is the check the cross-post
-	// diagnostic implicated (a real ajr — always ssts-consistent — clears; ours did not).
-	n := 3 + rng.Intn(7) // captured ajax counts were single digit, not mc-derived
+	// ★ N tracks mc from just below it. Fixture N/mc: 14/15, 21/24, 49/54; the fresh producer capture on
+	// this delivery gave N = 16,17,33 — well above the "single digit" I had assumed, and consistent with
+	// the mc-derived reading. So N = mc minus a few, not a fixed 3-9.
+	//
+	// ★ COL3 ≈ ssts (session ELAPSED TIME). Fixture col3 3241/3369/12581 tracks ssts 3337/3714/12943; the
+	// fresh capture's col3 ~70883/75066 matched its own inflated ssts. Keep col3 = ssts minus a few hundred.
+	//
+	// ★ COL4/COL5 magnitudes: fresh [344,111][340,109][372,107][514,92] AND fixture [325,103][344,111]
+	// [512,92] agree — col4 ~325-515, col5 ~92-111. My earlier 215-265 / 60-80 were both too low (from a
+	// mis-decoded fixture) and are corrected here.
+	n := mc - (1 + rng.Intn(4))
+	if n < 0 {
+		n = rng.Intn(4)
+	}
 	col3 := ssts - (80 + rng.Intn(320))
 	if col3 < 1 {
 		col3 = ssts
 	}
 	return pairs + fmt.Sprintf("|%d|%d,1,%d,%d,%d",
-		n, n, col3, 215+rng.Intn(50), 60+rng.Intn(20))
+		n, n, col3, 320+rng.Intn(200), 90+rng.Intn(22))
 }
 
 // sessionConstants holds every value that must be identical on every post of a session.
