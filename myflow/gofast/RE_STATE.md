@@ -3637,3 +3637,48 @@ POST /cookies {session} ; POST /close {session} ; GET /healthz
 
 This is the honest working product today: gofast does not itself synthesise a clearing sensor, but it delivers a
 cleared session and a way to use it. dvc/ajr remain the open items for the pure offline path.
+
+### Session 13 cont.9 — VM-RE plan started; ★ problem collapses to EXACTLY 2 fields: dvc + ajr ★
+Wrote `VM_RE_PLAN.md` (build wre in Docker/WSL, reverse only grid fields, wred-sandbox-only). Extended the bisect
+harness to test the PLAINTEXT-PREFIX fields too (`ReEncodeWith` overrides f3/meta; PrefixF3/PayloadMeta readers),
+so f3 and meta — which ride outside the encrypted grid and the carrier method could not previously reach — are now
+verifiable.
+
+**Bisected f3 + meta live: BOTH CLEAR with our values substituted.** So neither is strictly checked; the current
+models (f3 = 2048 on post0 else 0; meta A,B,0,D,E,F with modelled B/F) are good enough. That leaves the ENTIRE
+remaining gap as **two confirmed fields: `dvc` (decoder-encoded device-verification token) and `ajr` V (VM-computed
+magnitude).** Everything else the bisect has now exonerated.
+
+Tooling: `wre` (the RE CLI with vm lift / sweep / wire forge / grade) building in a `rust:1.97` Docker container
+(cargo 1.97.1; the toolkit's oxc crates need >=1.95, so rust:1.90 failed). Docker Desktop started; WSL Ubuntu lacks
+passwordless sudo so the container route is used instead. Fallback stays gofast's own decompiler + wred eval.
+
+NEXT: reverse `ajr` V and `dvc` prefix — via `wre sweep`/`vm lift` once built, else wred `eval`/`applyFunc` on the
+live bmak realm. Each gated by `vendor bisect --fields <it>` flipping BREAKS -> CLEARS.
+
+### Session 13 cont.10 — wre BUILT; static string wall confirmed; dvc/ajr need a recorded run
+Built `wre` (the RE CLI) in a `rust:1.97` Docker container (needs cmake/ninja/clang for boringssl; 3m35s; 69MB
+linux binary at scratchpad/wre/target/release/wre, run via scratchpad/wre.sh). Verified: `wre 0.1.0`, `vm lift`,
+`deobf`, `mount`, `sweep`, `locate` all present.
+
+`wre deobf login_script.js` -> login_script.clean.js (537K->793K, 8622 rewrites, converged). BUT the field-name
+strings AND the dvc/ajr format separators (`|`, `+`, `/2`) are STILL decoder-hidden — they are produced by the
+script's string decoder at runtime, not literals, so static deobf cannot surface `dvc`/`ajr`/`get_telemetry` or
+their assembly. This is the same wall Sessions 4-5 hit.
+
+**The path through (toolkit's intended flow):** `wre capture` records a browser/sandbox run -> a call table; then
+`deobf`'s `apply-call-table`/`inline-index-tables` passes resolve the decoded strings; then the dvc/ajr producers
+are readable statically. `capture`/`mount` need an **akamai target manifest** (targets/akamai.toml) — only altcha
+and example ship. `targets/example.toml` is the template (pages/discovery/deobfuscate/live-signatures/wire/knobs/
+locate roles). Authoring it is the next concrete step and unlocks capture + mount + sweep + locate for akamai.
+
+Alternatively (dynamic, no manifest): `wred eval` already runs in the mounted realm — call `bmak.get_telemetry()`
+and read intermediate dvc/ajr state — but each eval re-solves (~1-2 min), so it is slow for iterative probing.
+
+**STATE:** offline generator is exactly 2 fields short (dvc, ajr); both producers are decoder-hidden and need a
+recorded run to read. wre is built and ready. Harness now covers f3/meta (they pass). The working `gofast bridge`
+remains the shipping product meanwhile.
+
+**NEXT:** author targets/akamai.toml from example.toml -> `wre capture` the login page (sandbox profile) -> re-deobf
+with the recording -> read the dvc and ajr producer functions -> port to sensor/login.go -> gate each with
+`vendor bisect --fields dvc` / `--fields ajr` flipping BREAKS->CLEARS.

@@ -139,6 +139,14 @@ func InvTransposeGrid(plain string, transposeSeed int) string {
 // vendor payloads (vendor_roundtrip_test.go), so a behavioural difference after ReEncode is caused by
 // the grid edit and nothing else.
 func ReEncode(original, newCanonical string, transposeSeed int) string {
+	return ReEncodeWith(original, newCanonical, transposeSeed, "", "")
+}
+
+// ReEncodeWith is ReEncode with optional overrides for the two PLAINTEXT-PREFIX fields the grid does
+// not contain: f3 (the prefix's 4th field) and meta. An empty override keeps the original. This is
+// what lets `vendor bisect` test f3 and meta — they ride outside the encrypted grid, so grid
+// substitution cannot reach them.
+func ReEncodeWith(original, newCanonical string, transposeSeed int, f3Override, metaOverride string) string {
 	m := prefixRe.FindString(original)
 	if m == "" {
 		return original
@@ -147,6 +155,41 @@ func ReEncode(original, newCanonical string, transposeSeed int) string {
 	if len(sec) < 3 {
 		return original
 	}
-	seed := atoiOr(strings.Split(strings.TrimSuffix(m, ";"), ";")[seedField], 0)
-	return m + encodeV3(sec[0], sec[1], seed, transpose(newCanonical, ":", transposeSeed))
+	prefixFields := strings.Split(strings.TrimSuffix(m, ";"), ";")
+	seed := atoiOr(prefixFields[seedField], 0)
+	if f3Override != "" && len(prefixFields) > 3 {
+		prefixFields[3] = f3Override
+	}
+	prefix := strings.Join(prefixFields, ";") + ";"
+	meta := sec[1]
+	if metaOverride != "" {
+		meta = metaOverride
+	}
+	return prefix + encodeV3(sec[0], meta, seed, transpose(newCanonical, ":", transposeSeed))
+}
+
+// PrefixF3 returns the f3 field (index 3) of a wire payload's prefix.
+func PrefixF3(payload string) string {
+	m := prefixRe.FindString(payload)
+	if m == "" {
+		return ""
+	}
+	f := strings.Split(strings.TrimSuffix(m, ";"), ";")
+	if len(f) > 3 {
+		return f[3]
+	}
+	return ""
+}
+
+// PayloadMeta returns the meta CSV (section field[1]) of a wire payload.
+func PayloadMeta(payload string) string {
+	m := prefixRe.FindString(payload)
+	if m == "" {
+		return ""
+	}
+	sec := strings.Split(payload[len(m):], ";")
+	if len(sec) < 2 {
+		return ""
+	}
+	return sec[1]
 }

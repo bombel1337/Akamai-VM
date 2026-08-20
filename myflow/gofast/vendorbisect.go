@@ -177,16 +177,22 @@ func vendorBisect(args []string) error {
 			}
 		}
 		ourGrids := make([]string, len(built))
+		ourPayloads := make([]string, len(built))
 		for i := range built {
 			rng := rand.New(rand.NewSource(anchor + int64(i)*7919))
 			wire := sensor.GenerateLoginSensor(cipherSeed, sd.Key, sd, sd.Ver, page, endpoint, ua,
 				"en-US,en;q=0.9", anchor+int64(i)*2500+1500, anchor, i, rng)
+			ourPayloads[i] = wire
 			dd := sensor.DecodeV3(wire)
 			if !dd.OK {
 				return fmt.Errorf("bisect %s: could not decode our own post %d", gname, i)
 			}
 			ourGrids[i] = sensor.InvTransposeGrid(dd.Plain, sd.Key)
 		}
+
+		// PREFIX pseudo-fields: f3 and meta live in the plaintext prefix, not the grid, so they are
+		// tested by overriding the re-encoded prefix rather than substituting a grid value.
+		prefixField := gname == "f3" || gname == "meta"
 
 		// rebuild the vendor's payloads with this group swapped for ours, INDEX FOR INDEX
 		var patched []string
@@ -198,6 +204,20 @@ func vendorBisect(args []string) error {
 				continue
 			}
 			vGrid := sensor.InvTransposeGrid(d.Plain, sd.Key)
+			if prefixField {
+				// keep the vendor's grid; swap only our f3 or meta from the matching post
+				var f3Ov, metaOv string
+				if i < len(ourPayloads) {
+					if gname == "f3" {
+						f3Ov = sensor.PrefixF3(ourPayloads[i])
+					} else {
+						metaOv = sensor.PayloadMeta(ourPayloads[i])
+					}
+				}
+				applied = []string{gname}
+				patched = append(patched, sensor.ReEncodeWith(vp, vGrid, sd.Key, f3Ov, metaOv))
+				continue
+			}
 			newGrid, app := sensor.ApplyGroup(vGrid, ourGrids[i], fields)
 			if len(app) > len(applied) {
 				applied = app
