@@ -3823,3 +3823,21 @@ Confirmed + ported into `sensor/login.go synthAjr`:
 2. **Offline hash-match** (free, no browser): fixture fx0-7 have real dvc + full device grids. Positions
    0,2,4,6,7 are device-stable across posts; the rest are post-varying ⇒ dvc = encode(deviceHash ⊕
    postState). Test candidate primitives (djb2/murmur from signals.go) → base-25 encode → match prefix.
+
+### dvc — OFFLINE structure crack (fixture, no browser): it is GENERATED, not hashed
+Ran `jsrun/dvcanalyze.js` + `jsrun/dvclcg.js` on the committed cleared fixture (fx0-7 real dvc).
+- **No prefix position is stable across all 8 posts** — my earlier "positions 0,2,4,6,7 device-pinned"
+  was an artifact of comparing only the two similar posts fx3/fx4. dvc is fully post-dependent.
+- **Hard invariant, every post (alphabet-order-independent):** `char[1]==char[5]` AND `char[2]==char[4]`.
+  Positions 1-5 are a palindrome `X A B C B A …`. The ONLY globally-equal position pairs are [1,5],[2,4].
+  fx0 `a|dlmld|ikggmff7a1wslB`  fx1 `3|3iki3|gh99m9m9ai11vw`  fx4 `f|cYkYc|hi9hccfihYvQ2c`.
+  => a hash can't do this; **dvc is deterministically generated and therefore reversible.** Most likely
+  the encoder writes a 3-symbol value (pos 1,2,3) then mirrors the first two → guaranteed palindrome
+  (a designed redundancy / visual checksum). Real info in pos1-5 = 3 base-25 symbols.
+- **Not a per-char LCG-mod-25:** brute of seed 0..2^23 × 6 bit-extractions found no seed reproducing a
+  prefix. So the generator is more than the cipher/transpose LCG alone.
+- `n` (2nd dvc field) = 3,5,4,3,4 across posts — tracks activity like ajr's K; perm is delivery-constant
+  `d+b+f+i+c+a+e+g+h+k+`.
+- CONCLUSION: dvc is computable offline once the producer is read. The producer uses bracket-indexed
+  alphabet access (uninterceptable by prototype hooks) → **read it with a CDP breakpoint / VM step trace
+  next session** (ghostwire gw_vm on the telemetry-collection path; the sensor POST need not fire).
