@@ -1,136 +1,103 @@
-# VM reverse plan — offline sensor generator that clears `_abck ~0~`
+# Finish the offline `/sensor` API — reverse `dvc` + `ajr`
 
-Goal: make gofast **compute** every grid field itself, so `gofast serve` produces a login sensor that
-clears `_abck ~0~` with no sandbox at request time. The `gofast bridge` path already clears today by
-delegating to the vendor script; this plan closes the remaining gap in the *offline generator*.
+**Goal:** `POST /sensor` (gofast serve) returns a `sensor_data` string that, when the caller posts it,
+clears `_abck ~0~`. Pure offline — NO sandbox/wred at request time. gofast computes every field.
 
-Decisions (2026-08-19):
-- **Build `wre` in WSL/Docker Ubuntu** (Linux rusty_v8 prebuilt exists; isolated from Windows).
-- **Reverse only the grid fields.** Keep the existing per-delivery extraction of `section0` + transpose
-  `key` (one node/roolink call per script rotation, cached). Sensor *generation* becomes pure-Go.
-- **wred sandbox only** — no real-Chrome ghostwire captures unless a value provably needs real-device
-  state the sandbox cannot supply.
+**This is the ONLY remaining work.** Everything else is done and proven:
+- cipher, transpose, prefix assembly — byte-exact (`vendor_roundtrip_test.go`: 8/8 vendor payloads
+  re-encoded identically).
+- 96/120 fields session-constant and correct; grid shape (39/55 keys); f3 + meta (bisect: both clear);
+  tovl, ajt, keyboard, mouse, streams, devmotion, perf, tid/sts/hal/ran — all bisect-exonerated.
+- Per-delivery `section0` + transpose `key` + `din`/`dvc`-perm already extracted (kept as-is, per scope).
 
----
+**The entire gap = 2 fields**, both computed by the VM from decoder-hidden functions:
 
-## What is already proven (do not redo)
-
-- **Encoding is byte-exact**: `vendor_roundtrip_test.go` re-encodes 8/8 vendor payloads identically
-  (cipher `sensor/cipher.go`, transpose `sensor/transpose.go`, assembly). Any live failure is CONTENT.
-- **96 of 120 fields session-constant, conformance 100%** on comparable ones
-  (`vendor_conformance_test.go`); grid shape (39/55 keys) and f3 progression correct.
-- **Delivery constants** (`din`, `dvc` perm, `key`, `ver`) recovered per delivery (`sensor/scriptdata.go`,
-  `roolink.go`, `localextract.go`).
-- **Fixed and bisect-confirmed to clear** when substituted into the vendor's cleared grid: `tovl`
-  (mevl+77), `ajt`, `meta` shape, keyboard block, ffs/vev, counters.
-
-## The exact unknowns (the whole remaining gap)
-
-The live `vendor bisect` (substitute OUR field into the vendor's cleared grid, re-encode, post) gives an
-objective culprit list:
-
-| field | status | what it is |
+| field | what it is | why ours is wrong |
 |---|---|---|
-| **`dvc` prefix** | CONFIRMED breaker | 20-char token from the script's string decoder (charset `12379BQYacdfghijklmprsvwy`); per-post, deterministic (reposts identical) ⇒ `f(client state)`, a device-verification hash |
-| **`ajr` V** | CONFIRMED breaker | per-post magnitude `1,V,2,V/2,K,V/K|N|…`; structure solved, V not derived |
-| **`f3`** | suspected | prefix bitmask `2048/0/16384/32768`; which collection groups ran |
-| **`meta` B,F** | suspected | plaintext-prefix session constants (6/211 vs 5/164) |
-
-Everything else the bisect exonerated. So the offline generator is **two confirmed fields plus two
-suspects** away from clearing.
+| **`dvc`** prefix | 20-char token from the script's string decoder (charset `12379BQYacdfghijklmprsvwy`); per-post, deterministic ⇒ a hash of device/session state | we emit random chars in that charset; the real value is a specific hash we can't compute |
+| **`ajr`** V/N/tail | ajax-request timings: `1,V,2,V/2,K,V/K\|N\|N,1,col3,col4,col5`. **Proven reproducible** (a real ajr from another post clears). col3≈ssts (done). | V/N/col4 have an internal consistency our range-based synthesis misses |
 
 ---
 
-## Tooling
+## The one blocker: the string decoder
 
-| tool | role | state |
-|---|---|---|
-| **`wre`** (RE CLI) | `vm lift` → readable JS; `sweep` attributes fields to environment knobs; `wire forge`/`grade` donor-substitution grading; `env snapshot`/`run` | **to build in WSL** |
-| **`wred`** (prebuilt, `D:/wre-bin/wred.exe`) | live realm: `eval`, `bmak.applyFunc`/`listFunctions`, harvest cleared payloads | working |
-| **gofast decompiler** (root: `decompiler.js` + `helper/`, `opcodes_from_dump.js`) | lift this VM's bytecode to pseudo-JS; opcode table regenerates per delivery | working |
-| **gofast RE harness** (`vendor bisect`/`accept`/`conformance`/`roundtrip`) | objective per-field success gate | working |
+`wre deobf` structurally cleans the script but the field names AND the `dvc`/`ajr` format constants
+(`|`, `+`, `/2`, `"ajr"`) are produced by the script's string decoder at RUNTIME, not literals. Static
+reading can't surface the producers. **Everything below hinges on resolving the decoder once.**
 
-**The method is the toolkit's own doctrine:** capture cleared runs → lift the VM → attribute which
-environment fact moves each field → port the producing function to Go → grade. gofast's `vendor bisect`
-is the grader: after porting a field, substitute OUR value into the vendor grid and it must flip from
-**BREAKS → CLEARS**. That is an objective gate per field — no guessing.
+### Step 1 — resolve the decoder (pick the cheapest that works)
 
----
+- **1a (preferred, sandbox-only): dump the decoder's string table via `wred eval`.** The decoder is a
+  function `dD(i)`→string over a fixed table. In the live realm, call it across its index range and dump
+  every output, then map indices back into `login_script.clean.js`. Reuse the working `wred eval` +
+  `prelude` hook path (`scratchpad/hookprobe*.js`). One run yields the whole table.
+- **1b (fallback): `wre capture`** records a browser run → a call table → `wre deobf` with the recording
+  resolves the strings. Needs a real Chrome (currently excluded) — only if 1a stalls.
+- DoD: a `login_script.resolved.js` (or an index→string map applied to the clean script) where `dvc`,
+  `ajr`, `get_telemetry`, and the format constants are readable.
 
-## Phases
+### Step 2 — locate + read the two producers
 
-### Phase 0 — build `wre` in WSL  *(enabler)*
-- In WSL Ubuntu: install Rust (rustup, ≥1.95) + `build-essential pkg-config libssl-dev`.
-- Clone `proofofbots/web-re-toolkit`, `cargo build --release -p wre-cli` (Linux v8 prebuilt downloads).
-- DoD: `wre verify` runs; `wre vm --help` and `wre sweep --help` work.
-- Fallback if the build fights us: proceed with gofast's own decompiler + `wred eval` (slower, no blocker).
+In the resolved script, find the functions that build `dvc` and `ajr`:
+- `dvc`: search the resolved names for the device-verification field; read how the 20-char prefix is
+  produced — which bytes are hashed/encoded and with what primitive (`wre locate --role hash`, or grep
+  the resolved source; the `dD()[KI()]` decoder + a hash over the device block is the hypothesis).
+- `ajr`: read the accumulator that produces V and the tail; confirm what col4/col5 measure and the
+  V↔N↔col3 relationship.
+- DoD: pseudocode for both, precise enough to port.
 
-### Phase 1 — capture corpus  *(no new RE)*
-- Harvest ≥8 **cleared** sessions with `gofast vendor harvest --post` across ≥3 deliveries; keep every
-  payload + the `bm_sz`/`_abck`/section0/key. Extend `vendorharvest.go` to also snapshot the env
-  (`wre env snapshot`, or `wred eval` over `navigator`/`performance`) so `sweep` has knobs to attribute.
-- DoD: a committed corpus under `sensor/vendor/` big enough that per-field variation is visible.
+### Step 3 — port to Go, gate each
 
-### Phase 2 — lift the VM, locate the producers
-- Get the delivery script into `wre vm lift` (and/or dump `vm_bundle.json` via `wred eval` and run
-  `opcodes_from_dump.js` → gofast decompiler). Locate the functions that emit `dvc`, `ajr`, `f3`, `meta`
-  by structure (`wre locate`) and by name via `bmak.listFunctions`/`applyFunc`.
-- DoD: readable source (or a called-primitive) for each of the four producers.
+Port into `sensor/login.go`:
+- `dvc` prefix: implement the hash/encoding. **Reuse `sensor/signals.go`** — it already has this script's
+  djb2 + MurmurHash3 primitives. The decoder alphabet is known (`sensor/cipher.go` shares the family).
+- `ajr`: replace the range-based V/N/tail with the derived formula.
+- **Gate:**
+  - `dvc`: `gofast vendor bisect --fields dvc` must flip BREAKS → CLEARS (dvc is not ssts-coupled, so the
+    bisect is valid for it).
+  - `ajr`: the bisect false-breaks ssts-coupled fields, so gate `ajr` via the FULL sensor once `dvc` is
+    done — `gofast vendor accept --only gofast` reaching `~0~` confirms both together.
+- Add offline conformance assertions so neither regresses.
 
-### Phase 3 — reverse + port each field, gated by bisect
-For each of `dvc`, `ajr`, `f3`, `meta` (cheapest first — likely `f3` then `meta` then `ajr` then `dvc`):
-1. **Attribute** with `wre sweep` / our bisect: which environment fact moves it.
-2. **Read the producer** from Phase 2, or capture its preimage via `wred eval`/`applyFunc` (hook the
-   decoder input for `dvc`; read the accumulator source for `ajr`).
-3. **Port to Go** in `sensor/login.go` (reuse `sensor/signals.go`'s djb2/murmur if `dvc` is a hash).
-4. **Gate:** `gofast vendor bisect --fields <field>` must flip BREAKS → CLEARS. Add an offline
-   conformance assertion so it can't regress.
-- DoD per field: the bisect clears with our value substituted.
+### Step 4 — offline `/sensor` clears
 
-### Phase 4 — full offline clear
-- With all four ported, `gofast vendor accept` **gofast arm** must reach `_abck ~0~` (same delivery,
-  fresh session, the honest 3-arm test).
-- DoD: gofast's own 3-post session clears live, matching the vendor arm.
+`serve.go`'s `/sensor` path already generates via `GenerateLoginSensor`. With `dvc`+`ajr` ported, remove
+any bridge dependency: `POST /sensor` → the caller posts the returned body → `_abck ~0~`.
+- DoD: `gofast vendor accept --only gofast` clears; then a live 3-post loop through `gofast serve`
+  clears, with the caller sending the returned `userAgent`/`secChUa` headers.
 
 ---
 
-## Reverse strategy per field (starting hypotheses)
+## Tooling (all in place)
 
-- **`f3`** (cheapest): correlate the observed `2048/0/16384/32768` against which grid keys are present per
-  post (we already have this data) + read the flag-assembly in the lift. Likely a bitmask OR of
-  collected groups. May fall out of Phase 2 alone.
-- **`meta` B,F**: small plaintext-prefix values; read the meta-assembly function directly from the lift.
-- **`ajr` V**: `wre sweep` to find the knob that moves V (a perf/timing accumulator is the hypothesis),
-  then port the accumulator. Structure + divisions already correct.
-- **`dvc` prefix** (hardest): capture the decoder PREIMAGE via `wred eval`/`applyFunc` (the `dD()[KI()]`
-  family), identify the hash over the device block, port it. `sensor/signals.go` already implements the
-  hash primitives this script uses.
+- **`wre`** built (Docker `rust:1.97`; `scratchpad/wre/target/release/wre`, run via `scratchpad/wre.sh`).
+  `deobf`, `vm lift`, `mount`, `locate`, `sweep` all work. `targets/akamai.toml` drafted.
+- **`wred`** (`D:/wre-bin/wred.exe`) — live realm for `eval`/`prelude` string-table dump (Step 1a).
+- **gofast RE harness** — `vendor bisect` (per-field gate, incl. `--vendor-shift` cross-post and prefix
+  fields), `vendor accept` (3-arm live), `vendor_roundtrip`/`conformance` tests. `sensor/gridfield.go`
+  does surgical substitution.
+- **gofast decompiler** (root) — an alternate lifter if the wre path fights.
 
----
-
-## Verification (all already built — reuse)
+## Verification
 
 ```sh
 cd myflow/gofast
-go test ./...                                   # conformance + roundtrip + shape, offline
-gofast vendor bisect --fields dvc,ajr,f3        # per-field gate: BREAKS -> CLEARS
-gofast vendor accept --page "<login url>"       # 3-arm live: gofast arm must reach ~0~
+go test ./...                                # conformance + roundtrip, offline
+gofast vendor bisect --fields dvc            # dvc gate: BREAKS -> CLEARS
+gofast vendor accept --only gofast --page <login url>   # full sensor -> _abck ~0~
+gofast serve                                 # then POST /sensor, caller posts the body
 ```
 
-The `vendor bisect` gate is the spine: every ported field is proven by flipping its verdict, so progress
-is measured, not asserted.
+## Honest risks
 
----
-
-## Honest ceilings / risks
-
-- **Effort is open-ended.** `dvc` in particular is a decoder-encoded hash; reversing it may be quick or
-  may be days. Each of the four is gated independently, so partial progress is real progress.
-- **Script rotation:** opcode numbers permute per delivery — `opcodes_from_dump.js` already re-derives
-  them, and `wre locate --lock`/`drift` tracks producers across rebuilds.
-- **If a value proves server-seeded** (not `f(client state)`): the bisect already shows `dvc` is
-  deterministic per-post (reposts identical), so it is client-derivable. If any field turns out to
-  depend on a server nonce, offline generation of THAT field is impossible and the `bridge` path remains
-  the product for it.
-- The `gofast bridge` (committed, clears today) is the fallback throughout — this plan is the upgrade to
-  a pure offline generator, not a replacement for a working API.
+- **`dvc` may be a hash over real device readings** the offline env can't reproduce bit-for-bit (canvas,
+  audio, WebGL). If so, dvc needs those exact device values baked in (from one capture per device) — not
+  computed — which is still offline at request time, just device-pinned. This is the main unknown.
+- **`ajr`'s remaining consistency** (V/N/col4) may tie to real request timings; the cross-post proof says
+  a valid ajr is acceptable, so a correct FORMULA suffices even if we can't recreate the exact session
+  values — but the formula must be read from the producer, not guessed.
+- **Script rotation** permutes identifiers/opcodes per delivery; `opcodes_from_dump.js` and
+  `wre locate --lock`/`drift` track producers across rebuilds. The decoder-dump (Step 1a) is re-run per
+  rotation.
+- If a field proves truly server-seeded (no client derivation), offline generation of it is impossible
+  and the `gofast bridge` remains the fallback for that field only.

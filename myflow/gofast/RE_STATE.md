@@ -3732,3 +3732,48 @@ V/N/col4/col5 that our range-based synthesis doesn't capture — solvable only b
 **STATE:** ajr improved and provably reproducible-in-principle; exact acceptance needs the producer (decoder-resolved).
 dvc still the hard blocker (decoder-encoded token). Both need the `wre capture`->resolve->read flow, which needs a
 recording; wre is built. gofast bridge remains the working product. Full suite green.
+
+### Session 13 cont.13 — COMMITTED to the VM decompilation reverse (dvc + ajr)
+Confirmed via the LIVE browser (ghostwire attached to accounts.zalando.com login): the akamai script is a
+STACK-BYTECODE VM — handler switch (`case MY:{…}`), byte-reader `this[T]()`, inline SHA-256 (0x6a09e667…), and the
+readStr opcode building strings via fromCharCode. The `dvc`/`ajr` producers are VM BYTECODE, not plain JS — which is
+why static deobf + primitive hooks could never surface them.
+
+**The reverse is DOABLE with existing tooling:** gofast's own decompiler (root `decompiler.js` + `helper/` +
+`opcodes_from_dump.js`) lifts exactly this VM; it already produced `out_progs/SIGNALS_HASH_C4.js`. Ground-truth
+verification is `gw_verify` (ghostwire): check a Go/JS reimplementation against the live function's real
+input→output pairs.
+
+Plan (multi-session):
+1. Dump this delivery's VM bundle (opcode table + bytecode) from the live script -> vm_bundle.json {opcodes,symbols}.
+2. `opcodes_from_dump.js` -> helper/opcodes.js; `decompiler.js` -> readable pseudo-JS of the VM.
+3. Find + read the `dvc` and `ajr` producer functions in the decompiled output.
+4. Port to Go (sensor/login.go), reuse sensor/signals.go hash primitives; GATE each with `gw_verify` + `vendor bisect`.
+5. `POST /sensor` clears offline.
+
+Live foothold: `bmak.applyFunc = function(){return vL.apply(this,[Rf,arguments]);}` (closure vars vL/Rf); the v3
+login sensor is built by the sensor-builder chain (fZD→VbD→vmq→jCD / form_submit), NOT get_telemetry (which is the
+SBSD `a=…&&&e=…` channel). Script id 5, 575KB, at .../ak5akwamk3uL0Vz1/... . ghostwire session live this session.
+
+### Session 13 cont.13 — continuation point (VM reverse, session boundary)
+Set up this session (ghostwire live): confirmed the VM structure, fetched the live script into `window.__AKSRC`
+(575KB), found the dispatch is `xC[opcode]()` (handler array) populated by a setup switch, plus inline SHA-256 and
+the readStr opcode. Hooked XHR/fetch/sendBeacon for sensor_data — but a RAW ghostwire attach does NOT trigger the v3
+login-sensor POST (form_submit alone doesn't emit it; it needs the full login lifecycle that wred's `solve`
+orchestrates). So live dvc/ajr ground truth needs the wred-style flow, not a bare attach.
+
+**NEXT SESSION — exact steps to reverse dvc + ajr:**
+1. **Ground truth without a browser:** harvest a real login sensor via `gofast vendor harvest --post` (wred already
+   builds+posts v3 sensors that CLEAR) — decode it for this-delivery dvc/ajr values. That is the corpus.
+2. **Decompile the login VM:** the producers are bytecode. Two routes:
+   (a) Use ghostwire to break inside the `xC[opcode]` dispatch (gw_vm at the dispatch line) and dump each handler's
+       source + opcode index -> vm_bundle.json {opcodes,symbols}; run `opcodes_from_dump.js` + `decompiler.js`.
+   (b) OR reuse the already-decompiled `out_progs/SIGNALS_HASH_C4.js` approach: find the dvc/ajr builder functions
+       the same way signals was found, decompile just those.
+3. **Read + port** dvc (the 20-char device token — check if it is SHA-256/murmur over the device block, encoded to
+   the 25-char alphabet `12379BQYacdfghijklmprsvwy`) and ajr (V/N/tail formula; structure already known, col3≈ssts).
+4. **GATE:** `gw_verify` (candidate vs the live function's real I/O) + `gofast vendor bisect --fields dvc` and
+   `vendor accept --only gofast`.
+
+Everything is committed; the working `gofast bridge` clears today. The offline generator's whole remaining gap is
+these two bytecode producers.
