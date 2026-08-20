@@ -78,6 +78,8 @@ func main() {
 		err = runParse(os.Args[2:])
 	case "vendor":
 		err = runVendor(os.Args[2:])
+	case "bridge":
+		err = runBridge(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "gofast: unknown subcommand %q (want: deobfuscate | generate | selftest | serve)\n", cmd)
 		os.Exit(2)

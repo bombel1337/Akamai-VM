@@ -3618,3 +3618,22 @@ Both remaining are genuine reverse-engineering — a value the script COMPUTES t
 shape we can read off the fixture. Next: use `wred`'s `eval` op to read how the live script derives the dvc prefix
 and the ajr V from `bmak` state, since eval reaches the running realm. That is the same technique that would settle
 f3. Full suite green; ajr shape guarded by a 600-post test.
+
+### Session 13 cont.8 — ★ PATH B SHIPPED: `gofast bridge` clears _abck ~0~ end-to-end ★
+The offline generator is two computed fields short (dvc prefix + ajr V — both values the VM derives, deep RE). So
+built the WORKING api on the vendor script instead (`bridge.go`, `gofast bridge`):
+
+A persistent HTTP server holding one wred connection. The caller's flow travels THROUGH the warmed sandbox session
+(a sandbox payload is bound to its own bmak.startTs/section0/cookies/TLS, so it cannot be posted from a separate
+client — the whole session must be the sandbox's):
+```
+POST /warm    {url}                         -> {session, cleared, abck, cookies}   (runs the vendor sensor, posts, clears)
+POST /request {session, url, method, ...}   -> {status, headers, body, cookies}    (relays through the warmed jar+transport)
+POST /cookies {session} ; POST /close {session} ; GET /healthz
+```
+
+**VERIFIED LIVE end-to-end:** `/warm` -> `cleared=true, _abck ~0~`; `/request` through the session -> HTTP 200,
+53KB of the protected page. Needs GOFAST_WRED (the prebuilt wred, D:/wre-bin/wred.exe).
+
+This is the honest working product today: gofast does not itself synthesise a clearing sensor, but it delivers a
+cleared session and a way to use it. dvc/ajr remain the open items for the pure offline path.

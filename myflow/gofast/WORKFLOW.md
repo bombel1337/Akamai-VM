@@ -102,3 +102,12 @@ For phase 6 (the field-modeling unblock) see [capture/README.md](capture/README.
   shell out to the existing babelflow tooling.
 - Exact AST transforms for passes 02–05 (hex-escape handling, operator-helper detection,
   member-simplification rules) — designed when each stub is implemented.
+
+## Working API today — the sandbox bridge (path B)
+The offline generator is 2 computed fields short. `gofast bridge` warms a real session with the
+vendor's own script (via wred) — which clears `_abck ~0~` — and relays your requests through it:
+```sh
+GOFAST_WRED=D:/wre-bin/wred.exe gofast bridge --addr :8090
+# then:  POST /warm {"url":"<page>"}  ->  {session, cleared, abck}
+#        POST /request {"session":"<id>","url":"<protected>","method":"POST",...} -> the response
+```
