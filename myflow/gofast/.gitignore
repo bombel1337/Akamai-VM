@@ -1,0 +1,12 @@
+# build artifacts
+gofast.exe
+gofast.exe~
+*.test
+
+# transient live-capture debug dumps (not needed to build or test)
+sensor/gofast_run.json
+sensor/debug.json.bak
+sensor/_gettel.js
+
+# node harness deps
+jsrun/node_modules/

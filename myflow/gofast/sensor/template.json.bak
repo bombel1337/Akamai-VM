@@ -1,0 +1,15 @@
+{
+  "note": "v3 sensor template (refreshed live). Device profile fixed; input-derived + dynamic fields substituted at generate.",
+  "prefixFixed": "3;0;1;0;",
+  "section0": "l/Tj59WdS9/LNVdetFZHwwhCGckW6YZF+iiOyoP4Yi0=",
+  "meta": "29,0,0,1,4,0",
+  "seedExample": 4470339,
+  "origInputs": {
+    "UserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+    "PageUrlHost": "www.zalando.pl/asics-sportstyle-gel-nyc-unisex-sneakersy-niskie-creamcloud-grey-a0h15o08w-a12.html",
+    "ScriptToken": "z1uYh2Dk5fzmpG",
+    "Locale": "pl-PL",
+    "Bmsz": "4470339"
+  },
+  "plain": "\"\",\"pur\":0,\"tab\":\"\"}],\"o9\":32},{\"tevl\":{},\"pnte\":\"\"},{\"dvc\":1,x11:\"-1\"},{\"nfas\":\"8\",\"pde\":\"https:0,cwen:\"0\"},{\"tid\":0},{\"mc\":0},{\"hz1\":4},{\"it\":30261693},{\"jsrf\":0,fc:1265},{\"nap\":\"\",\"inf\":0,\"og\":12147}],\"eem\":8},{\"tst\":\"8111\"},{\"wow\":\"\",\"sde\":5},{\"adp\":\"4531\",\"ajr\":\"pl-PL\"},{\"wih\":\"sm\",\"fwd\":0,sc:\";-1;dis;,7;true;true;true;-120;true;32;32;true;false;-1\",\"fpc\":0},{\"tovl\":\"\",\"ajt\":\"0\"},{\"hea\":0,wrc:0,\"tev\":0},{\"dmvl\":\"\",\"vev\":1440},{\"dau\":\"\",\"oev\":1,isc:0},{\"xag\":0,\"pte\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36\"},{\"hal\":2560},{\"wiw\":[{\"fmh\":1392},{\"pha\":0,vib:\"0,0\",\"kev\":{\"ver\":\"\",\"mev\":\"\"},{\"fmz\":\"1,4382,2,2191,7,626|51144\",\"din\":891240783013},{\"nal\"://www.zalando.pl/asics-sportstyle-gel-nyc-unisex-sneakersy-niskie-creamcloud-grey-a0h15o08w-a12.html\",\"pev\":\"a3k7cf73ijjadavqqkpu,18,g+d+k+f+h+e+a+b+l+i+j+c+\"},{\"srd\":0,\"tcd\":19068},{\"kc\":\"do_en,dm_en,t_en\",\"ffs\":1,opc:0,x12:50646},{\"jsrf2\":0,\"mis\":\"l/Tj59WdS9/LNVdetFZHwwhCGckW6YZF+iiOyoP4Yi0=\",\"fpt\":1,bat:0,non:\"20030107\"},{\"swi\":1},{\"dd2\":\"\"},{\"ssh\":1249},{\"tsd\":1277},{\"npl\":[{\"kevl\":0},{\"tc\":0,\"pmte\":\"0.238406147119\"},{\"ibr\":0,\"nte\":\"-1\"},{\"rcfp\":0},{\"nps\":438575},{\"wdr\":\"\",\"doe\":[{\"ash\":0,dm:\"0\"},{\"mwd\":\"0,0,0,0,1,0,0\",\"per\":0,i1:\"5c8cf8750d5aa2cdfdd0d627e7e37b97006b59327cf682ce743d825eda183ed2\"}]}:1\"},{\"she\":32},{\"devl\":0,\"sws\":-1},\"te\":0},{\"ww8\":2560},{\"ua\":0,\"mte\":\"\",\"if\":\"z1uYh2Dk5fzmpG\",\"sww\":0},{\"delt\":\"\",\"mst\":{\"s024\":\"\",\"pus\":0},{\"rval\":1},{\"mevl\":\"PiZtE\"},{\"jsrf1\":64},{\"signals\":0},{\"sts\":\"\",\"dme\":\"Gecko\"},{\"asw\":0,\"ffl\":0},{\"ssts\":1782481566026},{\"fct\":0},{\"ran\":0},{\"ucs\":0},{\"pc\":0},{\"pevl\":\"cpen"
+}

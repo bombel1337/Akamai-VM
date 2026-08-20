@@ -81,6 +81,19 @@ go run . selftest                         # cipher/generator bit-exact check
 go run . analyze script/sensor_data.json  # decode a capture + dump field grid
 go run . diff script/cap1.json cap2.json  # classify fields static vs dynamic
 go run . capture-analyze capture/capture-real.json  # cross-ref a real-Chrome capture (phase 6)
+go run . parse script/script.js           # delivery constants (din/dvc/key/ver) via RooLink /parse
+go run . parse --import sensor/debug.json # seed the cache from a capture that already has them
+go run . parse script/script.js --local --bmsz "<bm_sz>" --compare sensor/debug.json
+                                          # LOCAL extraction (akrun, no API) + score vs known-good: 3/4 today
+
+# vendor oracle — Akamai's OWN script, run in the web-re-toolkit sandbox (needs GOFAST_WRED)
+go run . vendor harvest --page "<login url>" --behaviour --typed a@b.com
+                                          # run the vendor script, decode, measure field classes -> a fixture
+go run . vendor harvest --page "<login url>" --post   # ...and submit; reports whether _abck cleared
+go run . vendor list                      # committed fixtures
+go run . vendor show sensor/vendor/<f>.json
+go run . vendor eval --page "<login url>" "bmak.startTs"   # interrogate the live realm
+go test ./sensor/ -run TestVendor -v      # score gofast against the fixtures (offline, no wred)
 ```
 For phase 6 (the field-modeling unblock) see [capture/README.md](capture/README.md).
 

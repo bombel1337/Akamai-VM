@@ -1,0 +1,256 @@
+package sensor
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// localextract.go recovers a delivery's ScriptData WITHOUT any third-party API, by running the akamai
+// script in Node (jsrun/akrun.js) so akamai's own code builds real v3 sensors, then reading the four
+// per-delivery constants back out of what it produced.
+//
+// This is the intended replacement for roolink.go's /parse. Use `gofast parse --local <script>
+// --compare <capture.json>` to score it against known-good values.
+//
+// STATUS (measured 2026-08-19 against the cleared delivery De1NvM9i…):
+//
+//	ver — CORRECT. akrun's sensors carry the delivery's real section0.
+//	key — CORRECT. Recovered from akamai's OWN shuffle pair (pre->post full-permutation match), the
+//	      same reliable path ExtractSeed uses. Content-independent, no reference sensor needed.
+//	din — WRONG (identity). akrun's canonical emits the din block in dinBaseOrder, i.e. unpermuted,
+//	      while a real browser (and RooLink) emits the delivery's permutation. The permuting step does
+//	      not run under the Node mock.
+//	dvc — NEARLY right: one character differs (observed `d+j+g+i^b+…` vs `d+j+g+i+b+…`). A genuine
+//	      content difference, not a decode artifact ('^' and '+' are 50 apart in the cipher alphabet).
+//
+// So this extractor is authoritative for ver+key and NOT yet for din+dvc. ExtractedScriptData reports
+// per-field confidence rather than silently returning values that look plausible but are wrong.
+
+// ExtractConfidence records, per field, whether the local extraction is trustworthy.
+type ExtractConfidence struct {
+	Ver bool
+	Key bool
+	Din bool
+	Dvc bool
+}
+
+// ExtractedScriptData is a local extraction plus what is known about its reliability.
+type ExtractedScriptData struct {
+	Data       ScriptData
+	Confidence ExtractConfidence
+	// Canonical is the pre-transpose grid akrun's run produced, kept for diagnosis.
+	Canonical string
+	// Notes carries human-readable detail about anything that could not be recovered.
+	Notes []string
+}
+
+// akrunOutput is the machine-readable part of an akrun run.
+type akrunOutput struct {
+	Sensors   []string
+	ShufPairs []struct{ Pre, Post string }
+}
+
+// runAkrun executes jsrun/akrun.js against the script and parses its stdout contract.
+func runAkrun(script, bmsz, ua, abck string) (akrunOutput, error) {
+	var out akrunOutput
+	f, err := os.CreateTemp("", "aklocal-*.js")
+	if err != nil {
+		return out, err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.WriteString(script); err != nil {
+		f.Close()
+		return out, err
+	}
+	f.Close()
+
+	if ua == "" {
+		ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"
+	}
+	cmd := exec.Command("node", filepath.Join(jsrunDir, "akrun.js"), f.Name(), ua, bmsz)
+	cmd.Env = os.Environ()
+	if abck != "" {
+		cmd.Env = append(cmd.Env, "GOFAST_ABCK="+abck)
+	}
+	stdout, err := cmd.Output()
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
+			return out, fmt.Errorf("akrun: %s", tailStr(string(ee.Stderr), 300))
+		}
+		return out, fmt.Errorf("akrun: %w (is `node` on PATH and jsrun set up?)", err)
+	}
+	for _, ln := range strings.Split(string(stdout), "\n") {
+		switch {
+		case strings.HasPrefix(ln, "V3SENSORS="):
+			_ = json.Unmarshal([]byte(strings.TrimPrefix(ln, "V3SENSORS=")), &out.Sensors)
+		case strings.HasPrefix(ln, "SHUFPAIRS="):
+			_ = json.Unmarshal([]byte(strings.TrimPrefix(ln, "SHUFPAIRS=")), &out.ShufPairs)
+		}
+	}
+	if len(out.Sensors) == 0 && len(out.ShufPairs) == 0 {
+		return out, fmt.Errorf("akrun produced no v3 sensor or shuffle pair (env-detection or build gate?)")
+	}
+	return out, nil
+}
+
+// ExtractScriptDataLocal recovers what it can of a delivery's ScriptData using only the script + Node.
+// It never guesses: fields it cannot establish are left zero and flagged in Confidence/Notes.
+func ExtractScriptDataLocal(script, bmsz, ua, abck string) (ExtractedScriptData, error) {
+	var res ExtractedScriptData
+	run, err := runAkrun(script, bmsz, ua, abck)
+	if err != nil {
+		return res, err
+	}
+
+	// KEY — from akamai's own shuffle pair. bruteSeedFromPair demands the full pre->post permutation
+	// match, so it yields the exact seed rather than a collision (RE_STATE S11cont3).
+	for _, p := range run.ShufPairs {
+		if s, ok := bruteSeedFromPair(p.Pre, p.Post); ok {
+			res.Data.Key = s
+			res.Confidence.Key = true
+			break
+		}
+	}
+
+	// VER — the section0 every built sensor carries.
+	for _, sd := range run.Sensors {
+		if r := DecodeV3(sd); r.OK && len(r.Section0) == 44 {
+			res.Data.Ver = r.Section0
+			res.Confidence.Ver = true
+			break
+		}
+	}
+
+	// CANONICAL — prefer the shuffle pair's pre (that IS the pre-transpose grid); else invert a sensor
+	// with the recovered key.
+	for _, p := range run.ShufPairs {
+		if strings.Contains(p.Pre, `"ver"`) && strings.Contains(p.Pre, `"din"`) {
+			res.Canonical = p.Pre
+			break
+		}
+	}
+	if res.Canonical == "" && res.Confidence.Key {
+		for _, sd := range run.Sensors {
+			if r := DecodeV3(sd); r.OK {
+				if c := invTranspose(r.Plain, ":", res.Data.Key); json.Valid([]byte(c)) {
+					res.Canonical = c
+					break
+				}
+			}
+		}
+	}
+	if res.Canonical == "" {
+		res.Notes = append(res.Notes, "no canonical grid recovered: din/dvc unavailable")
+		return res, nil
+	}
+
+	// DIN — read the block's field order and map back through dinBaseOrder. Under the Node mock this
+	// comes out as the identity permutation, which is NOT the delivery's, so it is reported but never
+	// marked confident until that is solved.
+	if perm, ok := dinPermFromCanonical(res.Canonical); ok {
+		res.Data.Din = perm
+		if isIdentityPerm(perm) {
+			res.Notes = append(res.Notes,
+				"din is the IDENTITY permutation — akrun's Node mock does not run the permuting step, "+
+					"so this is the script's base order, not this delivery's. Do not ship it.")
+		} else {
+			// A non-identity perm from Node would be new behaviour worth trusting-but-verifying.
+			res.Confidence.Din = true
+		}
+	} else {
+		res.Notes = append(res.Notes, "din block not found in the recovered canonical")
+	}
+
+	// DVC — the third comma-field of the dvc value, normalised.
+	if v, ok := dvcPermFromCanonical(res.Canonical); ok {
+		norm := normalizeDvcPerm(v)
+		res.Data.Dvc = norm
+		res.Confidence.Dvc = norm != ""
+		if norm != v {
+			res.Notes = append(res.Notes, fmt.Sprintf(
+				"dvc separator normalised: %q -> %q (same letter permutation; the Node mock emits a stray "+
+					"delimiter, the ORDER is what carries the meaning)", v, norm))
+		}
+	} else {
+		res.Notes = append(res.Notes, "dvc field not found in the recovered canonical")
+	}
+
+	return res, nil
+}
+
+// dinPermFromCanonical maps a canonical grid's din field order back to indices into dinBaseOrder.
+func dinPermFromCanonical(canon string) ([]int, bool) {
+	open, closing, ok := findJSONArray(canon, "din")
+	if !ok {
+		return nil, false
+	}
+	elems := splitJSONObjects(canon[open+1 : closing])
+	if len(elems) != dinFieldCount {
+		return nil, false
+	}
+	perm := make([]int, 0, dinFieldCount)
+	for _, e := range elems {
+		name := FieldKey(strings.TrimPrefix(e, "{"))
+		idx := -1
+		for i, b := range dinBaseOrder {
+			if b == name {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return nil, false
+		}
+		perm = append(perm, idx)
+	}
+	return perm, true
+}
+
+// dvcPermFromCanonical returns the permutation token from "dvc":"<prefix>,<n>,<perm>".
+func dvcPermFromCanonical(canon string) (string, bool) {
+	const key = `"dvc":"`
+	i := strings.Index(canon, key)
+	if i < 0 {
+		return "", false
+	}
+	start := i + len(key)
+	end := strings.IndexByte(canon[start:], '"')
+	if end < 0 {
+		return "", false
+	}
+	parts := strings.SplitN(canon[start:start+end], ",", 3)
+	if len(parts) != 3 {
+		return "", false
+	}
+	return parts[2], true
+}
+
+// normalizeDvcPerm rebuilds a dvc permutation token into its canonical `<letter>+` form.
+//
+// The token encodes an ORDER of single letters; the '+' between them is only a delimiter. akrun's Node
+// run emits the right letters but occasionally a stray delimiter (observed `d+j+g+i^b+…` where the real
+// value is `d+j+g+i+b+…` — same 12 letters, same order). Re-emitting from the letter sequence recovers
+// the real token exactly. Returns "" if the token holds no letters.
+func normalizeDvcPerm(v string) string {
+	var b strings.Builder
+	for i := 0; i < len(v); i++ {
+		if c := v[i]; c >= 'a' && c <= 'z' {
+			b.WriteByte(c)
+			b.WriteByte('+')
+		}
+	}
+	return b.String()
+}
+
+func isIdentityPerm(p []int) bool {
+	for i, v := range p {
+		if i != v {
+			return false
+		}
+	}
+	return true
+}

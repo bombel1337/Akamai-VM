@@ -1,0 +1,72 @@
+{
+  "_note": "Per-request device-variety profiles. The FIRST profile ('current') holds the template's real values and is the find-baseline; selecting another replaces current->target. Pass {\"Profile\":\"<name>\"} in input.json, or omit it and GenerateSession picks one at random for the session (sticky via Context). 'platform' is NOT here — it is derived from the UserAgent you send.",
+  "_risk": {
+    "safe_freely": ["screenWidth", "screenHeight"],
+    "moderate_gpu": ["gpuRenderer/gpuVendor — the canvas/voices hashes (s042/s054) are NOT regenerated; a GPU very different from the captured device is a mild inconsistency"],
+    "timezone_coupled": "timezone/tzDateSuffix/tzOffsetMin/locale/langArray are swapped together so the tz is coherent. NOTE: the grid's date-string HOUR is not shifted (only the offset/name), and the canvas/voices hashes stay the captured device's — keep variation modest.",
+    "all_windows": "every profile here is a Windows device (the captured canvas/voices hashes are Windows). Send a Windows UserAgent; non-Windows UAs would mismatch the (unchanged) device hashes."
+  },
+  "current": "amd-rx6700xt-pl-warsaw",
+  "profiles": [
+    {
+      "name": "amd-rx6700xt-pl-warsaw",
+      "gpuRenderer": "ANGLE (AMD, AMD Radeon RX 6700 XT (0x000073DF) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "gpuVendor": "Google Inc. (AMD)",
+      "screenWidth": 2560,
+      "screenHeight": 1440,
+      "locale": "pl-PL",
+      "langArray": "[\"pl-PL\",\"pl\",\"en-US\",\"en\"]",
+      "timezone": "Europe/Warsaw",
+      "tzDateSuffix": "GMT+0200 (czas środkowoeuropejski letni)",
+      "tzOffsetMin": -120
+    },
+    {
+      "name": "nvidia-rtx3060-us-newyork",
+      "gpuRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "gpuVendor": "Google Inc. (NVIDIA)",
+      "screenWidth": 1920,
+      "screenHeight": 1080,
+      "locale": "en-US",
+      "langArray": "[\"en-US\",\"en\"]",
+      "timezone": "America/New_York",
+      "tzDateSuffix": "GMT-0400 (Eastern Daylight Time)",
+      "tzOffsetMin": 240
+    },
+    {
+      "name": "intel-uhd620-gb-london",
+      "gpuRenderer": "ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "gpuVendor": "Google Inc. (Intel)",
+      "screenWidth": 1366,
+      "screenHeight": 768,
+      "locale": "en-GB",
+      "langArray": "[\"en-GB\",\"en\"]",
+      "timezone": "Europe/London",
+      "tzDateSuffix": "GMT+0100 (British Summer Time)",
+      "tzOffsetMin": -60
+    },
+    {
+      "name": "nvidia-rtx4060-de-berlin",
+      "gpuRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 (0x00002882) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "gpuVendor": "Google Inc. (NVIDIA)",
+      "screenWidth": 2560,
+      "screenHeight": 1440,
+      "locale": "de-DE",
+      "langArray": "[\"de-DE\",\"de\",\"en-US\",\"en\"]",
+      "timezone": "Europe/Berlin",
+      "tzDateSuffix": "GMT+0200 (Mitteleuropäische Sommerzeit)",
+      "tzOffsetMin": -120
+    },
+    {
+      "name": "amd-rx7600-us-la",
+      "gpuRenderer": "ANGLE (AMD, AMD Radeon RX 7600 (0x00007480) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "gpuVendor": "Google Inc. (AMD)",
+      "screenWidth": 1920,
+      "screenHeight": 1080,
+      "locale": "en-US",
+      "langArray": "[\"en-US\",\"en\"]",
+      "timezone": "America/Los_Angeles",
+      "tzDateSuffix": "GMT-0700 (Pacific Daylight Time)",
+      "tzOffsetMin": 420
+    }
+  ]
+}

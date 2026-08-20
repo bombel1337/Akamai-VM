@@ -6,11 +6,74 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
 	"gofast/sensor"
 )
+
+// diskSeedFor hot-reads sensor/seed_cache.json (written by `gofast poolbuild`) so a just-captured script version's
+// verified transpose seed is usable WITHOUT rebuilding the binary. Returns ok=false if the file/entry is absent.
+func diskSeedFor(section0 string) (int, bool) {
+	path := "sensor/seed_cache.json"
+	if v := os.Getenv("GOFAST_SEED_CACHE"); v != "" {
+		path = v
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	var m map[string]int
+	if json.Unmarshal(raw, &m) != nil {
+		return 0, false
+	}
+	s, ok := m[section0]
+	return s, ok
+}
+
+// seedFromRef brutes the transpose seed from a caller-supplied reference sensor (hyper's or a real-browser
+// capture) — reliable because that sensor was transposed with the seed the LIVE server expects. The reference
+// must be the SAME delivery (its section0 must equal sec0), else it's ignored.
+func seedFromRef(refSensor, sec0 string) (int, bool) {
+	if refSensor == "" {
+		return 0, false
+	}
+	r := sensor.DecodeV3(refSensor)
+	if !r.OK || r.Section0 != sec0 {
+		return 0, false
+	}
+	_, _, ts, ok := sensor.DecodeWire(refSensor)
+	return ts, ok
+}
+
+// persistSeedCache records a verified section0->transposeSeed mapping to sensor/seed_cache.json (merging with
+// existing entries) so later posts and future sessions of the same delivery reuse it without re-bruting.
+func persistSeedCache(section0 string, seed int) {
+	path := "sensor/seed_cache.json"
+	if v := os.Getenv("GOFAST_SEED_CACHE"); v != "" {
+		path = v
+	}
+	m := map[string]int{}
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &m)
+	}
+	if m[section0] == seed {
+		return
+	}
+	m[section0] = seed
+	if out, err := json.MarshalIndent(m, "", " "); err == nil {
+		_ = os.WriteFile(path, out, 0644)
+	}
+}
+
+// jsrunDirServe returns the jsrun directory (mirrors sensor.jsrunDir) for saving debug artifacts.
+func jsrunDirServe() string {
+	if v := os.Getenv("GOFAST_JSRUN"); v != "" {
+		return v
+	}
+	return "jsrun"
+}
 
 // runServe starts an HTTP API: POST /sensor with an input.json body returns a v3
 // sensor_data string (text/plain). This is the offline generate path (sensor.Generate)
@@ -33,15 +96,16 @@ func runServe(args []string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", handleHealth)
 	mux.HandleFunc("/sensor", handleSensor)
+	mux.HandleFunc("/diff", handleDiff)
 
 	srv := &http.Server{
 		Addr:         addr,
 		Handler:      withLogging(mux),
 		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 15 * time.Second,
+		WriteTimeout: 30 * time.Second, // first POST runs section0 + akrun seed extraction in Node
 		IdleTimeout:  60 * time.Second,
 	}
-	fmt.Fprintf(os.Stderr, "gofast serve: listening on %s  (POST /sensor, GET /healthz)\n", addr)
+	fmt.Fprintf(os.Stderr, "gofast serve: listening on %s  (POST /sensor, POST /diff, GET /healthz)\n", addr)
 	return srv.ListenAndServe()
 }
 
@@ -51,42 +115,264 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, "ok")
 }
 
-// handleSensor reads an input.json payload and returns the raw sensor_data string.
+// sensorRequest is the hyper-compatible request shape (matches hyper.SensorInput's JSON tags). The FIRST
+// POST of a session carries `script` (the akamai script string) — we decode section0 from it server-side;
+// subsequent POSTs carry only `context`.
+type sensorRequest struct {
+	Abck           string `json:"abck"`
+	Bmsz           string `json:"bmsz"`
+	Version        string `json:"version"`
+	PageUrl        string `json:"pageUrl"`
+	UserAgent      string `json:"userAgent"`
+	Script         string `json:"script"`
+	ScriptUrl      string `json:"scriptUrl"`
+	AcceptLanguage string `json:"acceptLanguage"`
+	IP             string `json:"ip"`
+	Context        string `json:"context"`
+	SendTimeMs     int64  `json:"sendTimeMs"` // ms-epoch the client will POST at (login flow timing); 0 => now
+	Devl           string `json:"devl"`       // login-flow per-delivery token override; empty => derive from scriptUrl
+
+	// TransposeSeed lets the caller pass the delivery's KNOWN transpose seed directly (highest priority). akrun's
+	// offline seed extraction is env-dependent and can mismatch the live server (RE_STATE S11cont2), so if you know
+	// the real seed for this delivery, pass it here to bypass akrun.
+	TransposeSeed int `json:"transposeSeed"`
+	// RefSensor is a KNOWN-GOOD sensor_data string for THIS delivery (e.g. hyper's, or a real-browser capture). When
+	// set and no seed is cached, gofast brutes the exact transpose seed from it — reliable, since a real/hyper sensor
+	// was transposed with the seed the live server expects. Must be the same delivery (its section0 must match).
+	RefSensor string `json:"refSensor"`
+
+	// ScriptData is the delivery's parsed constants (din order, dvc permutation, transpose key, section0) —
+	// the shape RooLink's /parse returns. Pass it if you already have it; otherwise gofast resolves it from
+	// its own cache, and finally from RooLink /parse when ROOLINK_API_KEY is set. Highest priority.
+	ScriptData *sensor.ScriptData `json:"scriptData"`
+}
+
+// handleSensor takes the hyper-style request and returns {sensorData, context}.
 func handleSensor(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		httpError(w, http.StatusMethodNotAllowed, "use POST with an input.json body")
+		httpError(w, http.StatusMethodNotAllowed, "use POST with a SensorInput body")
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)) // 1 MiB cap
+	reqStart := time.Now()
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20)) // 4 MiB cap (the script can be ~600KB)
 	if err != nil {
 		httpError(w, http.StatusBadRequest, "read body: "+err.Error())
 		return
 	}
-	var in sensor.SensorInput
-	if err := json.Unmarshal(raw, &in); err != nil {
+	var req sensorRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
 		httpError(w, http.StatusBadRequest, "parse input json: "+err.Error())
 		return
 	}
-	if in.Bmsz == "" {
-		httpError(w, http.StatusBadRequest, "Bmsz is required (its first numeric token is the cipher seed)")
+	if req.Bmsz == "" {
+		httpError(w, http.StatusBadRequest, "bmsz is required (its first numeric token is the cipher seed)")
 		return
 	}
 
-	nowMs := time.Now().UnixMilli()
-	if v := os.Getenv("GOFAST_NOW_MS"); v != "" { // deterministic override for tests
-		if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
-			nowMs = n
+	// Pin the browser identity to the app's FIXED TLS Chrome version. akamai cross-checks UA <-> UA-CH(brands) <->
+	// TLS, so the sensor's baked version, the returned UA header, and the app's TLS must all be ONE Chrome build.
+	// The operator sets GOFAST_CHROME_UA to that build's UA; it overrides whatever UA the app sent. The response
+	// echoes it back as `userAgent` so the caller sends the exact matching User-Agent header on every POST.
+	ua := req.UserAgent
+	if v := os.Getenv("GOFAST_CHROME_UA"); v != "" {
+		ua = v
+	}
+
+	in := sensor.SensorInput{
+		ScriptUrl:      req.ScriptUrl,
+		PageUrl:        req.PageUrl,
+		UserAgent:      ua,
+		Abck:           req.Abck,
+		Bmsz:           req.Bmsz,
+		AcceptLanguage: req.AcceptLanguage,
+		SendTimeMs:     req.SendTimeMs,
+		Devl:           req.Devl,
+	}
+
+	// FIRST POST: resolve everything that is a constant of THIS script delivery. Subsequent POSTs omit
+	// `script` and carry `context`, which already holds what was chosen here.
+	if req.Context == "" && req.Script != "" {
+		// (1) PER-DELIVERY ScriptData (din order + dvc permutation + transpose key + section0). These are
+		// baked per script delivery and are NOT literals in the script source — akamai's decoder emits them
+		// at runtime — so they come from the caller, our cache, or RooLink /parse. Without them the grid
+		// ships another delivery's din/dvc ordering, which is structurally wrong however good the values are.
+		// Resolution order: request -> cache (by script hash) -> RooLink /parse.
+		sdSrc := ""
+		switch {
+		case req.ScriptData != nil && req.ScriptData.Valid() == nil:
+			in.ScriptData, sdSrc = *req.ScriptData, "request"
+		default:
+			if got, ok := sensor.ScriptDataFor(req.Script); ok {
+				in.ScriptData, sdSrc = got, "cache"
+			} else if os.Getenv("ROOLINK_API_KEY") != "" {
+				got, perr := sensor.ParseScript(req.Script, "")
+				if perr != nil {
+					fmt.Fprintf(os.Stderr, "gofast serve: WARNING: roolink /parse failed: %v\n", perr)
+				} else {
+					in.ScriptData, sdSrc = got, "roolink-parse"
+				}
+			}
+		}
+
+		// (2) section0. ScriptData.ver IS section0, so when we have it there is no need to shell out to
+		// Node at all — that path stays as the fallback for when no scriptData is available.
+		sec0 := ""
+		if sdSrc != "" && in.ScriptData.Ver != "" {
+			sec0 = in.ScriptData.Ver
+			fmt.Fprintf(os.Stderr, "gofast serve: scriptData via %s (section0=%s key=%d dvc=%s)\n",
+				sdSrc, sec0, in.ScriptData.Key, in.ScriptData.Dvc)
+		} else {
+			fmt.Fprintf(os.Stderr, "gofast serve: WARNING: no scriptData — the grid will carry the canonical's "+
+				"STALE din/dvc ordering. Run `gofast parse <script>` (needs ROOLINK_API_KEY) or pass scriptData.\n")
+			extracted, eerr := sensor.ExtractSection0(req.Script, req.UserAgent)
+			if eerr != nil {
+				httpError(w, http.StatusUnprocessableEntity, eerr.Error())
+				return
+			}
+			sec0 = extracted
+			// a cached scriptData may still exist for this delivery under its section0
+			if got, ok := sensor.ScriptDataForSection0(sec0); ok {
+				in.ScriptData, sdSrc = got, "cache-by-section0"
+				fmt.Fprintf(os.Stderr, "gofast serve: scriptData via %s (key=%d)\n", sdSrc, in.ScriptData.Key)
+			}
+		}
+		in.Section0 = sec0
+
+		// LOGIN flow also needs the per-delivery transpose seed (baked constant) extracted from the script.
+		// This is NOT optional: without the exact seed the grid transposes with the wrong permutation and akamai
+		// cannot invert it -> the sensor is structurally invalid (hard _abck ~-1~). So FAIL LOUDLY rather than
+		// silently falling back to the cipher seed (which ships a guaranteed-broken sensor). Save the offending
+		// script for offline debugging of the extractor. GOFAST_TSEED still force-overrides for tests.
+		if sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) && os.Getenv("GOFAST_TSEED") == "" {
+			// Seed priority (most reliable first): explicit request seed -> section0 cache (disk then embedded,
+			// populated by poolbuild from REAL cleared captures) -> brute from a caller-supplied reference sensor
+			// (hyper's / real browser, same delivery) -> akrun. akrun is LAST because its Node env computes an
+			// env-dependent transpose seed that can differ from what the live server expects (RE_STATE S11cont2:
+			// akrun gave 1394051 while the real delivery seed was 7275061), which guarantees a hard ~-1~.
+			var ts int
+			var ok bool
+			src := ""
+			if req.TransposeSeed > 0 {
+				ts, ok, src = req.TransposeSeed, true, "request"
+			}
+			if !ok && in.ScriptData.Key > 0 {
+				// /parse hands back the delivery's transpose key directly — authoritative, no brute, no akrun.
+				ts, ok, src = in.ScriptData.Key, true, "scriptdata"
+			}
+			if !ok {
+				if ts, ok = diskSeedFor(sec0); ok {
+					src = "disk-cache"
+				}
+			}
+			if !ok {
+				if ts, ok = sensor.SeedForSection0(sec0); ok {
+					src = "embedded-cache"
+				}
+			}
+			if !ok {
+				if s, o := seedFromRef(req.RefSensor, sec0); o {
+					ts, ok, src = s, true, "ref-sensor"
+				}
+			}
+			if !ok {
+				// LAST RESORT: akrun (unreliable — see above). Verify it isn't shipping a broken sensor is impossible
+				// offline; log it clearly. Prefer passing transposeSeed/refSensor to avoid this path.
+				tseed, terr := sensor.ExtractSeedAbck(req.Script, req.Bmsz, req.UserAgent, req.Abck)
+				if terr != nil {
+					dbg := filepath.Join(jsrunDirServe(), "_failed_seed_script.js")
+					_ = os.WriteFile(dbg, []byte(req.Script), 0644)
+					fmt.Fprintf(os.Stderr, "gofast serve: ERROR extract seed for section0 %s: %v (script saved -> %s)\n", sec0, terr, dbg)
+					httpError(w, http.StatusUnprocessableEntity, "transpose seed extraction failed (section0="+sec0+"): "+terr.Error()+" (script saved to "+dbg+")")
+					return
+				}
+				ts, src = tseed, "akrun-node(UNVERIFIED)"
+			}
+			in.TransposeSeed = ts
+			// Persist a TRUSTWORTHY seed (request/cache/ref — not akrun's) by section0 so later posts & sessions of
+			// this delivery reuse it without re-bruting.
+			if ok && src != "disk-cache" {
+				persistSeedCache(sec0, ts)
+			}
+			fmt.Fprintf(os.Stderr, "gofast serve: login version section0=%s tseed=%d (%s)\n", sec0, ts, src)
 		}
 	}
 
-	sd, err := sensor.Generate(in, nowMs)
+	// deterministic anchor override for tests (only affects the FIRST POST, before a Context exists)
+	if v := os.Getenv("GOFAST_NOW_MS"); v != "" && req.Context == "" {
+		if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
+			in.AnchorMs = n
+		}
+	}
+
+	sd, ctxOut, err := sensor.GenerateSession(in, req.Context)
 	if err != nil {
 		httpError(w, http.StatusUnprocessableEntity, "generate: "+err.Error())
 		return
 	}
-	w.Header().Set("content-type", "text/plain; charset=utf-8")
+	// PACING (RE_STATE Session 9): hyper's API round-trip (~2s) naturally spaced the 3 login posts ~2s apart, which
+	// reads as a human filling the form. Our local serve returns in ~2ms, so the SAME app fired all 3 within ~200ms —
+	// a hard bot tell akamai sees server-side (real inter-arrival times; unfakeable from the sensor). So make each
+	// LOGIN response take ~1.6–2.4s total (jittered so the gaps aren't identical), unless a slow first-post akrun
+	// extraction already consumed that. GOFAST_PACE_MS overrides the base (set 0 to disable).
+	if sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) {
+		base := 1600
+		if v := os.Getenv("GOFAST_PACE_MS"); v != "" {
+			if n, e := strconv.Atoi(v); e == nil {
+				base = n
+			}
+		}
+		if base > 0 {
+			target := time.Duration(base+int(time.Now().UnixNano()%800)) * time.Millisecond
+			if d := target - time.Since(reqStart); d > 0 {
+				time.Sleep(d)
+			}
+		}
+	}
+
+	// Client-hint headers the caller MUST send on the sensor POST so the request's Sec-CH-UA agrees with the
+	// sensor's userAgentData brands (akamai cross-checks them). Derived from the sensor we just built. Empty for
+	// non-login flows (product page) — caller can ignore them there.
+	resp := map[string]string{"sensorData": sd, "context": ctxOut, "userAgent": ua}
+	if secChUa, fvl := sensor.SecChUaHeaders(sd, ctxOut); secChUa != "" {
+		resp["secChUa"] = secChUa
+		resp["secChUaFullVersionList"] = fvl
+	}
+	w.Header().Set("content-type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, sd)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// handleDiff takes a real captured sensor_data and returns a field-by-field diff against
+// what we'd generate for the same seed/anchor — the iteration aid for closing the last
+// dynamic-field deltas. Body: {"sensor_data":"3;0;1;0;..."} or the raw sensor_data string.
+func handleDiff(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		httpError(w, http.StatusMethodNotAllowed, "use POST with a captured sensor_data body")
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "read body: "+err.Error())
+		return
+	}
+	// accept either {"sensor_data":"..."} or the bare string
+	sd := string(raw)
+	var wrap struct {
+		SensorData string `json:"sensor_data"`
+	}
+	if json.Unmarshal(raw, &wrap) == nil && wrap.SensorData != "" {
+		sd = wrap.SensorData
+	}
+	res, err := sensor.Diff(sd)
+	if err != nil {
+		httpError(w, http.StatusUnprocessableEntity, "diff: "+err.Error())
+		return
+	}
+	w.Header().Set("content-type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(res)
 }
 
 func httpError(w http.ResponseWriter, code int, msg string) {

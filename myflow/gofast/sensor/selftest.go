@@ -2,6 +2,7 @@ package sensor
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -12,9 +13,13 @@ import (
 func SelfTest() (bool, string) {
 	o := tmpl.OrigInputs
 
-	frozen := int64(tmpl.SeedExample) // placeholder; overwritten below if sc present
-	if m := scRe.FindStringSubmatch(tmpl.Plain); len(m) > 1 {
-		frozen = int64(atoiOr(m[1], 0))
+	// frozen = the template's own session-anchor epoch, so Generate's setAnchor(frozen) is an
+	// identity and the regenerated body equals the template (bit-exact self-consistency check).
+	frozen := int64(tmpl.SeedExample) // placeholder if no anchor epoch present
+	if a := anchorEpochRe.FindString(tmpl.Plain); a != "" {
+		if n, err := strconv.ParseInt(a, 10, 64); err == nil {
+			frozen = n
+		}
 	}
 
 	sd, err := Generate(SensorInput{

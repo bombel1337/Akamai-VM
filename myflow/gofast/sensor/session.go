@@ -1,0 +1,182 @@
+package sensor
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"math/rand"
+	"os"
+	"strconv"
+	"time"
+)
+
+// Context is the opaque session-continuation state (mirrors the hyper-style `context`). The
+// caller treats it as a blob: OMIT it on the FIRST /sensor call (the server mints one), then
+// echo the returned context back on every subsequent call. This threads the evolving session
+// state so the generated sensors form a coherent, PROGRESSING sequence that shares one stable
+// session anchor — which is what drives _abck ~-1~ -> ~0~ (a single replayed sensor doesn't).
+type Context struct {
+	AnchorMs int64  `json:"a"`            // stable session-start epoch — set ONCE on the first POST, never changes
+	Seq      int    `json:"s"`            // sensor sequence number: 0 on the first POST, +1 each subsequent POST
+	Seed     int    `json:"k"`            // cipher seed (from bm_sz), carried for reference
+	Section0 string `json:"x0,omitempty"` // session section0 token (per-delivery static; supplied once, reused)
+	Profile  string `json:"p,omitempty"`  // device profile name — chosen once (random if unspecified), reused
+	Devl     string `json:"d,omitempty"`  // login-flow per-delivery devl token (scriptUrl segment; supplied/derived once, reused)
+	TSeed    int    `json:"t,omitempty"`  // login-flow per-delivery transpose seed (baked constant, extracted once, reused)
+	// SD is the login-flow per-delivery ScriptData (din order + dvc permutation). Fetched once on the
+	// first POST (RooLink /parse or cache) and echoed through the context so later POSTs of the session
+	// reuse it without another lookup. See scriptdata.go.
+	SD *ScriptData `json:"sd,omitempty"`
+}
+
+func encodeContext(c Context) string {
+	b, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func decodeContext(s string) (Context, error) {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return Context{}, fmt.Errorf("context: bad base64: %w", err)
+	}
+	var c Context
+	if err := json.Unmarshal(b, &c); err != nil {
+		return Context{}, fmt.Errorf("context: bad json: %w", err)
+	}
+	return c, nil
+}
+
+// GenerateSession produces the NEXT sensor in a session and the context to pass back.
+//
+//   - First call: pass ctxIn == "". It mints a session — anchor = in.AnchorMs (or now), seq = 0,
+//     seed from bm_sz — and generates sensor #0.
+//   - Subsequent calls: pass the context returned by the previous call. It keeps the SAME anchor
+//     (the validated stable-anchor requirement — RE_STATE cont.16/17), increments seq, and
+//     re-derives the seed from the current bm_sz (so each body differs as the cookie rotates).
+//
+// The returned ctxOut MUST be sent back on the following call. Loop until _abck shows ~0~.
+func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, err error) {
+	var c Context
+	if ctxIn == "" {
+		anchor := in.AnchorMs
+		if anchor == 0 {
+			anchor = time.Now().UnixMilli()
+		}
+		seed, serr := bmszSeed(in.Bmsz)
+		if serr != nil {
+			return "", "", serr
+		}
+		// device profile: use the caller's if given, else pick a RANDOM one — fixed for the whole session.
+		prof := in.Profile
+		if prof == "" {
+			prof = pickProfile()
+		}
+		// devl (login-flow, per-delivery): caller's if given, else GOFAST_DEVL, else derive from scriptUrl.
+		devl := in.Devl
+		if devl == "" {
+			devl = os.Getenv("GOFAST_DEVL")
+		}
+		if devl == "" {
+			devl = deriveDevl(in.ScriptUrl)
+		}
+		c = Context{AnchorMs: anchor, Seq: 0, Seed: seed, Section0: in.Section0, Profile: prof, Devl: devl, TSeed: in.TransposeSeed}
+		if in.ScriptData.Valid() == nil { // per-delivery din/dvc: carried so later POSTs reuse it
+			sd := in.ScriptData
+			c.SD = &sd
+		}
+	} else {
+		c, err = decodeContext(ctxIn)
+		if err != nil {
+			return "", "", err
+		}
+		c.Seq++
+		if in.Bmsz != "" { // bm_sz is normally stable per session; re-derive if a fresh one is sent
+			if s, e := bmszSeed(in.Bmsz); e == nil {
+				c.Seed = s
+			}
+		}
+		if in.Section0 != "" { // allow refreshing section0 mid-session (normally stable)
+			c.Section0 = in.Section0
+		}
+		if in.Profile != "" { // allow overriding the device profile mid-session (normally fixed)
+			c.Profile = in.Profile
+		}
+		if in.Devl != "" { // allow overriding the login devl mid-session (normally fixed)
+			c.Devl = in.Devl
+		}
+		if in.TransposeSeed != 0 { // allow refreshing the transpose seed mid-session (normally fixed)
+			c.TSeed = in.TransposeSeed
+		}
+		if in.ScriptData.Valid() == nil { // allow refreshing scriptData mid-session (normally fixed)
+			sd := in.ScriptData
+			c.SD = &sd
+		}
+	}
+
+	// section0 (per-session static token, cont.23) and the device profile are carried in Context so every
+	// POST in the session emits the SAME values chosen on the first POST.
+	in.Section0 = c.Section0
+	in.Profile = c.Profile
+	if c.SD != nil { // per-delivery din/dvc chosen on the first POST
+		in.ScriptData = *c.SD
+	}
+
+	// LOGIN FLOW (accounts.zalando.com): distinct 74-object grid with per-POST timing/signals (RE_STATE
+	// cont.24). Route to the login generator; send-time drives the baked elapsed timers.
+	if IsLoginFlow(in.PageUrl, in.ScriptUrl) {
+		sendMs := in.SendTimeMs
+		if sendMs == 0 {
+			sendMs = nowMsFn()
+		}
+		if sendMs < c.AnchorMs {
+			sendMs = c.AnchorMs
+		}
+		rng := rand.New(rand.NewSource(c.AnchorMs + int64(c.Seq)*7919)) // per-POST variation, session-reproducible
+		// transpose seed = the per-delivery baked constant (RE_STATE Session 7), extracted once via ExtractSeed
+		// and carried in Context. Fall back to the cipher seed if unset; GOFAST_TSEED force-overrides (for tests).
+		// ScriptData.Key is the same constant straight from /parse, so it wins over a guessed cipher-seed fallback.
+		tseed := c.Seed
+		if in.ScriptData.Key > 0 {
+			tseed = in.ScriptData.Key
+		}
+		if c.TSeed != 0 {
+			tseed = c.TSeed
+		}
+		if v := os.Getenv("GOFAST_TSEED"); v != "" {
+			if n, e := strconv.Atoi(v); e == nil {
+				tseed = n
+			}
+		}
+		sd := GenerateLoginSensor(c.Seed, tseed, in.ScriptData, in.Section0, in.PageUrl, in.ScriptUrl, in.UserAgent, in.AcceptLanguage, sendMs, c.AnchorMs, c.Seq, rng)
+		return sd, encodeContext(c), nil
+	}
+
+	// Generate against the STABLE anchor carried in the context.
+	sd, err := Generate(in, c.AnchorMs)
+	if err != nil {
+		return "", "", err
+	}
+
+	// Per-POST consistency (RE_STATE cont.10/11): recompute the `signals` field so its hash agrees
+	// with THIS POST's session-elapsed (bnq) and POST index (h46). Generate leaves the captured
+	// template's stale signals in place; emitting that unchanged on every POST desyncs the hash from
+	// the session immediately. sendMs is wall-clock now (bnq = now - anchor); clamp to the anchor so
+	// POST #0 has bnq ~ 0. The server recomputes the hash from the grid's bnq/do6/kc/ssts + UA + its
+	// own post counter, so this is what makes the emitted hash match.
+	ua := in.UserAgent
+	if ua == "" {
+		ua = tmpl.OrigInputs.UserAgent
+	}
+	sendMs := nowMsFn()
+	if sendMs < c.AnchorMs {
+		sendMs = c.AnchorMs
+	}
+	bnq := sendMs - c.AnchorMs
+	if sd2, ok := applySessionSignals(sd, bnq, int64(c.Seq), ua, c.AnchorMs); ok {
+		sd = sd2
+	}
+	return sd, encodeContext(c), nil
+}
+
+// nowMsFn returns the current ms-epoch; overridable in tests for deterministic bnq.
+var nowMsFn = func() int64 { return time.Now().UnixMilli() }

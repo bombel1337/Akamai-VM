@@ -11,6 +11,7 @@
 //	gofast timemap <f>  # model the timing fields (anchor / elapsed / static) in a capture
 //	gofast shift <f>    # coherent-replay: shift the anchor so a captured body is fresh now
 //	gofast harvest <f>  # harvest.json -> validate + emit a ready-to-POST curl (the working path)
+//	gofast parse <f>    # akamai script -> the delivery's ScriptData (din/dvc/key/ver) via RooLink /parse
 //	gofast serve        # HTTP API: POST /sensor with an input.json body -> sensor_data string
 //
 // See WORKFLOW.md for the full roadmap. Deobfuscation covers phase 2; generate/
@@ -69,6 +70,14 @@ func main() {
 		err = runHarvest(os.Args[2:])
 	case "serve":
 		err = runServe(os.Args[2:])
+	case "post":
+		err = runPost(os.Args[2:])
+	case "poolbuild":
+		err = runPoolBuild(os.Args[2:])
+	case "parse":
+		err = runParse(os.Args[2:])
+	case "vendor":
+		err = runVendor(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "gofast: unknown subcommand %q (want: deobfuscate | generate | selftest | serve)\n", cmd)
 		os.Exit(2)
