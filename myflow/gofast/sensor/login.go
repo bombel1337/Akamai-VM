@@ -392,7 +392,7 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	g = strings.Replace(g, `"pte":0`, `"pte":`+strconv.Itoa(te), 1)
 	g = strings.Replace(g, `"dme":"0,192,-1,-1,-1,-1,-1,-1,-1,-1,-1;"`, `"dme":"0,`+strconv.Itoa(dmvl)+`,-1,-1,-1,-1,-1,-1,-1,-1,-1;"`, 1)
 	g = strings.Replace(g, `"doe":"0,192,-1,-1,-1;"`, `"doe":"0,`+strconv.Itoa(devl)+`,-1,-1,-1;"`, 1)
-	g = strings.Replace(g, `"ajr":"2026|384"`, `"ajr":"`+synthAjr(rng, postIdx, mc)+`"`, 1)
+	g = strings.Replace(g, `"ajr":"2026|384"`, `"ajr":"`+synthAjr(rng, postIdx, mc, ssts)+`"`, 1)
 	// ajt = "<a>,<postIdx>". Vendor's cleared session: 0,0 | 10,1 | 11,2 | 1,3 | 1,4. Second field is the
 	// post index; the first is 0 on the idle first post, ~10-11 on the next two, then 1. The old
 	// "rng(15),postIdx" scattered the first field over a range the vendor never uses.
@@ -761,7 +761,7 @@ func synthMevCal(rng *rand.Rand, M, endT int) (mev string, lastT int) {
 //
 // HONEST SCOPE: the SHAPE and the internal V/2, V/K and N-repeat relations are read directly off three
 // samples and are solid; what V actually measures is unknown, so its magnitude is modelled, not derived.
-func synthAjr(rng *rand.Rand, postIdx, mc int) string {
+func synthAjr(rng *rand.Rand, postIdx, mc, ssts int) string {
 	// Decomposed from the vendor session that CLEARED:
 	//
 	//	post V              K  N    tail
@@ -784,18 +784,21 @@ func synthAjr(rng *rand.Rand, postIdx, mc int) string {
 	// still unknown.
 	const maxV = 1 << 55 // keep any session length inside int64; an earlier V^1.5 model overflowed
 
-	k := int64(3 + rng.Intn(3)) // observed 3, 4, 5
+	// K is the ajax-request count of the login flow, and it is CONSTANT at 3: the vendor's real ajr uses
+	// index 3 as the third pair on every post (1,V,2,V/2,3,V/3), where earlier "3,4,5" came from decoding
+	// a different-delivery fixture. Emitting K=4/5 puts a third index the login flow never produces —
+	// caught by the cross-post diagnostic (a real ajr from ANY post clears, ours did not).
+	k := int64(3)
+	// V sits in a BOUNDED band, it does not compound to infinity. The vendor's real V: idle ~4-7M, active
+	// ~2.7-10.8B, and CONSTANT ~10.18B on the submit reposts — it plateaus around 1e10, never grows past
+	// ~1.1e10. The old per-post multiply pushed later posts to 1e11+, well outside anything observed,
+	// which is what the cross-post diagnostic pinned (a real ajr clears; ours, with a runaway V, did not).
+	_ = maxV
 	var v float64
 	if postIdx <= 1 {
-		v = float64(1_500_000 + rng.Intn(8_000_000)) // both idle posts sit in the low millions
+		v = float64(4_000_000 + rng.Intn(4_000_000)) // idle: ~4-8M
 	} else {
-		v = float64(1_200_000_000 + rng.Intn(1_800_000_000))
-		for i := 2; i < postIdx; i++ {
-			v *= 1.5 + rng.Float64()*9
-			if v > maxV {
-				v = maxV
-			}
-		}
+		v = float64(2_500_000_000 + rng.Intn(8_500_000_000)) // active: ~2.5-11B, no compounding
 	}
 	iv := int64(v)
 	iv -= iv % (2 * k) // keep V/2 and V/K exact, as they are in every observed post
@@ -807,12 +810,20 @@ func synthAjr(rng *rand.Rand, postIdx, mc int) string {
 		return pairs + fmt.Sprintf("|-1|2,1,%d,%d,%d",
 			52+rng.Intn(8), 140+rng.Intn(120), 230+rng.Intn(50))
 	}
-	// active: N is a small ajax-request count (captured 3/5/8 — NOT mc), tail = [N,1,~67100,~240,~70].
-	// The col3 ~67100 is the fix that matters: it is a near-constant timing the vendor emits on every
-	// active post (67102/67156/67056), and gofast was emitting 3000-13000 there — off by ~5-10x.
+	// active: N is a small ajax-request count (captured 3/5/8 — NOT mc), tail = [N,1,COL3,~240,~70].
+	//
+	// ★ COL3 ≈ ssts. It is the session ELAPSED TIME, not a constant: fixture col3 3241/3369/12581 tracks
+	// ssts 3337/3714/12943 (col3 = ssts minus a few hundred ms). An earlier "~67100" reading came from a
+	// sandbox capture whose clock was inflated — its ssts was ~67000 too. gofast emitted a disconnected
+	// random col3, so ajr was INCONSISTENT with the post's own ssts, which is the check the cross-post
+	// diagnostic implicated (a real ajr — always ssts-consistent — clears; ours did not).
 	n := 3 + rng.Intn(7) // captured ajax counts were single digit, not mc-derived
+	col3 := ssts - (80 + rng.Intn(320))
+	if col3 < 1 {
+		col3 = ssts
+	}
 	return pairs + fmt.Sprintf("|%d|%d,1,%d,%d,%d",
-		n, n, 67000+rng.Intn(250), 215+rng.Intn(50), 60+rng.Intn(20))
+		n, n, col3, 215+rng.Intn(50), 60+rng.Intn(20))
 }
 
 // sessionConstants holds every value that must be identical on every post of a session.

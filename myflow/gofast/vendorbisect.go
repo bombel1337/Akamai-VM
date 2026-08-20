@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ func vendorBisect(args []string) error {
 	page, ua := "", ""
 	var only []string
 	singles := map[string][]string{}
+	vendorShift := 0 // 0 = substitute OUR value; N>0 = substitute another VENDOR post's REAL value (post i <- post i+N)
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--page":
@@ -39,6 +41,12 @@ func vendorBisect(args []string) error {
 		case "--ua":
 			i++
 			ua = args[i]
+		case "--vendor-shift":
+			// Diagnostic: source the substituted field from vendor post (i+N) instead of our generator.
+			// If a REAL-but-wrong-post value breaks the clear, the field is coupled to per-post state and
+			// is effectively impossible to reproduce offline. If it clears, only the shape/range matters.
+			i++
+			vendorShift = atoiOrZero(args[i])
 		case "--groups":
 			i++
 			only = strings.Split(args[i], ",")
@@ -218,7 +226,26 @@ func vendorBisect(args []string) error {
 				patched = append(patched, sensor.ReEncodeWith(vp, vGrid, sd.Key, f3Ov, metaOv))
 				continue
 			}
-			newGrid, app := sensor.ApplyGroup(vGrid, ourGrids[i], fields)
+			// Choose the donor grid: OURS (default), or another VENDOR post (--vendor-shift N) for the
+			// coupling diagnostic.
+			donor := ourGrids[i]
+			if vendorShift != 0 {
+				j := (i + vendorShift) % len(built)
+				if dj := sensor.DecodeV3(built[j]); dj.OK {
+					donor = sensor.InvTransposeGrid(dj.Plain, sd.Key)
+				}
+			}
+			// ajr's tail col3 is coupled to the post's ssts (col3 ~ ssts). Our donor carries OUR ssts, but
+			// it lands in the VENDOR grid with the vendor's ssts — a mismatch the substitution creates by
+			// construction. Rewrite our ajr's col3 to the target grid's ssts so the coupled field can be
+			// tested for its VALUE rather than an artefact of transplanting it. Only when testing ajr from
+			// our own generator.
+			if vendorShift == 0 && (gname == "ajr" || contains(fields, "ajr")) {
+				if vssts, ok := sensor.GetGridField(vGrid, "ssts"); ok {
+					donor = sensor.RewriteAjrCol3(donor, vssts)
+				}
+			}
+			newGrid, app := sensor.ApplyGroup(vGrid, donor, fields)
 			if len(app) > len(applied) {
 				applied = app
 			}
@@ -247,6 +274,20 @@ func vendorBisect(args []string) error {
 func parseInt64(s string) int64 {
 	var n int64
 	fmt.Sscan(strings.TrimSpace(s), &n)
+	return n
+}
+
+func contains(ss []string, x string) bool {
+	for _, s := range ss {
+		if s == x {
+			return true
+		}
+	}
+	return false
+}
+
+func atoiOrZero(s string) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(s))
 	return n
 }
 

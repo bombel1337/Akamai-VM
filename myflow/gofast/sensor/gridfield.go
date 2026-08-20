@@ -1,6 +1,7 @@
 package sensor
 
 import (
+	"strconv"
 	"strings"
 )
 
@@ -166,6 +167,34 @@ func ReEncodeWith(original, newCanonical string, transposeSeed int, f3Override, 
 		meta = metaOverride
 	}
 	return prefix + encodeV3(sec[0], meta, seed, transpose(newCanonical, ":", transposeSeed))
+}
+
+// RewriteAjrCol3 rewrites the ajr field's tail col3 (the session-elapsed timing, ~ssts) to a new value
+// inside a canonical grid. Used by the bisect to keep an ajr coupled to the grid it is transplanted
+// into. ssts is passed as its raw JSON text (a number). No-op if ajr is absent or idle (col3 is small
+// on idle posts and not ssts-coupled there).
+func RewriteAjrCol3(canon, sstsRaw string) string {
+	v, ok := GetGridField(canon, "ajr")
+	if !ok {
+		return canon
+	}
+	inner := strings.Trim(v, `"`)
+	parts := strings.Split(inner, "|")
+	if len(parts) != 3 || parts[1] == "-1" { // idle post: col3 not ssts-coupled
+		return canon
+	}
+	tail := strings.Split(parts[2], ",")
+	if len(tail) < 3 {
+		return canon
+	}
+	ssts := strings.TrimSpace(sstsRaw)
+	// col3 sits a few hundred ms below ssts
+	if n := atoiOr(ssts, 0); n > 400 {
+		ssts = strconv.Itoa(n - 200)
+	}
+	tail[2] = ssts
+	parts[2] = strings.Join(tail, ",")
+	return SetGridField(canon, "ajr", `"`+strings.Join(parts, "|")+`"`)
 }
 
 // PrefixF3 returns the f3 field (index 3) of a wire payload's prefix.

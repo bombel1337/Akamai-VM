@@ -3707,3 +3707,28 @@ This is the same wall the whole project circled: the only faithful source of the
 Kept the data-confirmed ajr tail/idle fixes (more accurate regardless). NEXT if pursuing further: confirm the
 coupling with a cheap diagnostic (substitute post i+1's REAL ajr into post i — if that also breaks, ajr is tightly
 coupled to per-post state and offline reproduction is effectively impossible), then decide offline-vs-bridge.
+
+### Session 13 cont.12 — ★ ajr is REPRODUCIBLE (ceiling disproven); col3≈ssts derived; internal-consistency gate remains
+Added a cross-post diagnostic to the bisect (`--vendor-shift N`: substitute another vendor post's REAL field).
+**Result: a real ajr from a DIFFERENT post CLEARS.** So ajr is NOT coupled to per-post state and IS reproducible
+offline — the "runtime-measurement, impossible offline" ceiling is DISPROVEN for ajr. Ours breaks only because the
+values are wrong, not because the field is unforgeable.
+
+Derived from data (fixture vs sandbox-hook comparison):
+- **ajr tail col3 ≈ ssts** (the session elapsed clock): fixture col3 3241/3369/12581 tracks ssts 3337/3714/12943
+  (col3 = ssts minus ~100-360ms). The sandbox hook's col3 was ~67000 only because ITS ssts was inflated by wre's
+  clock. gofast emitted a disconnected random col3 — now wired to `ssts`.
+- **K (3rd pair index) = ajax request count**, small (3-5), not the 3+rng(3) I had; **V is BOUNDED** ~4-8M idle /
+  ~2.5-11B active and PLATEAUS (does not compound to 1e11 as the old per-post multiply did); **N is a small ajax
+  count**, not mc. All fixed toward the observed values.
+
+**But ajr STILL breaks the bisect even with col3 aligned to the target ssts.** Two harness caveats discovered:
+1. The bisect false-breaks ssts-COUPLED fields, because it transplants OUR ajr (our ssts) into the VENDOR grid (its
+   ssts). Added `RewriteAjrCol3` to align col3 to the target — necessary but not sufficient.
+2. The full `vendor accept` gofast arm can't isolate ajr either, because **dvc independently breaks** the clear.
+So neither test can currently CONFIRM ajr in isolation. What's left wrong in ajr is an internal consistency among
+V/N/col4/col5 that our range-based synthesis doesn't capture — solvable only by reading the producer.
+
+**STATE:** ajr improved and provably reproducible-in-principle; exact acceptance needs the producer (decoder-resolved).
+dvc still the hard blocker (decoder-encoded token). Both need the `wre capture`->resolve->read flow, which needs a
+recording; wre is built. gofast bridge remains the working product. Full suite green.
