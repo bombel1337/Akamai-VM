@@ -3682,3 +3682,28 @@ remains the shipping product meanwhile.
 **NEXT:** author targets/akamai.toml from example.toml -> `wre capture` the login page (sandbox profile) -> re-deobf
 with the recording -> read the dvc and ajr producer functions -> port to sensor/login.go -> gate each with
 `vendor bisect --fields dvc` / `--fields ajr` flipping BREAKS->CLEARS.
+
+### Session 13 cont.11 — ajr HOOKED in the sandbox: it encodes ajax-request timings (likely a runtime-coupling ceiling)
+Authored `targets/akamai.toml` (from example.toml) so `wre mount` runs the login script with a browser surface
+(`document` defined; bmak needs event-triggering to appear). `wre capture` needs a REAL Chrome (excluded by the
+sandbox-only choice), so used a **wred PRELUDE hook** instead (sandbox-only, as chosen): wrapped
+`Array.prototype.join` to capture how ajr/dvc are assembled.
+
+**ajr decoded (hook, live sandbox):** it encodes **ajax-request timings**. Wire `1,V,2,V/2,K,V/K|N|N,1,C3,C4,C5`:
+- V is a base; the pairs are V, V/2, V/K (exact integer division). V spans ~4-6M (idle) to ~2.7-10.8B (active),
+  non-monotonic.
+- **tail col3 is ~67100 on EVERY active post** (67102/67156/67056), near-constant — gofast emitted 3000-13000,
+  off ~5-10x. FIXED to ~67000. Idle col3 ~55 (was ~30), also fixed. tail[0]==N confirmed.
+- **N is a small ajax count (3/5/8), NOT mc** (earlier "N tracks mc" was from a different capture with different
+  values). Changed N to a small count.
+
+**Re-bisected ajr after the tail fix: STILL BREAKS.** So the server checks V's derivation or a *consistency* with
+the session's real ajax activity, not just the tail range. Strong hypothesis: **ajr (and dvc) are runtime-measurement
+fields** — ajr = durations of real XHRs the script made; dvc = a hash of real device reads. An OFFLINE generator made
+no such requests/reads, so it cannot reproduce them faithfully, and the server likely recomputes/cross-checks them.
+This is the same wall the whole project circled: the only faithful source of these values is running the real script
+— which is exactly what `gofast bridge` does (and clears).
+
+Kept the data-confirmed ajr tail/idle fixes (more accurate regardless). NEXT if pursuing further: confirm the
+coupling with a cheap diagnostic (substitute post i+1's REAL ajr into post i — if that also breaks, ajr is tightly
+coupled to per-post state and offline reproduction is effectively impossible), then decide offline-vs-bridge.

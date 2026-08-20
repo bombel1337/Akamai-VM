@@ -802,17 +802,17 @@ func synthAjr(rng *rand.Rand, postIdx, mc int) string {
 	pairs := fmt.Sprintf("1,%d,2,%d,%d,%d", iv, iv/2, k, iv/k)
 
 	if postIdx <= 1 {
-		// idle: N is -1 and the tail opens with a small unrelated count
-		return pairs + fmt.Sprintf("|-1|%d,1,%d,%d,%d",
-			2+rng.Intn(3), 20+rng.Intn(25), 140+rng.Intn(80), 280+rng.Intn(20))
+		// idle: N is -1, tail = [2,1,~55,~200,~255]. Captured (hook, sandbox): [2,1,57,253,236] and
+		// [2,1,54,145,275] — tail[0]=2, col3 ~55 (NOT ~30), col4 145-253, col5 236-275.
+		return pairs + fmt.Sprintf("|-1|2,1,%d,%d,%d",
+			52+rng.Intn(8), 140+rng.Intn(120), 230+rng.Intn(50))
 	}
-	// active: N sits just under mc, and the tail repeats it
-	n := mc - (3 + rng.Intn(5))
-	if n < 1 {
-		n = 1
-	}
+	// active: N is a small ajax-request count (captured 3/5/8 — NOT mc), tail = [N,1,~67100,~240,~70].
+	// The col3 ~67100 is the fix that matters: it is a near-constant timing the vendor emits on every
+	// active post (67102/67156/67056), and gofast was emitting 3000-13000 there — off by ~5-10x.
+	n := 3 + rng.Intn(7) // captured ajax counts were single digit, not mc-derived
 	return pairs + fmt.Sprintf("|%d|%d,1,%d,%d,%d",
-		n, n, 3000+rng.Intn(10000), 320+rng.Intn(200), 88+rng.Intn(28))
+		n, n, 67000+rng.Intn(250), 215+rng.Intn(50), 60+rng.Intn(20))
 }
 
 // sessionConstants holds every value that must be identical on every post of a session.
