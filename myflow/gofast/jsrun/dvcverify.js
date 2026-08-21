@@ -22,11 +22,14 @@ function buildPI(ZE, L6) {
   }
   return { pI, Gv };
 }
-function jsPart(pI, L6) {
-  let JS = "", D6 = String(L6) + String(startTs);
-  for (let C2 = 0; C2 < D6.length; C2++) JS += pI[parseInt(D6.charAt(C2), 10) % pI.length];
+function jsPartVariant(pI, L6, order, step, off) {
+  const D6 = order === 0 ? (String(L6) + String(startTs)) : (String(startTs) + String(L6));
+  let JS = "";
+  for (let i = off; i < D6.length && JS.length < (String(L6).length + 13); i += step)
+    JS += pI[parseInt(D6.charAt(i % D6.length), 10) % pI.length];
   return JS;
 }
+function jsPart(pI, L6) { return jsPartVariant(pI, L6, 0, 1, 0); }
 function cjPart(pI, Gv, L6, w5) {
   let G = (Gv + vE(String("") + String(w5) + String(L6))) >>> 0;
   let CY = E6(G); while (CY.length < 6) CY += "0";
@@ -50,18 +53,20 @@ const jsTarget = target.slice(0, target.length - 6);
 const cjTarget = target.slice(target.length - 6);
 console.log('JS target:', jsTarget, '| cj target:', cjTarget);
 
-// Stage 1: brute ZE,L6 to match the JS part
+// Stage 1: brute ZE,L6 AND the loop-step variant (order/step/off) to match the JS part
 let found = null;
 const L6lo = l6len === 2 ? 10 : (l6len === 1 ? 0 : 100), L6hi = l6len === 2 ? 99 : (l6len === 1 ? 9 : 999);
 outer:
-for (let L6 = L6lo; L6 <= L6hi; L6++) {
-  for (let ZE = 0; ZE <= 5000; ZE++) {
-    const { pI, Gv } = buildPI(ZE, L6);
-    if (!pI.length) continue;
-    if (jsPart(pI, L6) === jsTarget) { found = { ZE, L6, pI, Gv }; break outer; }
+for (const order of [0, 1]) for (const step of [1, 2, 3, 4]) for (const off of [0, 1]) {
+  for (let L6 = L6lo; L6 <= L6hi; L6++) {
+    for (let ZE = 0; ZE <= 3000; ZE++) {
+      const { pI, Gv } = buildPI(ZE, L6);
+      if (!pI.length) continue;
+      if (jsPartVariant(pI, L6, order, step, off) === jsTarget) { found = { ZE, L6, pI, Gv, order, step, off }; console.log('VARIANT: order=' + order + ' step=' + step + ' off=' + off); break outer; }
+    }
   }
 }
-if (!found) { console.log('STAGE1: no ZE,L6 in range reproduces the JS part'); process.exit(0); }
+if (!found) { console.log('STAGE1: no ZE,L6,variant reproduces the JS part'); process.exit(0); }
 console.log('STAGE1 MATCH: ZE=' + found.ZE + ' L6=' + found.L6 + ' pI.len=' + found.pI.length + ' pI=' + found.pI.join(''));
 // Stage 2: brute w5 to match cj
 let w5m = null;
