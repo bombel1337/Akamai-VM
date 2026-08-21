@@ -4028,3 +4028,30 @@ startTs(bmak)=1787320637356, UA=Chrome/151 Win64; dvc: `d3iYi9dahf3hYia2dY12`(n4
 
 ### NEXT: resolve op-126 proxy stepping → port `_Xv` to Go → verify vs the 3 samples → find what ZE/L6/w5
 are (brute shows their values; then identify them as known per-post state or capture the caller).
+
+---
+
+## Session 13 cont.20 — VM EXECUTOR built (`jsrun/dvcexec.js`): runs the bytecode, `_fR`/`_E6` verified
+
+Built a faithful Node executor for the captured bytecode, driven by `login_vm_bundle.json` (53 opcodes +
+52 symbols) + inferred constants. Key facts nailed down while building it:
+- Main loop is `while(PC<len){ op=readByte(); this[op](this) }`; **HZ.p=102** is the block/return
+  terminator (op 121 runs a block until it reads opcode 102). Inferred consts: Zd=0, PL=1, DZ=2, rW=8,
+  read4byte shifts rw=24/qU=16/rW=8. Global resolve = `bL(name)` (op 252/186) → boxed `{x:globalThis[name]}`.
+  Function store = `UW(name,val)` (op 41 else-branch) into a name registry that `bL` also reads.
+- The program (2481 bytes) defines 4 closures via **op 97** (function-literal) at pcs 122/178/334/2466 =
+  `_fR, _E6, _vE, _Xv`. Captured them by wrapping op 97.
+- **VERIFIED**: `_fR()` returns the exact cleaned userAgent; `_E6(5)` returns `"101"` (=5 in binary). So
+  the executor + opcode semantics are correct for straight-line code.
+
+### The one remaining bug: loop-counter box identity
+`_vE` (djb2) and `_Xv`'s pool/JS/cj loops spin. Traced it precisely (op 199 cmp + op 23/13 jumps +
+op 126 inc): the counter increments fine (`inc126 Rg=2 x:0->1`) but the loop's comparison re-reads the
+counter as **0 every iteration** — op 126 bumps one box's closure var while the loop reads `Sw` from a
+different box/register. So my box/register model isn't sharing the counter's storage the way the VM does.
+Fixing this (make op 126's increment land on the same slot the loop reads, likely op-150 slot-boxes vs
+op-165 closure-var boxes) makes the loops terminate → then call `_Xv(_,w5,L6,ZE)`, brute inputs to match
+the 3 live samples (`d3iYi9dahf3hYia2dY12` etc. at startTs=1787320637356), and port to Go.
+
+Everything to finish is now local + offline: `jsrun/dvcexec.js` (executor), `login_vm_bundle.json`
+(matched VM), `dvcverify.js` (native-port checker), the 3 ground-truth samples, and `_dvc_corpus/`.
