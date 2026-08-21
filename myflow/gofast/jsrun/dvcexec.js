@@ -26,7 +26,7 @@ Object.assign(scope, {
 // NOT these tables, so returning 'object'/'' for the typeof-checks and init-strings is enough.
 global.Id = new Proxy({}, { get: () => (() => 'object') });
 global.tF = new Proxy({}, { get: () => (() => '') });
-global.rN = new Proxy({}, { get: () => (() => '') });
+global.rN = new Proxy({}, { get: () => (() => 'length') });  // op116 peek uses kF()[..]() as the stack "length" key
 global.Vh = new Proxy({}, { get: () => (() => '') });
 global.Jd = new Proxy({}, { get: () => (() => '') });
 global.DF = () => new Proxy({}, { get: () => 'k' });
@@ -123,9 +123,16 @@ if (created[3]) {
   const JNk = scope.JN, nRk = scope.nR, Opk = scope.Op, xRk = scope.xR;
   global.__LOG = [];
   const push = (s) => { if (global.__LOG && global.__LOG.length < 40) global.__LOG.push(s); };
-  vm[199] = function () { const a = this[nRk](), b = this[nRk](); push('cmp ' + a + '<' + b); this[JNk].push(scope.CB(a, b)); };
+  const dumpStack = (st) => '[' + st.map(v => (v && typeof v === 'object' && 'x' in v) ? ('B' + v.x) : (typeof v === 'function' ? 'fn' : (typeof v === 'string' ? '"' + v.slice(0, 3) + '"' : v))).join(',') + ']';
+  vm[199] = function () { push('cmp stk=' + dumpStack(this[JNk])); const a = this[nRk](), b = this[nRk](); push('  ' + a + '<' + b); this[JNk].push(scope.CB(a, b)); };
   vm[82] = function () { const NE = arguments[0], dG = arguments[1]; push('setReg[' + NE + ']=' + (typeof dG === 'object' ? 'box' : dG)); this[Opk][NE] = dG; };
-  vm[126] = function () { const TJ = this[JNk].pop(); const Rg = this[xRk](); const before = TJ && TJ.x; if (Rg > 1) { TJ.x++; } else { this[JNk].push(new Proxy(TJ, { get(xd, PZ) { if (PZ === 'x') return xd.x++; return xd[PZ]; } })); } push('inc126 Rg=' + Rg + ' x:' + before + '->' + (TJ && TJ.x)); };
+  vm[126] = function () { push('inc126 pre stk=' + dumpStack(this[JNk])); const TJ = this[JNk].pop(); const Rg = this[xRk](); const before = TJ && TJ.x; if (Rg > 1) { TJ.x++; this[JNk].push(TJ); } else { this[JNk].push(new Proxy(TJ, { get(xd, PZ) { if (PZ === 'x') return xd.x++; return xd[PZ]; } })); } push('  Rg=' + Rg + ' x:' + before + '->' + (TJ && TJ.x)); };
+  for (const bop of [150, 165, 208]) { const hb = handlers[bop]; vm[bop] = function () { const r = hb.apply(this, arguments); push('box' + bop + '(' + Array.from(arguments).map(a => typeof a === 'object' ? 'o' : a).join(',') + ')=' + (r && 'x' in r ? 'B' + r.x : r)); return r; }; }
+  const h163 = handlers[163];
+  vm[163] = function (hU) { const v = this[Opk][hU]; push('getReg[' + hU + ']=' + (v && typeof v === 'object' ? ('box' + (v.x)) : v)); return v; };
+  const _UW = scope.UW, _bL = scope.bL;
+  scope.UW = function (nm, v) { push('UW ' + nm + '=' + (v && typeof v === 'object' ? 'box' : v)); _UW.call(this, nm, v); };
+  scope.bL = function (cd) { const r = _bL(cd); push('bL ' + cd + '=' + (r && r.x && typeof r.x === 'object' ? 'box' : (r ? r.x : r))); return r; };
   const h13 = handlers[13], h23 = handlers[23];
   vm[13] = function () { const c = this[xRk](); const zR = this[48](); const cond = this[nRk](c); push('jmp13 c=' + c + ' cond=' + cond + ' ->' + zR); if (cond) this[Opk][scope.HZ.V] = zR; };
   vm[23] = function () { const nZ = this[xRk](); const YJ = this[48](); const cond = this[nRk](nZ); push('jmp23 nZ=' + nZ + ' !cond=' + (!cond) + ' ->' + YJ); if (!cond) this[Opk][scope.HZ.V] = YJ; };

@@ -4055,3 +4055,31 @@ the 3 live samples (`d3iYi9dahf3hYia2dY12` etc. at startTs=1787320637356), and p
 
 Everything to finish is now local + offline: `jsrun/dvcexec.js` (executor), `login_vm_bundle.json`
 (matched VM), `dvcverify.js` (native-port checker), the 3 ground-truth samples, and `_dvc_corpus/`.
+
+---
+
+## Session 13 cont.21 — executor loop bug root-caused: needs the string DECODER (not stubbable)
+
+Traced the loop hang to the byte, with full stack dumps (in `dvcexec.js` debug). The djb2 loop:
+`box150(ab,length)=B2` (len), `cmp [.,.,0,B2,B0] 0<2`, `box150(ab,charCodeAt)`, `box208(97)` (='a'), inc
+counter 0->1, jump back — but the NEXT `cmp` reads the counter as **0 again**. The counter lives at a
+FRAME slot (the persistent `0`/`-32` low in the stack), read via op 116's peek:
+`this[JN][ WU(this[JN][ kF()[IB(LG)](sW(Zd),dL,PL,OL(cF)) ], PL) ]`.
+
+**Root cause:** `kF()[IB(LG)](...)` is a **string-DECODER call that computes the frame index** — NOT a
+constant. My decoder-table stubs return fixed strings ("length"/"object"), so the peek reads the wrong
+slot (top instead of the frame-relative counter), re-reading a stale 0 → infinite loop. Straight-line
+code (`_fR`, `_E6`) works because it never hits frame-relative loop addressing; every loop does.
+
+**So the executor needs the REAL decoder resolved** (the same runtime string decoder from cont.14/16:
+it builds strings char-by-char and here also computes frame offsets). Options to finish:
+1. Resolve the specific decoder calls _Xv's loops use — capture their outputs in the browser (a handful of
+   `kF()[IB(LG)](...)` results), hardcode them, re-run the executor. Smallest step.
+2. `wre deobf` with a browser capture (apply-call-table) to resolve the decoder wholesale, then the
+   executor's stubs become real.
+3. Instead of executing, instrument the LIVE `_Xv` in the browser to log its exact per-iteration indices
+   (hook the alphabet/charCodeAt access) and read the stepping directly.
+
+The executor (`dvcexec.js`) is correct for straight-line ops and is the closest path — it just needs the
+frame-index decoder call(s) resolved. `_fR`/`_E6` verified; `HZ.p=102`, box/store/resolve semantics all
+solved and documented above.
