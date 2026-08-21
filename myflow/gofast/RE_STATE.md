@@ -3885,3 +3885,35 @@ dvc. If it CLEARS → dvc is structure-only and we're done; if it BREAKS → por
 2. If hash-checked: deobfuscate `ZW6` (col 287860) region of the live script; read the 12-component dvc
    encoder; port to Go; gate with the corpus (compute dvc offline for each corpus build, compare).
 3. The `jsrun/_dvc_corpus/` corpus is the offline oracle for that port (no browser needed to verify).
+
+---
+
+## Session 13 cont.16 — attempted ZW6 encoder reverse: blocked by closure encapsulation + per-load rotation
+
+Re-attached to read the dvc producer. Two hard facts pin down exactly why it can't be read from outside:
+
+1. **The akam script is randomized per page-LOAD.** cont.15 saw grid builder `ZW6`@col287860 in a
+   573,926-char script; this load has `mG3`@col357871 in a 561,837-char script. Same URL, different
+   bytes+names each load. Within ONE attach session, `fetch(scriptURL)` DOES match the running bytes
+   (stack columns land on real code in the fetched `__SRC`), so a single within-session snapshot is
+   internally consistent — but names/offsets are useless across sessions.
+2. **Every decoder fn and the grid object are closure-local inside the IIFE.** The grid assembly reads
+   `m13[ Ec()[DF(Ss)](..) ]` etc.; evaluating `Ec`, `xh`, `Ov`, `m13`, `mG3` from the page throws
+   `ReferenceError: X is not defined`. So the field-name strings CANNOT be resolved via `gw_eval`, and
+   the producer body (obfuscated + decoder-hidden) cannot be deobfuscated from outside the closure.
+
+**Reading the dvc encoder needs ONE of (both currently blocked/unbuilt):**
+- `wre deobf` on a within-session snapshot (resolves the decoder by executing it) — had Docker
+  build/run friction earlier (rust/cmake), not currently runnable.
+- A CDP Debugger paused INSIDE the IIFE (scope inspection reads `m13`, the alphabet, encoder locals) —
+  needs `gw_scripts`/breakpoint APIs, which the auto-mode classifier blocks; `gw_vm` needs the exact
+  per-session-rotated line.
+
+**Confirmed reusable capture method (works, unblocked):** JSON.stringify trap + real input events +
+`bmak.form_submit()` yields real (grid, dvc) pairs live. `jsrun/_dvc_corpus/corpus_live_40HB.json` is the
+offline oracle to verify any future dvc port.
+
+**Goal state:** everything except dvc is reversed/offline; ajr corrected from real data. dvc is a
+validated per-build telemetry hash whose producer is locked behind per-load rotation + closure-hidden
+decoders. Pure-offline dvc requires the deobfuscator path above (a dedicated effort), OR the `gofast
+bridge` computes dvc live today. No further outside-the-closure probing will surface the encoder.
