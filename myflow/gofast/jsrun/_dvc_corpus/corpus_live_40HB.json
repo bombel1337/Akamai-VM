@@ -1,0 +1,21 @@
+{
+  "_note": "Ground-truth corpus from LIVE delivery ver=40HB4Y4HkBF17vrR7Xj0LnqneI7R3BKAshidlqzoo5Q= (accounts.zalando.com, 2026-08-21). Captured via ghostwire real-Chrome: JSON.stringify trap on the grid object after driving real input events + bmak.form_submit(). Same session, same device -> per-build dvc varies with telemetry. perm is delivery-constant l+g+j+c+d+h+f+a+k+b+e+i+ (12 components a-l). dvc = <prefix 20-21ch charset 12379BQYacdfghijklmprsvwy>,<n 3-5>,<perm>. Grid builder = ZW6 (col 287860), serializer jJ6 (col 242573) in the live script.",
+  "perm": "l+g+j+c+d+h+f+a+k+b+e+i+",
+  "builds": [
+    {"dvc":"9c3hihcjhi9idai92BzQ2","n":5,"ajr":"1,2288472,2,1144236,3,762824|-1|3,1,34,142,158","ajt":"13,42","ran":"0.791437466395","kevl":1286147,"tovl":1286146,"delt":427850,"ssts":427850,"tst":76145679,"jsrf1":34448,"jsrf2":81,"nte":175,"if":"864,username,1,0,1,0,427849,1;"},
+    {"dvc":"ifdk7k9qk7i7fd7a97217","n":3,"ajr":"1,1008657,3,336219,9,112073|-1|1,1,37,233,117","ajt":"13,43","ran":"0.707206013353","kevl":3429803,"tovl":3429802,"delt":427860,"ssts":427860,"tst":80424271,"jsrf1":38751,"jsrf2":64,"nte":180,"if":"864,username,3,0,1,2,427859,1;"},
+    {"dvc":"ee3iYicjiYeYdcfaiq1wu","n":4,"ajr":"1,10365005,5,2073001,7,1480715|-1|5,1,41,233,217","ajt":"13,44","ran":"0.507124669253","kevl":3001127,"tovl":3001126,"delt":427867,"ssts":427867,"tst":84702933,"jsrf1":75262,"jsrf2":64,"nte":185,"if":"864,username,6,0,1,5,427867,1;"},
+    {"dvc":"fg3iYicjiYfYddfgmiwqa","n":4,"ajr":"1,5003436,2,2501718,3,1667812|-1|4,1,37,177,191","ajt":"13,45","ran":"0.841877650420","kevl":3429924,"tovl":3429923,"delt":427876,"ssts":427876,"tst":88981677,"jsrf1":87524,"jsrf2":86,"nte":190,"if":"864,username,8,1,2,5,427875,1;"},
+    {"dvc":"fY3klkc7klfldfcipkx2x","n":3,"ajr":"1,6858000,2,3429000,3,2286000|-1|2,1,50,254,270","ajt":"13,46","ran":"0.07123342335","kevl":3001242,"tovl":3001241,"delt":427884,"ssts":427884,"tst":93260504,"jsrf1":38660,"jsrf2":81,"nte":195,"if":"864,username,11,2,4,5,427883,1;"},
+    {"dvc":"gjdjkj97jkgkfgka9k2hq","n":4,"ajr":"1,4089940,2,2044970,4,1022485|-1|2,1,38,235,229","ajt":"13,47","ran":"0.769077058384","kevl":1286266,"tovl":1286265,"delt":427890,"ssts":427890,"tst":94972060,"jsrf1":74201,"jsrf2":86,"nte":196,"if":"864,username,12,2,5,5,427889,1;"},
+    {"dvc":"ek3ikiclikekdffau3cwe","n":3,"ajr":"1,4503708,2,2251854,3,1501236|-1|3,1,44,223,153","ajt":"13,48","ran":"0.814948587407","kevl":1,"tovl":0,"delt":427897,"ssts":427897,"tst":95399956,"jsrf1":29299,"jsrf2":37,"nte":196,"if":null},
+    {"dvc":"gmcjkjdmjkgkfidomyjr1","n":3,"ajr":"1,1788480,2,894240,3,596160|-1|4,1,30,138,108","ajt":"13,49","ran":"0.252297972126","kevl":2139520,"tovl":2139519,"delt":427904,"ssts":427904,"tst":98395275,"jsrf1":77164,"jsrf2":79,"nte":200,"if":"883,hidden-password-input,0,0,0,0,427903,2;"}
+  ],
+  "session_constants": {
+    "ver":"40HB4Y4HkBF17vrR7Xj0LnqneI7R3BKAshidlqzoo5Q=",
+    "nfas":30261693,"jsrf":"PiZtE","sts":1787297420458,
+    "s158":"fb16a83e","ico":"070f409b82df3bdd2f51a6415c7895353c153c47fe6dd8a0f87f3d14c46ccb2b",
+    "ua":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
+    "hal":893648710229,"xag":12147,"hz1":439760,"dd2":19120,"ww8":3186,"tid":"0079f0d3-fc89-45a6-912e-cbc93b12d1f3"
+  }
+}

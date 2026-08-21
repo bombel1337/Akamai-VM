@@ -3841,3 +3841,47 @@ Ran `jsrun/dvcanalyze.js` + `jsrun/dvclcg.js` on the committed cleared fixture (
 - CONCLUSION: dvc is computable offline once the producer is read. The producer uses bracket-indexed
   alphabet access (uninterceptable by prototype hooks) → **read it with a CDP breakpoint / VM step trace
   next session** (ghostwire gw_vm on the telemetry-collection path; the sensor POST need not fire).
+
+---
+
+## Session 13 cont.15 — LIVE producer capture (ghostwire real-Chrome): dvc is a validated per-build hash
+
+Attached ghostwire to the live login page. `bmak.get_telemetry()` is the SBSD channel, NOT the v3 grid.
+The v3 sensor is built by `bmak.form_submit()` (`qZZ`) but only AFTER real input activity accumulates.
+
+**Method that worked:** install a `JSON.stringify` trap (the grid IS serialized via JSON.stringify — not
+purely VM-built as feared), drive real `keydown/keypress/input/keyup/change/blur` on the email+password
+fields + mousemoves, then `bmak.form_submit()`. This POSTs a real v3 sensor to the akam endpoint
+(`/3K_jd10-.../mcUQhIVQB`) AND the trap captures the pre-cipher grid object with real dvc.
+
+Captured **8 diverse (grid, dvc) builds** on the live delivery `ver=40HB4Y4HkBF17vrR7Xj0...` →
+`jsrun/_dvc_corpus/corpus_live_40HB.json` (dvc + every per-build varying field: kevl/tovl/tst/jsrf1/
+jsrf2/ajr/ran/if/nte). Full grids retrieved too. Producer located: grid builder `ZW6` (col 287860),
+serializer `jJ6` (col 242573) in the live 573,926-char script.
+
+### dvc is a per-build HASH of telemetry — validated, not structural
+- Same session/device, dvc changes every build (9c3hihcjhi9idai92BzQ2, ifdk7k9qk7i7fd7a97217, ...).
+- Reposts of an IDENTICAL grid → identical dvc (fixture fx4-7). ⇒ dvc = deterministic function of content.
+- NOT a whole-grid avalanche hash: comparing near-identical consecutive builds, the LEFT of the prefix is
+  low-variability and the RIGHT END (pos13-20) is ~unique per build ⇒ dvc = concatenation of separately
+  ENCODED components in the perm order (this delivery: `l+g+j+c+d+h+f+a+k+b+e+i+`, 12 components a-l),
+  session-constant components → stable chars, per-build telemetry → the variable tail.
+- Structural invariant (alphabet-independent): 21-char prefixes here all satisfy `char[3]==char[5]`
+  (mirrored `X·Y·X`); the cleared 20-char fixture satisfied `char[1]==char[5] && char[2]==char[4]`.
+  `n` ∈ {3,4,5} per build (no clean single-field correlation found offline).
+- The `dvc` object is placed into `mst` by index assignment, NOT Array.push (push-trap caught nothing) —
+  so it's set deep in the VM; prototype/collection traps can't reach the producer.
+
+### Conclusion for the offline generator
+A fully-offline `dvc` REQUIRES reversing the per-component encoder inside `ZW6` (the exact hash of the
+telemetry). No structural shortcut is guaranteed — dvc is validated (bisect BREAKS on a wrong value).
+Interim: `randDvcPrefix` now emits the cleared-fixture palindrome (char[1]==char[5], char[2]==char[4]) so
+a `vendor bisect --fields dvc` can decide empirically whether the server structure-checks or hash-checks
+dvc. If it CLEARS → dvc is structure-only and we're done; if it BREAKS → port the ZW6 component-encoder
+(needs the decoder resolved: `wre deobf` on the live script region around col 287860, or a VM step trace).
+
+### NEXT SESSION
+1. Run `gofast vendor bisect --fields dvc` with the new palindrome prefix (decides structure- vs hash-check).
+2. If hash-checked: deobfuscate `ZW6` (col 287860) region of the live script; read the 12-component dvc
+   encoder; port to Go; gate with the corpus (compute dvc offline for each corpus build, compare).
+3. The `jsrun/_dvc_corpus/` corpus is the offline oracle for that port (no browser needed to verify).

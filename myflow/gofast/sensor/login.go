@@ -1163,6 +1163,14 @@ func randDvcPrefix(rng *rand.Rand) string {
 			b[i] = charset[rng.Intn(len(charset))]
 		}
 	}
+	// STRUCTURE: the real dvc prefix is not free-form — it carries a mirrored core (a designed
+	// redundancy / checksum). Confirmed alphabet-independent on the CLEARED 20-char fixture across all 8
+	// posts: char[1]==char[5] AND char[2]==char[4] (positions 1-5 palindromic). A LIVE 21-char delivery
+	// showed char[3]==char[5] instead (mirror shifts with length). We can't reproduce the exact per-build
+	// hash offline (dvc is a validated hash of the telemetry; see RE_STATE cont.14/15 + jsrun/_dvc_corpus),
+	// but emitting the palindrome removes the crudest structural tell. Match the 20-char cleared invariant.
+	b[5] = b[1]
+	b[4] = b[2]
 	return string(b)
 }
 
