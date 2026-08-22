@@ -4083,3 +4083,46 @@ it builds strings char-by-char and here also computes frame offsets). Options to
 The executor (`dvcexec.js`) is correct for straight-line ops and is the closest path — it just needs the
 frame-index decoder call(s) resolved. `_fR`/`_E6` verified; `HZ.p=102`, box/store/resolve semantics all
 solved and documented above.
+
+---
+
+## Session 13 cont.22 — dvc FULLY REVERSED & VERIFIED 6/6 (the finish line for offline dvc)
+
+The executor loop bug was a RED HERRING for the algorithm — the loops ARE linear; I just had the wrong
+`startTs`. Breakthrough came from hooking `String.prototype.charCodeAt` in the live VM (it uses REAL JS
+string methods for its djb2 hashes): the receiver at index 0 of each hash sweep IS the hash input. That
+exposed the exact inputs, and correlating with the grid revealed they're all fields gofast generates.
+
+### dvc prefix algorithm (VERIFIED byte-exact vs 6 live samples, `jsrun/dvcverify.js`):
+```
+ALPHA = "a3cd9efghiYjklm7opqrs1uvwQxyBz2"
+djb2(s): h=5381; for c: h=(h*33)^c; return h>>>0
+UK  = String(ZE) + String(startTs) + fR(UA).slice(-32) + String(L6)   // fR strips \ and "
+Gv  = djb2(UK);  Wv = Gv.toString(2)
+pI  = for F2 0..30: push ALPHA[F2] if Wv[F2 % Wv.length]==="1"  else if F2%3==0
+JS  = for each digit d of ( String(L6) + String(startTs + fb) ): pI[d % pI.length]     // LINEAR
+fE  = String(fb) + String(w5) + String(L6)
+CY  = (Gv + djb2(fE)).toString(2)   // NO >>>0 truncation — this was the last bug
+      pad CY with "0" to length>=6
+cj  = for kK 0..5: OD=+CY[kK]; DY=pI[kK%len].charCodeAt(0);
+        S5=(DY<<5)|(DY>>OD); T6=(DY<<(3*OD))-DY; Tb=(7*OD)^(DY+2);
+        cj += pI[ abs(S5*T6 - Tb) % pI.length ]
+prefix = JS + cj    // 20 or 21 chars (len(str(L6)) + 13 + 6)
+dvc = prefix + "," + n + "," + perm
+```
+
+### INPUTS = gofast-generated grid fields (correlated + confirmed):
+- **ZE = mst.tovl**, **fb = mst.delt**, **w5 = ajr** (full string), **L6 = ajt[1]** (2nd ajt value),
+  **startTs = mst.sts = bmak.startTs**, **UA = userAgent**. `Math.random` xE is a decoy (cancels).
+- `perm` is delivery-constant (already extracted per-delivery). The `Math.random` and op-126 Proxy are
+  both anti-analysis decoys with no effect on output.
+
+### REMAINING (small): the `n` field (2nd dvc token). Observed n=3,4,5; not yet formula-derived (pIlen
+doesn't fully predict it). Capture n + inputs once more OR brute its formula; it's a single small integer.
+
+### NEXT = port to Go + gate (all offline):
+1. Port the above into `sensor/login.go` `synthDvc` (reuse `signals.go` djb2). Inputs from the post's own
+   tovl/delt/ajr/ajt — so dvc is now a computed integrity hash over gofast's own grid.
+2. Determine `n` (small).
+3. Gate: `go test`, then `gofast vendor bisect --fields dvc` → CLEARS, `vendor accept --only gofast` → ~0~.
+Verifier `jsrun/dvcverify.js` = 6/6. This is the last field; everything else was already offline.
