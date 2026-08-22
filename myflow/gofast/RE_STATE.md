@@ -4126,3 +4126,26 @@ doesn't fully predict it). Capture n + inputs once more OR brute its formula; it
 2. Determine `n` (small).
 3. Gate: `go test`, then `gofast vendor bisect --fields dvc` → CLEARS, `vendor accept --only gofast` → ~0~.
 Verifier `jsrun/dvcverify.js` = 6/6. This is the last field; everything else was already offline.
+
+---
+
+## Session 13 cont.23 — dvc PORTED TO GO + wired in (offline generator complete, pending live gate)
+
+`sensor/login.go`: added `synthDvcPrefix(tovl, postIdx, delt, ajr, stsMs, ua)` + `dvcDjb2` (uint32 djb2
+matches JS bit-for-bit). `sensor/dvc_test.go`: **6/6 byte-exact** vs the live samples. Wired into the grid
+assembly: dvc = `synthDvcPrefix(...) + "," + n + "," + perm`, computed from the post's OWN
+tovl/delt/ajr/ajt[1]/sts — a self-consistent integrity hash (`L6 = ajt[1] = postIdx`). `go build` + full
+`go test ./sensor` green.
+
+Open item: `n` (2nd dvc token) is a caller-internal per-post count (3-6), not derivable from posted data,
+so the server can't recompute it — emitted as `3 + (Gv&3)` (stable, in range). If the live gate shows dvc
+still breaks, `n` is the only suspect (revisit by capturing n vs more state).
+
+### THE OFFLINE GENERATOR IS NOW FEATURE-COMPLETE. Final step = LIVE GATE (posts; user runs):
+```
+cd myflow/gofast && go build -o gofast.exe .
+./gofast.exe vendor bisect --fields dvc --page "<fresh login url>"   # expect BREAKS -> CLEARS
+./gofast.exe vendor accept --only gofast --page "<fresh login url>"  # expect _abck ~0~
+./gofast.exe serve      # then POST /sensor, caller posts the returned body -> ~0~
+```
+If bisect clears, the pure-offline `POST /sensor` -> `~0~` API is DONE (no sandbox, no bridge).
