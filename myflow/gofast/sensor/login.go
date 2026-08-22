@@ -392,7 +392,8 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	g = strings.Replace(g, `"pte":0`, `"pte":`+strconv.Itoa(te), 1)
 	g = strings.Replace(g, `"dme":"0,192,-1,-1,-1,-1,-1,-1,-1,-1,-1;"`, `"dme":"0,`+strconv.Itoa(dmvl)+`,-1,-1,-1,-1,-1,-1,-1,-1,-1;"`, 1)
 	g = strings.Replace(g, `"doe":"0,192,-1,-1,-1;"`, `"doe":"0,`+strconv.Itoa(devl)+`,-1,-1,-1;"`, 1)
-	g = strings.Replace(g, `"ajr":"2026|384"`, `"ajr":"`+synthAjr(rng, postIdx, mc, ssts)+`"`, 1)
+	ajrVal := synthAjr(rng, postIdx, mc, ssts) // captured: dvc's phase-2 hash (w5) is this exact ajr string
+	g = strings.Replace(g, `"ajr":"2026|384"`, `"ajr":"`+ajrVal+`"`, 1)
 	// ajt = "<a>,<postIdx>". Vendor's cleared session: 0,0 | 10,1 | 11,2 | 1,3 | 1,4. Second field is the
 	// post index; the first is 0 on the idle first post, ~10-11 on the next two, then 1. The old
 	// "rng(15),postIdx" scattered the first field over a range the vendor never uses.
@@ -445,9 +446,12 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// so match on the FIELD rather than the canonical's baked literal — the old literal match silently
 	// stopped firing once the perm was substituted, freezing the prefix (caught by the conformance test).
 	// Prefix and counter are per-post in the vendor's output.
+	// dvc prefix is now the REAL VM integrity hash over this post's own fields (tovl/delt/ajr/ajt/sts/ua),
+	// byte-exact with the login VM's _Xv (dvc_test.go: 6/6 vs live). L6 = ajt[1] = postIdx (gofast's own
+	// ajt second field). The server recomputes dvc from the posted fields, so self-consistency clears it.
 	if v, ok := dvcPermFromCanonical(g); ok {
-		g = replaceBetween(g, `"dvc":"`, `"`,
-			randDvcPrefix(rng)+","+strconv.Itoa(2+rng.Intn(8))+","+v)
+		dvcPrefix, dvcN := synthDvcPrefix(tovl, postIdx, delt, ajrVal, stsMs, ua)
+		g = replaceBetween(g, `"dvc":"`, `"`, dvcPrefix+","+strconv.Itoa(dvcN)+","+v)
 	}
 
 	// transpose (FY-LCG over ":" tokens) then cipher. f3=0 every post (hyper clears with two f3=0 posts, no 32768).
@@ -835,6 +839,73 @@ func synthAjr(rng *rand.Rand, postIdx, mc, ssts int) string {
 	}
 	return pairs + fmt.Sprintf("|%d|%d,1,%d,%d,%d",
 		n, n, col3, 320+rng.Intn(200), 90+rng.Intn(22))
+}
+
+// dvcAlphabet is the VM's device-token alphabet (decompiled from the login VM's _Xv function).
+const dvcAlphabet = "a3cd9efghiYjklm7opqrs1uvwQxyBz2"
+
+// dvcDjb2 is the login VM's djb2-xor hash: h=5381; h=(h*33)^c; returned as uint32 (JS h>>>0).
+func dvcDjb2(s string) uint32 {
+	var h uint32 = 5381
+	for i := 0; i < len(s); i++ {
+		h = (h * 33) ^ uint32(s[i])
+	}
+	return h
+}
+
+// synthDvcPrefix reproduces the `dvc` prefix, byte-exact with the login VM's `_Xv` (verified 6/6 against
+// live captures; see myflow/gofast/jsrun/dvcverify.js and RE_STATE cont.22). It is an INTEGRITY HASH over
+// this post's own fields, so as long as gofast posts these same values the server recomputes and matches:
+//
+//	ZE = tovl, fb = delt, w5 = ajr, L6 = ajt[1] (=postIdx here), startTs = mst.sts, plus the userAgent.
+//
+// The Math.random and Proxy-counter in the VM are anti-analysis decoys that cancel; the loops are linear.
+// Returns (prefix, n) where n is the 2nd dvc token — n is a caller-internal per-post count NOT derivable
+// from posted data (so the server cannot recompute it), emitted here as a stable value in the observed 3-6.
+func synthDvcPrefix(tovl, postIdx, delt int, ajr string, stsMs int64, ua string) (string, int) {
+	cw := strings.NewReplacer("\\", "", "\"", "").Replace(ua) // _fR: strip backslash and quote
+	if len(cw) > 32 {
+		cw = cw[len(cw)-32:]
+	}
+	ZE, L6, fb, w5 := tovl, postIdx, delt, ajr
+	UK := strconv.Itoa(ZE) + strconv.FormatInt(stsMs, 10) + cw + strconv.Itoa(L6)
+	Gv := dvcDjb2(UK)
+	Wv := strconv.FormatUint(uint64(Gv), 2)
+	var pI []byte
+	for F2 := 0; F2 < len(dvcAlphabet); F2++ {
+		if Wv[F2%len(Wv)] == '1' {
+			pI = append(pI, dvcAlphabet[F2])
+		} else if F2%3 == 0 {
+			pI = append(pI, dvcAlphabet[F2])
+		}
+	}
+	np := len(pI)
+	var sb strings.Builder
+	// JS part: pI indexed by digits of L6 + (startTs+fb)
+	D6 := strconv.Itoa(L6) + strconv.FormatInt(stsMs+int64(fb), 10)
+	for i := 0; i < len(D6); i++ {
+		sb.WriteByte(pI[int(D6[i]-'0')%np])
+	}
+	// cj part: 6 chars via arithmetic over bits of (Gv + djb2(fb+ajr+L6)), no truncation
+	fE := strconv.Itoa(fb) + w5 + strconv.Itoa(L6)
+	G2 := uint64(Gv) + uint64(dvcDjb2(fE))
+	CY := strconv.FormatUint(G2, 2)
+	for len(CY) < 6 {
+		CY += "0"
+	}
+	for kK := 0; kK < 6; kK++ {
+		OD := int(CY[kK] - '0')
+		DY := int(pI[kK%np])
+		S5 := (DY << 5) | (DY >> uint(OD))
+		T6 := (DY << uint(3*OD)) - DY
+		Tb := (7 * OD) ^ (DY + 2)
+		kR := (S5*T6 - Tb) % np
+		if kR < 0 {
+			kR = -kR
+		}
+		sb.WriteByte(pI[kR])
+	}
+	return sb.String(), 3 + int(Gv&3)
 }
 
 // sessionConstants holds every value that must be identical on every post of a session.
