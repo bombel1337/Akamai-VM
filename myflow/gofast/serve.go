@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"gofast/sensor"
@@ -65,6 +66,33 @@ func persistSeedCache(section0 string, seed int) {
 	if out, err := json.MarshalIndent(m, "", " "); err == nil {
 		_ = os.WriteFile(path, out, 0644)
 	}
+}
+
+// scriptDataFromRef recovers a delivery's constants from a reference sensor — any known-good sensor_data
+// for the SAME delivery (a real browser capture, or one this API produced earlier in a cleared session).
+//
+// This is what makes the service fully offline. The delivery constants are not literals in the script
+// source (akamai's decoder emits them at runtime), which is why resolving them used to mean a third-party
+// /parse call — but one real payload carries all of them: cipher seed and section0 in the prefix, the
+// transpose key brutable against it, din order and the dvc permutation readable off the decoded grid.
+//
+// On success it is persisted against the script hash, so a delivery costs this recovery exactly once and
+// every later session for that script is a pure cache hit.
+func scriptDataFromRef(refSensor, script string) (sensor.ScriptData, bool) {
+	if strings.TrimSpace(refSensor) == "" {
+		return sensor.ScriptData{}, false
+	}
+	sd, _, err := sensor.DeliveryFromPayload(refSensor)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "gofast serve: refSensor unusable: %v\n", err)
+		return sensor.ScriptData{}, false
+	}
+	if script != "" {
+		if ierr := sensor.ImportScriptData(script, sd); ierr != nil {
+			fmt.Fprintf(os.Stderr, "gofast serve: WARNING: could not cache scriptData from refSensor: %v\n", ierr)
+		}
+	}
+	return sd, true
 }
 
 // jsrunDirServe returns the jsrun directory (mirrors sensor.jsrunDir) for saving debug artifacts.
@@ -136,14 +164,15 @@ type sensorRequest struct {
 	// offline seed extraction is env-dependent and can mismatch the live server (RE_STATE S11cont2), so if you know
 	// the real seed for this delivery, pass it here to bypass akrun.
 	TransposeSeed int `json:"transposeSeed"`
-	// RefSensor is a KNOWN-GOOD sensor_data string for THIS delivery (e.g. hyper's, or a real-browser capture). When
-	// set and no seed is cached, gofast brutes the exact transpose seed from it — reliable, since a real/hyper sensor
-	// was transposed with the seed the live server expects. Must be the same delivery (its section0 must match).
+	// RefSensor is a KNOWN-GOOD sensor_data string for THIS delivery (a real-browser capture, or one this API
+	// produced in a session that cleared). It is the offline route to the delivery constants: gofast recovers
+	// the FULL ScriptData from it (din, dvc, transpose key, section0) and caches the result against the script,
+	// so a delivery costs this once. Must be the same delivery — its section0 must match.
 	RefSensor string `json:"refSensor"`
 
-	// ScriptData is the delivery's parsed constants (din order, dvc permutation, transpose key, section0) —
-	// the shape RooLink's /parse returns. Pass it if you already have it; otherwise gofast resolves it from
-	// its own cache, and finally from RooLink /parse when ROOLINK_API_KEY is set. Highest priority.
+	// ScriptData is the delivery's parsed constants (din order, dvc permutation, transpose key, section0).
+	// Pass it if you already have it; otherwise gofast resolves it LOCALLY — from its on-disk cache, or by
+	// recovering it from RefSensor. The request path makes no network calls. Highest priority.
 	ScriptData *sensor.ScriptData `json:"scriptData"`
 }
 
@@ -169,13 +198,29 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Pin the browser identity to the app's FIXED TLS Chrome version. akamai cross-checks UA <-> UA-CH(brands) <->
-	// TLS, so the sensor's baked version, the returned UA header, and the app's TLS must all be ONE Chrome build.
-	// The operator sets GOFAST_CHROME_UA to that build's UA; it overrides whatever UA the app sent. The response
-	// echoes it back as `userAgent` so the caller sends the exact matching User-Agent header on every POST.
+	// The CALLER's user agent wins, always. akamai cross-checks UA <-> UA-CH(brands) <-> TLS, so the
+	// sensor's baked version and the app's actual headers and TLS must be ONE Chrome build — and the app is
+	// the only party that knows what it posts with.
+	//
+	// GOFAST_CHROME_UA used to override the request. That is a footgun of exactly the kind that cost this
+	// project two days (cont.35): the server would silently build a sensor for a different browser than the
+	// caller sends, and nothing in the response says so. It is now only a FALLBACK for callers that supply
+	// no UA at all, so setting it can never contradict an explicit request.
 	ua := req.UserAgent
-	if v := os.Getenv("GOFAST_CHROME_UA"); v != "" {
-		ua = v
+	if ua == "" {
+		ua = os.Getenv("GOFAST_CHROME_UA")
+	}
+	// REQUIRED, not optional. With no UA, normalizeUAVersion is a no-op and the grid ships the login
+	// canonical's baked Chrome build — and a build that disagrees with the caller's real client hints is
+	// FATAL: it is the single thing that kept `vendor accept` from clearing for two days, silently, while
+	// every value in the grid was already right (cont.35). Emitting a sensor we know will be rejected is
+	// worse than refusing, so refuse and say why.
+	if ua == "" {
+		httpError(w, http.StatusBadRequest,
+			"userAgent is required: the sensor bakes the browser version into the grid, and akamai "+
+				"cross-checks it against the request's Sec-CH-UA. Send the exact User-Agent you will POST "+
+				"with (or set GOFAST_CHROME_UA as a fallback for callers that send none).")
+		return
 	}
 
 	in := sensor.SensorInput{
@@ -192,11 +237,16 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 	// FIRST POST: resolve everything that is a constant of THIS script delivery. Subsequent POSTs omit
 	// `script` and carry `context`, which already holds what was chosen here.
 	if req.Context == "" && req.Script != "" {
-		// (1) PER-DELIVERY ScriptData (din order + dvc permutation + transpose key + section0). These are
-		// baked per script delivery and are NOT literals in the script source — akamai's decoder emits them
-		// at runtime — so they come from the caller, our cache, or RooLink /parse. Without them the grid
-		// ships another delivery's din/dvc ordering, which is structurally wrong however good the values are.
-		// Resolution order: request -> cache (by script hash) -> RooLink /parse.
+		// (1) PER-DELIVERY ScriptData (din order + dvc permutation + transpose key + section0).
+		//
+		// section0 and the transpose key ARE recoverable from the script source (see sensor/staticextract.go);
+		// an earlier note here said none of the four were, which was wrong for those two. din and dvc really
+		// are not literals — the din block is emitted UNPERMUTED and a function defined in VM bytecode applies
+		// the ordering at runtime (RE_STATE cont.66) — so those two still come from the caller or our cache.
+		// Without them the grid ships another delivery's din/dvc ordering, which is structurally wrong however
+		// good the values are.
+		//
+		// Resolution order: request -> cache (by script hash) -> reference sensor -> static extraction.
 		sdSrc := ""
 		switch {
 		case req.ScriptData != nil && req.ScriptData.Valid() == nil:
@@ -204,14 +254,19 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		default:
 			if got, ok := sensor.ScriptDataFor(req.Script); ok {
 				in.ScriptData, sdSrc = got, "cache"
-			} else if os.Getenv("ROOLINK_API_KEY") != "" {
-				got, perr := sensor.ParseScript(req.Script, "")
-				if perr != nil {
-					fmt.Fprintf(os.Stderr, "gofast serve: WARNING: roolink /parse failed: %v\n", perr)
-				} else {
-					in.ScriptData, sdSrc = got, "roolink-parse"
-				}
+			} else if got, ok := scriptDataFromRef(req.RefSensor, req.Script); ok {
+				// FULLY OFFLINE. One real sensor for this delivery carries every constant we need — cipher
+				// seed and section0 in its prefix, the transpose key brutable, din and dvc readable off the
+				// decoded grid. This is the same recovery `vendor accept` runs on, and that is the path the
+				// verified 3/3 clear went through, so it is not a second-class fallback: it is the primary
+				// one for anyone who can supply a reference sensor. Tried BEFORE roolink so the request path
+				// never reaches for a third-party API it does not need.
+				in.ScriptData, sdSrc = got, "ref-sensor"
 			}
+			// NO NETWORK ON THE REQUEST PATH. Serving a sensor must not depend on a third-party API being
+			// reachable, correct, or willing — so the roolink /parse call that used to sit here is gone.
+			// Every remaining source is local: the request itself, the on-disk cache, or a reference sensor.
+			// `gofast parse --import` still exists as an OPERATOR tool to prime the cache out-of-band.
 		}
 
 		// (2) section0. ScriptData.ver IS section0, so when we have it there is no need to shell out to
@@ -222,19 +277,37 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(os.Stderr, "gofast serve: scriptData via %s (section0=%s key=%d dvc=%s)\n",
 				sdSrc, sec0, in.ScriptData.Key, in.ScriptData.Dvc)
 		} else {
-			fmt.Fprintf(os.Stderr, "gofast serve: WARNING: no scriptData — the grid will carry the canonical's "+
-				"STALE din/dvc ordering. Run `gofast parse <script>` (needs ROOLINK_API_KEY) or pass scriptData.\n")
-			extracted, eerr := sensor.ExtractSection0(req.Script, req.UserAgent)
-			if eerr != nil {
-				httpError(w, http.StatusUnprocessableEntity, eerr.Error())
+			// STATIC EXTRACTION — pure Go, nothing executed. section0 and the transpose seed are both
+			// recoverable from the script BYTES (sensor/staticextract.go), so the Node spawn that used to
+			// sit here is gone: it cost seconds, and the script could see it running. din and dvc are NOT
+			// static (RE_STATE cont.66), so they still have to come from the cache.
+			st := sensor.ExtractStatic(req.Script)
+			if st.Confidence.Ver {
+				sec0 = st.Data.Ver
+				// A cached scriptData may still exist for this delivery under its section0 — that is where
+				// din and dvc come from once section0 identifies the delivery.
+				if got, ok := sensor.ScriptDataForSection0(sec0); ok {
+					st = st.Merge(got)
+					sdSrc = "static+cache-by-section0"
+				}
+			}
+			if missing := st.MissingConstants(); len(missing) > 0 {
+				// REFUSE. Serving a grid with another delivery's din/dvc ordering is structurally wrong
+				// however good the field values are: akamai cannot inverse-transpose it, so the sensor is
+				// dead on arrival and the session, proxy and account are burned for nothing. Name exactly
+				// what is missing so the caller knows which input to supply.
+				httpError(w, http.StatusUnprocessableEntity, fmt.Sprintf(
+					"cannot resolve delivery constants %v from the script alone; supply `scriptData`, or "+
+						"`refSensor` (any known-good sensor for this delivery), or prime the cache with "+
+						"`gofast parse --import`. detail: %s",
+					missing, strings.Join(st.Notes, "; ")))
 				return
 			}
-			sec0 = extracted
-			// a cached scriptData may still exist for this delivery under its section0
-			if got, ok := sensor.ScriptDataForSection0(sec0); ok {
-				in.ScriptData, sdSrc = got, "cache-by-section0"
-				fmt.Fprintf(os.Stderr, "gofast serve: scriptData via %s (key=%d)\n", sdSrc, in.ScriptData.Key)
+			in.ScriptData = st.Data
+			if sdSrc == "" {
+				sdSrc = "static"
 			}
+			fmt.Fprintf(os.Stderr, "gofast serve: scriptData via %s (section0=%s key=%d)\n", sdSrc, sec0, in.ScriptData.Key)
 		}
 		in.Section0 = sec0
 

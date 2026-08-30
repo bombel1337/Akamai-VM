@@ -38,3 +38,29 @@ func TestTransposeAlgorithm(t *testing.T) {
 	}
 	t.Logf("transpose FY-LCG reproduces captured wire order: %d/%d (sep=\":\", PRNG=cipher LCG)", match, n)
 }
+
+// TestBruteSeedFromPairAboveOldBound pins the fix for the bug that made `/sensor` 422 on a live delivery.
+//
+// bruteSeedFromPair used to stop at 2^23 while bruteTransposeSeedFor had already been widened to 2^24, so
+// any delivery whose seed landed in between was unfindable — seed 8551473 was observed live, and 8771719
+// sits in sensor/scriptdata_cache.json. The seed is NOT reducible mod 2^23 (transpose consumes the raw
+// seed before its first mask), so a too-small bound is a miss, not a slower hit.
+func TestBruteSeedFromPairAboveOldBound(t *testing.T) {
+	const grid = `{"ver":"x"}:a:bb:ccc:dddd:e:ff:ggg:h:i:jj:kkk:l:mm:n:oo:p:qq:r:ss:t:uu:v`
+	for _, want := range []int{8551473, 8771719} {
+		if want < 1<<23 {
+			t.Fatalf("test seed %d is below the old bound — it would pass without the fix", want)
+		}
+		post := transpose(grid, ":", want)
+		got, ok := bruteSeedFromPair(grid, post)
+		if !ok {
+			t.Errorf("seed %d: not recovered", want)
+			continue
+		}
+		// A different seed is acceptable only if it produces the identical permutation of this grid;
+		// what must never happen is failing to find one at all.
+		if got != want && transpose(grid, ":", got) != post {
+			t.Errorf("seed %d: recovered %d, which does not reproduce the transposition", want, got)
+		}
+	}
+}

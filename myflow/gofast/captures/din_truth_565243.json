@@ -1,0 +1,16 @@
+{
+  "note": "Second full (script, Z6d, din) triple, read from a live paused frame at the `var WQD=pD(nWD,FYS)` din site. The script itself is the scratchpad live2.js at 565243 bytes — keep it, the earlier 553403 capture was lost by re-fetching over the same filename.",
+  "site": "var WQD=pD(nWD,FYS);var nGD;return wI.pop(),nGD=WQD,nGD;",
+  "siteOffset": 309975,
+  "scriptBytes": 565243,
+  "accumulatorVar": "FYS",
+  "accumulatorMutations": 24,
+  "accumulator": 5437128400,
+  "declarationOffsetRaw": 360704,
+  "nestedGroupsRaw": [152542, 155301, 158237, 276000, 290339, 302955],
+  "inlineGroupsRaw": [362447, 363201, 363927, 371174, 371891, 376524],
+  "canonicalOrder": ["ua","xag","nps","nal","nap","npl","pha","wdr","dau","hz1","tsd","asw","ash","swi","she","wiw","wih","wow","adp","ucs","ran","hal","ibr"],
+  "permutedOrder": ["pha","asw","hal","ran","adp","xag","hz1","ua","wdr","dau","ucs","tsd","swi","ibr","nps","ash","nap","wih","she","wow","npl","nal","wiw"],
+  "din": [6, 11, 21, 20, 18, 1, 9, 0, 7, 8, 19, 10, 13, 22, 2, 12, 4, 16, 14, 17, 5, 3, 15],
+  "stableAcrossHits": true
+}

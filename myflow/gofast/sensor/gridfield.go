@@ -105,11 +105,91 @@ var BisectGroups = map[string][]string{
 	"devmotion": {"dme", "doe", "dmvl", "devl"},
 	"perf":      {"s148", "s150", "s151", "s153", "s127", "jsrf1", "jsrf2", "dd2", "ww8"},
 	"identity":  {"tid", "sts", "hal", "ran", "dvc"},
+
+	// ---- the UNAUDITED half of the grid. The eight groups above were built around what gofast SYNTHESIZES
+	// per post; everything below is what it copies from the canonical and mostly leaves alone. Nothing had
+	// ever tested them, which is exactly why the forward sweep could clear every arm while the real posts
+	// still failed. scanJSONValue is depth-aware, so naming a container ("din", "sww", "dsi", "fwd") moves
+	// the WHOLE block in one substitution.
+	"device":  {"din"}, // navigator/screen/hardware block — note it also contains ran and hal
+	"sww":     {"sww"}, // s024-s074: UA data, timezone, locale, WebGL vendor/renderer
+	"dsi":     {"dsi"}, // get/set/ico/ift/xof/xot/wev/wre/iks/lds/sst
+	"fwd":     {"fwd"}, // fmh/fmz/ssh
+	"mstrest": {"tevl", "pevl", "it", "tc", "rval", "rcfp", "nfas", "jsrf", "signals", "mwd", "hea", "srd", "pc"},
+	"misc": {"fpt", "fpc", "eem", "pev", "o9", "tev", "sde", "per", "wsl", "hls", "pde", "pus", "ffl",
+		"nte", "mte", "pnte", "pmte", "tab", "sws", "mis", "og", "s017", "s003", "s002", "s157", "s158",
+		"s162", "s163", "s173"},
+
+	// uaset: din and sww together. The userAgent is stored in BOTH (din.ua, sww.s041/s042 + the s047/s048
+	// brand versions), so moving one without the other posts a grid that disagrees with itself about which
+	// browser it is — a fault the substitution invents. Use this instead of `device` or `sww` alone
+	// whenever the two sides' UAs differ.
+	"uaset": {"din", "sww"},
+
+	// f3 and meta ride in the PLAINTEXT PREFIX, not the grid, so vendorBisect handles them by overriding
+	// the re-encoded prefix instead of substituting a field — the empty list is deliberate. They are
+	// registered here so `--groups f3` resolves; previously only `--fields f3` did, and `--groups f3,meta`
+	// silently reported "skipping unknown group".
+	"f3":   {},
+	"meta": {},
+
+	// prefix: f3 AND meta in one arm — the whole outside-the-grid surface, since the leading "3;0;1", the
+	// cipher seed and section0 are shared by both sides. It is the direct complement of running
+	// `everything` on the vendor carrier, and the pair brackets the payload: grid vs not-grid.
+	"prefix": {},
+
+	// Control arms, handled entirely by vendorBisect — empty lists for the same reason as f3/meta.
+	// `control` posts our payloads with the body corrupted and MUST fail; `vendorbase` posts the vendor's
+	// untouched and MUST clear. Interleave them with real arms to measure the noise floor in the same
+	// burst of sessions the real arms run in.
+	"control":    {},
+	"vendorbase": {},
+
+	// dvcset: the dvc inputs, CLOSED OVER THEIR OWN COUPLINGS. A first cut listed only what the hash
+	// eats — tovl/delt/ajr/ajt/sts/dvc — and broke live while `counters` and `ajr` each cleared, because
+	// tovl and delt are themselves paired to fields it left behind (login.go: delt == ssts, tst ≈ 0.9·tovl,
+	// mevl/mc track the mouse stream). Moving half of a pair is what a group must never do: the closure is
+	// part of the group's definition, not a detail.
+	"dvcset": {"tovl", "tst", "mevl", "mc", "delt", "ssts", "ajr", "ajt", "sts", "dvc"},
+
+	// dvcprefix: substitutes NOTHING. With --dvc-sync it re-derives the dvc PREFIX over the vendor's own
+	// untouched fields and keeps the vendor's n and permutation — an isolated live test of our dvc
+	// algorithm alone. Clears => the port is right and the server accepts a prefix we computed.
+	"dvcprefix": {},
 }
 
-// BisectGroupNames lists the groups in a stable order.
+// "everything" is every GRID field the named groups cover, as one arm — now the whole grid, since the
+// device/sww/dsi/fwd/mstrest/misc groups were added. What it still does NOT reach is the plaintext prefix
+// (f3, meta), section0, and the transport; run `--groups f3,meta` for the first of those.
+//
+// On the vendor carrier it asks "are ALL our grid values jointly acceptable?"; on ours, the exact
+// complement, "does replacing all of them with the vendor's rescue us?". Read the pair together: if both
+// clear while our own untouched posts fail, no single side is at fault and the failure needs OUR values on
+// BOTH sides of whatever line the arms drew — narrow by re-running the sweep at group granularity on the
+// carrier that cleared.
+func init() {
+	seen := map[string]bool{}
+	var all []string
+	for _, name := range BisectGroupNames() {
+		for _, f := range BisectGroups[name] {
+			if !seen[f] {
+				seen[f] = true
+				all = append(all, f)
+			}
+		}
+	}
+	BisectGroups["everything"] = all
+}
+
+// BisectGroupNames lists the groups that between them cover the WHOLE grid, in a stable order. The
+// synthesized groups come first, then the copied-from-canonical blocks. f3 and meta are deliberately
+// absent: they live in the plaintext prefix, so they are neither part of a grid sweep nor of
+// "everything" — run them by name.
 func BisectGroupNames() []string {
-	return []string{"counters", "keyboard", "mouse", "ajr", "streams", "devmotion", "perf", "identity"}
+	return []string{
+		"counters", "keyboard", "mouse", "ajr", "streams", "devmotion", "perf", "identity",
+		"device", "sww", "dsi", "fwd", "mstrest", "misc",
+	}
 }
 
 // ApplyGroup copies every field of one group from src into dst, returning the new grid and the fields

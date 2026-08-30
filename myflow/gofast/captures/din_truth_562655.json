@@ -1,0 +1,21 @@
+{
+  "note": "Third full (script, Z6d, din) triple, captured in a PROPERLY ESTABLISHED session — navigated www.zalando.pl/myaccount/ -> /login -> accounts.zalando.com/authorize -> /sso/authenticate -> /authenticate, so bm_sz and ak_bmsc were set, rather than landing directly on /authenticate.",
+  "site": "var cxG=sC(HfG,IpG);var N8G;return Uc.pop(),N8G=cxG,N8G;",
+  "siteOffset": 263858,
+  "scriptBytes": 562655,
+  "accumulatorVar": "IpG",
+  "accumulator": -9551944274,
+  "accumulatorIsNegative": true,
+  "aqPushes": {
+    "527": 591171361209,
+    "539": 9551944274,
+    "559": 8630416833,
+    "570": 671773471416,
+    "954": "85603625078882304 — far outside the 527-570 cluster, almost certainly a misaligned read; excluding it shifts every derived index by one"
+  },
+  "negationNote": "The accumulator is the NEGATION of the value stored at push offset 539. The oracle disassembly recorded a negated push at offset 538, so negation is part of the Aq construction, not an anomaly. Any Aq matcher must compare magnitudes or try both signs.",
+  "canonicalOrder": ["ua","xag","nps","nal","nap","npl","pha","wdr","dau","hz1","tsd","asw","ash","swi","she","wiw","wih","wow","adp","ucs","ran","hal","ibr"],
+  "permutedOrder": ["nap","ash","wow","tsd","wih","wdr","ibr","ran","wiw","npl","nps","dau","xag","hz1","ucs","swi","hal","she","pha","asw","nal","ua","adp"],
+  "din": [4, 12, 17, 10, 16, 7, 22, 20, 15, 5, 2, 8, 1, 9, 19, 13, 21, 14, 6, 11, 3, 0, 18],
+  "stableAcrossHits": true
+}

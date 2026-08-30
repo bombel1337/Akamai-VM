@@ -147,18 +147,22 @@ func TestCalibration(t *testing.T) {
 		if ajrN != 3 {
 			t.Errorf("post%d ajr has %d fields, want 3", post, ajrN)
 		}
-		// vev / ffs / inf per the VENDOR script (sensor/vendor/), which supersedes both the hyper and the
-		// RooLink readings: vev carries ONE short entry from post 1, ffs is present and per-post from
-		// post 1, and inf is empty on every post — ffs and inf are NOT equal.
+		// vev / ffs / inf, MEASURED against a live session that cleared (`vendor accept --dump` +
+		// `vendor fielddiff --groups streams --all`, cont.32). That measurement overturns the previous
+		// reading recorded here: the vendor sends ffs on the OPENING post as well, and `inf` carries the
+		// byte-identical string on every post. inf == ffs, always, and neither is ever empty.
 		ffs, inf := fmt.Sprint(g["ffs"]), fmt.Sprint(g["inf"])
-		if inf != "" {
-			t.Errorf("post%d inf=%q, want empty (vendor never populates it)", post, inf)
+		if ffs == "" {
+			t.Errorf("post%d ffs is empty; the vendor sends the layout stream on every post", post)
+		}
+		if inf != ffs {
+			t.Errorf("post%d inf != ffs\n  inf=%q\n  ffs=%q", post, trunc(inf, 60), trunc(ffs, 60))
 		}
 		if post == 0 {
-			if vevN != 0 || ffs != "" {
-				t.Errorf("post0 expected no vev/ffs, got vev=%d ffs=%q", vevN, trunc(ffs, 40))
+			if vevN != 0 {
+				t.Errorf("post0 expected no vev, got %d entries", vevN)
 			}
-		} else if post >= 2 { //nolint:staticcheck // vev/ffs only from post 2
+		} else if post >= 2 { //nolint:staticcheck // vev only from post 2
 			// vev is empty until post 2 in the vendor's session, then one entry held constant.
 			if vevN != 1 {
 				t.Errorf("post%d vev has %d entries, want 1", post, vevN)

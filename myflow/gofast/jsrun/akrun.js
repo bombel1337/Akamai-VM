@@ -171,7 +171,9 @@ function capBody(b) { try { const s = typeof b === 'string' ? b : (b && b.toStri
 function XHR() { this._u = ''; this.open = (m, u) => { this._u = u }; this.setRequestHeader = () => {}; this.addEventListener = reg; this.overrideMimeType = () => {}; this.abort = () => {}; this.send = (b) => { capBody(b); const isS = /script|aErvS|\.js/.test(this._u); this.responseText = isS ? SRC : ''; this.response = this.responseText; this.status = 200; this.readyState = 4; try { this.onreadystatechange && this.onreadystatechange(); } catch (e) {} try { this.onload && this.onload(); } catch (e) {} fire.call(this, 'load'); }; this.getAllResponseHeaders = () => ''; this.getResponseHeader = () => null; this.status = 200; this.readyState = 0 }
 global.XMLHttpRequest = XHR;
 global.fetch = (u, o) => { if (o && o.body) capBody(o.body); const isS = /script|aErvS|\.js/.test('' + u); return Promise.resolve({ ok: true, status: 200, headers: { get: () => null, has: () => false }, text: () => Promise.resolve(isS ? SRC : ''), json: () => Promise.resolve({}), arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)), clone() { return this } }); };
-global.btoa = s => _Buffer.from(String(s), 'binary').toString('base64'); global.atob = s => _Buffer.from(String(s), 'base64').toString('binary');
+global.btoa = s => _Buffer.from(String(s), 'binary').toString('base64');
+global.__PROGS = [];
+global.atob = s => { try { if (typeof s === 'string' && s.length >= 48 && global.__PROGS.length < 400) global.__PROGS.push(s); } catch (e) {} return _Buffer.from(String(s), 'base64').toString('binary'); };
 global.crypto = { getRandomValues: a => { for (let i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); return a }, randomUUID: () => '00000000-0000-4000-8000-000000000000', subtle: { digest: () => Promise.resolve(new ArrayBuffer(32)) } };
 global.Worker = function () { this.postMessage = () => {}; this.addEventListener = reg; this.removeEventListener = () => {}; this.terminate = () => {}; this.onmessage = null; this.port = { postMessage() {}, addEventListener() {}, removeEventListener() {}, start() {}, close() {} } }; global.SharedWorker = global.Worker;
 global.MutationObserver = function () { this.observe = () => {}; this.disconnect = () => {}; this.takeRecords = () => [] }; global.IntersectionObserver = global.MutationObserver; global.ResizeObserver = global.MutationObserver; global.PerformanceObserver = global.MutationObserver;
@@ -214,6 +216,10 @@ try {
   try { global.require = undefined; global.Buffer = undefined; global.module = undefined; global.exports = undefined; global.__dirname = undefined; global.__filename = undefined; global.setImmediate = undefined; global.clearImmediate = undefined; global.gc = undefined; } catch (e) {}
   // TRAP process: log any access akamai makes AFTER we hide it, to find the surface that still yields "Node.js/24".
   try { global.__procAccess = {}; global.process = new Proxy({}, { get(t, p) { const k = String(p); global.__procAccess[k] = (global.__procAccess[k] || 0) + 1; return undefined; }, has() { return false; } }); } catch (e) {}
+  // VM DUMP HOOK: expose the VM instance via its byte-reader so we can dump the matched opcode table.
+  // The byte-reader is `function(){return this[BYTES][this[PTR][K]++]}` — inject __VM capture into it.
+  SRC = SRC.replace(/return this\[([A-Za-z0-9_$]+)\]\[this\[([A-Za-z0-9_$]+)\]\[([A-Za-z0-9_$.]+)\]\+\+\]/,
+    'return (globalThis.__VM=this,this[$1][this[$2][$3]++])');
   global.__SRC = SRC;
   (0, eval)(globalThis.__SRC);
 } catch (e) { evalErr = (e && e.stack) ? e.stack.split('\n').slice(0, 3).join(' | ') : String(e); }
@@ -336,4 +342,25 @@ try {
   }
   _P.stdout.write('SHUFPAIRS=' + JSON.stringify(pairs) + '\n');
 } catch (e) { _P.stderr.write('V3POSTS out err: ' + e + '\n'); }
+// ---- VM DUMP: matched opcode table + captured bytecode programs (for offline lift of the dvc encoder) ----
+try {
+  const vm = globalThis.__VM;
+  const outdir = require('path').join(__dirname, '_dvc_corpus');
+  try { fs.mkdirSync(outdir, { recursive: true }); } catch (e) {}
+  if (vm) {
+    const ops = {}, slots = {};
+    for (const k of Object.getOwnPropertyNames(vm)) {
+      try {
+        const v = vm[k];
+        if (/^[0-9]+$/.test(k) && typeof v === 'function') ops[k] = String(v).slice(0, 900);
+        else if (!/^[0-9]+$/.test(k)) slots[k] = { t: (v === null ? 'null' : typeof v), fn: (typeof v === 'function' ? String(v).slice(0, 200) : null), arr: Array.isArray(v), len: (v && typeof v.length === 'number') ? v.length : null, val: (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') ? v : null };
+      } catch (e) {}
+    }
+    fs.writeFileSync(require('path').join(outdir, 'vm_dump.json'), JSON.stringify({ opcodes: ops, symbols: slots, nops: Object.keys(ops).length }, null, 0));
+    _P.stderr.write('VM DUMP: ' + Object.keys(ops).length + ' opcodes, ' + Object.keys(slots).length + ' slots -> _dvc_corpus/vm_dump.json\n');
+  } else _P.stderr.write('VM DUMP: no __VM exposed\n');
+  const progs = global.__PROGS || [];
+  fs.writeFileSync(require('path').join(outdir, 'progs.json'), JSON.stringify(progs));
+  _P.stderr.write('VM DUMP: ' + progs.length + ' atob programs -> _dvc_corpus/progs.json\n');
+} catch (e) { _P.stderr.write('VM dump err: ' + e + '\n'); }
 _P.exit(0);

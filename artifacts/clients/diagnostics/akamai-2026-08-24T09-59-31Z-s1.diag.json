@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "kind": "wre-diagnostics",
+  "generated_at": "2026-08-24T09:59:31.631005+00:00",
+  "reason": "solve failed",
+  "host": {
+    "protocol": 1,
+    "bundle": "default",
+    "binary_version": "0.1.0",
+    "toolkit_version": "0.1.0",
+    "schema_hash": "26bd761bdc493953",
+    "targets": [
+      "akamai",
+      "altcha",
+      "example",
+      "kasada"
+    ],
+    "workers": 8,
+    "pid": 22048
+  },
+  "target": "akamai",
+  "client_version": "0.1.0",
+  "session": "s1",
+  "session_ms": 6,
+  "capabilities": {
+    "needs_v8": true,
+    "needs_chrome": false,
+    "needs_network": true,
+    "stateful": true,
+    "concurrency": "per_session",
+    "warmup_ms": 0
+  },
+  "config": {
+    "behaviour": true,
+    "keep_payloads": true,
+    "live_xhr": false,
+    "page_url": "<url with &view=verify-email>",
+    "rounds": 3,
+    "typed": "test.user@example.com"
+  },
+  "environment": {
+    "os": "windows",
+    "arch": "x86_64",
+    "family": "windows",
+    "opened_at": "2026-08-24T09:59:31.624885500+00:00",
+    "cpus": 12,
+    "exe": "D:\\wre-bin\\wred.exe"
+  },
+  "calls": {
+    "total": 1,
+    "failed": 1
+  },
+  "facts": {
+    "profile": "builtin-desktop-chrome",
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
+    "page_url": "<url with &view=verify-email>"
+  },
+  "client": {
+    "open": false,
+    "run": null
+  },
+  "failure": {
+    "kind": "resource",
+    "message": "<url with &view=verify-email>: GET <url with &view=verify-email> failed: builder error: relative URL without a base",
+    "retryable": true
+  },
+  "dropped_events": 0,
+  "events": [
+    {
+      "at_ms": 0,
+      "level": "info",
+      "kind": "session.open",
+      "message": "session opened",
+      "data": {
+        "target": "akamai"
+      }
+    },
+    {
+      "at_ms": 0,
+      "level": "info",
+      "kind": "call.start",
+      "op": "solve",
+      "id": 3,
+      "data": {
+        "type": "object",
+        "keys": [
+          "post",
+          "rounds",
+          "url"
+        ]
+      }
+    },
+    {
+      "at_ms": 6,
+      "level": "error",
+      "kind": "call.failed",
+      "op": "solve",
+      "id": 3,
+      "message": "<url with &view=verify-email>: GET <url with &view=verify-email> failed: builder error: relative URL without a base",
+      "data": {
+        "kind": "resource",
+        "retryable": true,
+        "took_ms": 5,
+        "detail": null
+      }
+    }
+  ]
+}

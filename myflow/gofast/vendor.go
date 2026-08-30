@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,126 @@ import (
 // WHY: gofast used to be calibrated against another solver's output, which was wrong about what the
 // script does. A fixture captured from the script itself is the reference the conformance tests score
 // against — see sensor/vendor_conformance_test.go.
+// deliveryFromSession recovers a delivery's constants from the vendor's payloads, scanning from the LAST
+// one BACKWARDS.
+//
+// Reading only built[len-1] is wrong: a session does not always end on a full sensor. It can end on a
+// REDUCED one — the same shape as the opening post — whose grid carries no `din` block, and the whole run
+// then dies with "delivery: din not readable" even though every full post in that same session carries the
+// constants. They are per-delivery, so any readable post will do.
+func deliveryFromSession(built []string) (sensor.ScriptData, string, error) {
+	var lastErr error
+	for i := len(built) - 1; i >= 0; i-- {
+		sd, canon, err := sensor.DeliveryFromPayload(built[i])
+		if err == nil {
+			return sd, canon, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no payloads")
+	}
+	return sensor.ScriptData{}, "", fmt.Errorf("delivery: none of %d payloads readable (last error: %w)", len(built), lastErr)
+}
+
+// vendorSessionUA returns the user agent of the browser that actually produced the vendor's payloads,
+// read from the last readable post's din.ua.
+func vendorSessionUA(built []string, sd sensor.ScriptData) string {
+	for i := len(built) - 1; i >= 0; i-- {
+		d := sensor.DecodeV3(built[i])
+		if !d.OK {
+			continue
+		}
+		g := sensor.InvTransposeGrid(d.Plain, sd.Key)
+		if v, ok := sensor.GetGridField(g, "ua"); ok {
+			return strings.Trim(v, `"`)
+		}
+	}
+	return ""
+}
+
+// alignedUA returns the UA our generator should use: OUR canonical platform carrying the live browser's
+// Chrome MAJOR VERSION.
+//
+// Measured, not guessed. `vendor accept` had never cleared while we emitted a Chrome/150 grid into a
+// Chrome/151 session; passing --ua with 151 cleared it on the first try — and cleared it while our grid
+// still claimed Windows against a macOS browser, with the mismatch warning printing the whole time. So
+// akamai enforces the VERSION agreement between the request's client hints and the grid's userAgentData,
+// and does not (here) enforce the platform. Taking the vendor's UA wholesale would import "Macintosh" into
+// a grid whose navigator.platform, OS fields and Direct3D11 WebGL renderer all say Windows — trading a
+// mismatch that demonstrably clears for one that has never been tested. So: our platform, their version.
+func alignedUA(built []string, sd sensor.ScriptData) string {
+	ours := sensor.CanonicalLoginUA()
+	live := vendorSessionUA(built, sd)
+	if ours == "" || live == "" {
+		return ""
+	}
+	liveMajor := chromeMajorOf(live)
+	if liveMajor == "" || liveMajor == chromeMajorOf(ours) {
+		return ""
+	}
+	return chromeMajorRe.ReplaceAllString(ours, "Chrome/"+liveMajor)
+}
+
+var chromeMajorRe = regexp.MustCompile(`Chrome/(\d+)`)
+
+func chromeMajorOf(ua string) string {
+	if m := chromeMajorRe.FindStringSubmatch(ua); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// warnUAMismatch shouts when the browser that produced the vendor's payloads is not the browser our
+// sensor claims to be.
+//
+// The harness's whole premise is "same session, same transport, so the BYTES are the only variable" — and
+// the user agent was silently violating it. A live dump caught the vendor session running macOS
+// Chrome/151 while we generated a Windows Chrome/150 grid, complete with a Direct3D11 Radeon WebGL
+// renderer that cannot exist on a Mac. That disagrees with the real Sec-CH-UA headers on the wire, which
+// akamai cross-checks against the grid's userAgentData — so the arm can fail for the platform alone, no
+// matter how right every value in it is.
+func warnUAMismatch(built []string, sd sensor.ScriptData, ourUA string) {
+	for i := len(built) - 1; i >= 0; i-- {
+		d := sensor.DecodeV3(built[i])
+		if !d.OK {
+			continue
+		}
+		g := sensor.InvTransposeGrid(d.Plain, sd.Key)
+		v, ok := sensor.GetGridField(g, "ua")
+		if !ok {
+			continue
+		}
+		vendorUA := strings.Trim(v, `"`)
+		if ourUA == "" {
+			ourUA = sensor.CanonicalLoginUA()
+		}
+		if vendorUA == ourUA {
+			return
+		}
+		// Separate the two mismatches, because only one of them has ever been shown to matter. A Chrome
+		// MAJOR that disagrees with the live browser kept every accept run from clearing; correcting it
+		// cleared on the first attempt WHILE the platform still disagreed. So the version line is a defect
+		// and the platform line is an observation.
+		if chromeMajorOf(vendorUA) != chromeMajorOf(ourUA) {
+			fmt.Fprintf(os.Stderr,
+				"WARNING: Chrome VERSION mismatch — this is the one that sinks the arm.\n"+
+					"  live browser: Chrome/%s      our sensor: Chrome/%s\n"+
+					"  akamai cross-checks the request's client hints against the grid's userAgentData.\n"+
+					"  Pass --ua with the live major, or let the harness align it automatically.\n\n",
+				chromeMajorOf(vendorUA), chromeMajorOf(ourUA))
+		} else {
+			fmt.Fprintf(os.Stderr,
+				"note: platform differs (live %q vs our grid's Windows), versions agree.\n"+
+					"  Observed NON-fatal: a Windows grid cleared from this browser. Left alone deliberately —\n"+
+					"  adopting the live UA would put \"Macintosh\" on a grid whose navigator.platform, OS fields\n"+
+					"  and Direct3D11 WebGL renderer all say Windows.\n\n",
+				vendorUA)
+		}
+		return
+	}
+}
+
 func runVendor(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: gofast vendor <harvest|list|show|eval> [flags]")
@@ -45,6 +166,8 @@ func runVendor(args []string) error {
 		return vendorBisect(args[1:])
 	case "accept":
 		return vendorAccept(args[1:])
+	case "fielddiff":
+		return vendorFieldDiff(args[1:])
 	default:
 		return fmt.Errorf("vendor: unknown subcommand %q", args[0])
 	}

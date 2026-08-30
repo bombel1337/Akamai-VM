@@ -1,0 +1,26 @@
+{
+  "note": "din + integrity accumulator read from a LIVE paused frame at the `var g0c=md(ABm,C7m)` call site. First direct observation of the accumulator after eight failed static searches (RE_STATE cont.103). Captured with ghostwire gw_vm, which evaluates watch expressions in the paused frame and so can see closure state that gw_eval cannot (cont.99).",
+  "site": "var g0c=md(ABm,C7m);var lJc;return Q1.pop(),lJc=g0c,lJc;",
+  "siteOffset": 394285,
+  "scriptBytes": 553403,
+  "scriptUrl": "https://accounts.zalando.com/vPBV2wten/ikkfJ9/vNlXq6/rMfglg/r7ukLr5t9OE7zXY1w3/cXBWXmQD/JR/AxKh94TFsB",
+  "accumulatorVar": "C7m",
+  "accumulatorMutations": 24,
+  "accumulator": 1946357489427,
+  "canonicalOrder": ["ua","xag","nps","nal","nap","npl","pha","wdr","dau","hz1","tsd","asw","ash","swi","she","wiw","wih","wow","adp","ucs","ran","hal","ibr"],
+  "permutedOrder": ["nps","wih","she","xag","asw","tsd","adp","ucs","nal","wdr","hal","ibr","ash","nap","ua","npl","pha","wow","wiw","hz1","swi","dau","ran"],
+  "din": [2, 16, 14, 1, 11, 10, 18, 19, 3, 7, 21, 22, 12, 4, 0, 5, 6, 17, 15, 9, 13, 8, 20],
+  "stableAcrossHits": true,
+  "otherObservations": [
+    {
+      "scriptBytes": 581309,
+      "accumulatorVar": "tJb",
+      "accumulatorMutations": 21,
+      "accumulator": 10903328981,
+      "siteOffset": 275114,
+      "din": null,
+      "note": "accumulator only; din not captured before the delivery rotated"
+    }
+  ],
+  "deliveryRotation": "The same script URL serves a DIFFERENT randomised delivery over time (581309 -> 579110 -> 553403 observed). Rotation appears time-based, not per-request: several consecutive reloads held one size. A fetch returns the currently-served delivery, so fetch -> locate -> break must happen inside one rotation window."
+}

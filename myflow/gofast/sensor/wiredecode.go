@@ -3,7 +3,10 @@ package sensor
 import (
 	_ "embed"
 	"encoding/json"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // wiredecode.go turns a captured REAL wire sensor_data string back into its pre-transpose canonical grid, by
@@ -191,9 +194,44 @@ func SeedForSection0(section0 string) (int, bool) {
 	return s, ok
 }
 
-// bruteSeedFromPair finds seed s in [0,2^23) with transpose(pre, ":", s) == post. Content-INDEPENDENT: recovers the
-// per-version transpose seed from akrun's captured split(":")->shuffle->join(":") pair even when akamai's
-// Node-detection corrupts the grid content (ver replaced) so DecodeWire's ver==section0 brute fails.
+// seedSearchLimit bounds every transpose-seed search. Seeds are NOT confined to [0, 2^23): transpose()
+// consumes the RAW seed for its first (em>>8)&65535 extraction and only masks from the first advance()
+// onward, so a seed above 2^23 is meaningful and is not equivalent to seed&0x7FFFFF.
+//
+// This constant exists because the two searches disagreed. bruteTransposeSeedFor was widened to 2^24
+// after delivery MMBvFM3m… turned out to have key 8771719, but bruteSeedFromPair was left at 2^23 — so a
+// live delivery with seed 8551473 was simply unfindable and `/sensor` 422'd on a script it should have
+// cracked. One constant, one place to change.
+const seedSearchLimit = 1 << 24
+
+// seedSwaps fills as/bs with the swap pairs the transpose LCG produces for `seed` at width `n`. It is the
+// single definition of that construction, shared by every seed search so they cannot drift apart again.
+func seedSwaps(seed, n int, as, bs []int) {
+	em := seed
+	for k := 0; k < n; k++ {
+		as[k] = ((em >> 8) & 65535) % n
+		em = advance(em)
+		bs[k] = ((em >> 8) & 65535) % n
+		em = advance(em)
+	}
+}
+
+// seedSearchRanges orders the search space so the likely answer is found first, while still covering it
+// all. Every seed observed in the wild (sensor/seed_cache.json plus the scriptdata cache) lies in
+// [4.4M, 8.8M], so that window is swept before the remainder — a hit there costs a fraction of a full
+// scan, and nothing is skipped if the guess is wrong.
+func seedSearchRanges() [][2]int {
+	const denseLo, denseHi = 4_000_000, 9_000_000
+	return [][2]int{{denseLo, denseHi}, {0, denseLo}, {denseHi, seedSearchLimit}}
+}
+
+// bruteSeedFromPair finds the seed s with transpose(pre, ":", s) == post. Content-INDEPENDENT: it recovers
+// the per-delivery transpose seed from a captured split(":")->shuffle->join(":") pair even when the grid
+// content itself is corrupted (ver replaced), which is where DecodeWire's ver==section0 brute fails.
+//
+// Parallel across CPUs: the search is embarrassingly parallel and each candidate costs O(n) swaps, so a
+// single-threaded sweep of the full 2^24 space is seconds — the difference between meeting the request
+// latency budget and not.
 func bruteSeedFromPair(pre, post string) (int, bool) {
 	pt := strings.Split(pre, ":")
 	qt := strings.Split(post, ":")
@@ -201,33 +239,80 @@ func bruteSeedFromPair(pre, post string) (int, bool) {
 	if n < 2 || len(qt) != n {
 		return 0, false
 	}
-	work := make([]string, n)
-	as := make([]int, n)
-	bs := make([]int, n)
-	for s := 0; s < (1 << 23); s++ {
-		em := s
-		for k := 0; k < n; k++ {
-			as[k] = ((em >> 8) & 65535) % n
-			em = advance(em)
-			bs[k] = ((em >> 8) & 65535) % n
-			em = advance(em)
-		}
-		copy(work, pt)
-		for k := 0; k < n; k++ {
-			work[as[k]], work[bs[k]] = work[bs[k]], work[as[k]]
-		}
-		match := true
-		for k := 0; k < n; k++ {
-			if work[k] != qt[k] {
-				match = false
-				break
-			}
-		}
-		if match {
+	for _, r := range seedSearchRanges() {
+		if s, ok := searchSeedRange(pt, qt, n, r[0], r[1]); ok {
 			return s, true
 		}
 	}
 	return 0, false
+}
+
+// searchSeedRange sweeps [lo,hi) for a seed whose transpose maps pt onto qt, splitting the range across
+// workers. The first worker to match sets `found` and every other worker stops at its next chunk boundary.
+func searchSeedRange(pt, qt []string, n, lo, hi int) (int, bool) {
+	workers := runtime.NumCPU()
+	if workers < 1 {
+		workers = 1
+	}
+	var (
+		mu     sync.Mutex
+		best   = -1
+		stop   atomic.Bool
+		wg     sync.WaitGroup
+		stride = (hi - lo + workers - 1) / workers
+	)
+	for w := 0; w < workers; w++ {
+		from := lo + w*stride
+		to := from + stride
+		if to > hi {
+			to = hi
+		}
+		if from >= to {
+			continue
+		}
+		wg.Add(1)
+		go func(from, to int) {
+			defer wg.Done()
+			work := make([]string, n)
+			as := make([]int, n)
+			bs := make([]int, n)
+			for s := from; s < to; s++ {
+				// Check the stop flag periodically rather than every iteration: an atomic load per
+				// candidate would cost more than the work it guards.
+				if s&0xFFF == 0 && stop.Load() {
+					return
+				}
+				seedSwaps(s, n, as, bs)
+				copy(work, pt)
+				for k := 0; k < n; k++ {
+					work[as[k]], work[bs[k]] = work[bs[k]], work[as[k]]
+				}
+				match := true
+				for k := 0; k < n; k++ {
+					if work[k] != qt[k] {
+						match = false
+						break
+					}
+				}
+				if match {
+					// Keep the SMALLEST matching seed so the result does not depend on which worker won
+					// the race — the search must be deterministic to be debuggable.
+					mu.Lock()
+					if best < 0 || s < best {
+						best = s
+					}
+					mu.Unlock()
+					stop.Store(true)
+					return
+				}
+			}
+		}(from, to)
+	}
+	wg.Wait()
+	if best < 0 {
+		return 0, false
+	}
+	return best, true
 }
 
 // decodeWithSeed decodes a v3 sensor to its canonical grid using a KNOWN transpose seed (no brute-force) — fast,

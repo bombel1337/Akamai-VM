@@ -91,11 +91,25 @@ var (
 	reDate = regexp.MustCompile(`(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) [A-Z][a-z]{2} \d{2} \d{4} \d{2}:\d{2}:\d{2} GMT[^"]*`)
 )
 
+// CanonicalLoginUA is the user agent baked into the login canonical — what GenerateLoginSensor emits when
+// the caller supplies none. Exported so the vendor harnesses can report the browser our sensor claims to
+// be and compare it with the one that actually made the request.
+func CanonicalLoginUA() string {
+	if v, ok := GetGridField(loginCanonRaw, "ua"); ok {
+		return strings.Trim(v, `"`)
+	}
+	return ""
+}
+
 // normalizeUAVersion rewrites EVERY browser-version token in a canonical grid `g` to the Chrome build of `ua`:
 // the full UA (din.ua, s041/s042), the UA tail (s043/s044), and userAgentData brand versions (s047 "150" /
 // s048 "150.0.7871.46"). akamai cross-checks UA <-> UA-CH(brands) <-> TLS, so all must agree on one build. Used by
 // both the pool-replay (genFromBundle) and the synthesis (GenerateLoginSensor) paths. No-op if ua is empty or the
 // grid's own UA already matches. reUA finds the grid's current din.ua value.
+//
+// NOTE it only rewrites the VERSION. Handed a UA from a different PLATFORM it rewrites the whole UA string
+// but leaves navigator.platform, the OS fields and the WebGL renderer alone — so a macOS UA lands on a grid
+// still claiming Win32 and a Direct3D11 Radeon. Platform changes need a matching capture, not this function.
 func normalizeUAVersion(g, ua string) string {
 	if ua == "" {
 		return g

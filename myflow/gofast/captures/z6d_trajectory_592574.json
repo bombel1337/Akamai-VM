@@ -1,0 +1,35 @@
+{
+  "note": "MEASURED accumulator trajectory, read site-by-site from live paused frames. This is the first time the integrity accumulator's evolution has been observed rather than inferred; every value below came from a debugger, not a model.",
+  "scriptBytes": 592574,
+  "accumulatorVar": "KW6",
+  "declarationOffsetRaw": 471679,
+  "finalZ6d": 32135738,
+  "captureMethod": {
+    "urlPattern": "accounts.zalando.com",
+    "why": "The script PATH is randomised per page load (…/AxKh94TFsB became …/VHtyUkdX/b3cB) while the CONTENT stays stable. Pinning gw_vm to a specific path fails after any reload with 'no breakpoint resolved'; matching the host instead re-arms on whatever path loads next, and the byte offsets remain valid. This — not delivery rotation — was what defeated the earlier capture attempts.",
+    "trigger": "location.reload() — synthetic mouse/key events do NOT re-run the checks; they are load-time only"
+  },
+  "inline": [
+    {"col": 473716, "op": "*",  "pass": 333, "fail": 875, "accBefore": 1,   "accAfter": 333},
+    {"col": 474618, "op": "/",  "pass": "RZ call", "accBefore": 333, "accAfter": 193, "impliedDivisor": 1.7254},
+    {"col": 475708, "op": "/",  "pass": "RZ call", "accBefore": 193, "accAfter": 116, "impliedDivisor": 1.6638},
+    {"col": 483627, "op": "*",  "pass": 5,   "fail": 87,  "accBefore": 116, "accAfter": 580},
+    {"col": 484444, "op": "-",  "pass": 555, "fail": 982, "accBefore": 580, "accAfter": 25},
+    {"col": 487979, "op": "*",  "pass": 123, "fail": 5,   "accBefore": 25,  "accAfter": 3075}
+  ],
+  "afterInline": 3075,
+  "nested": [
+    {"col": 256425, "op": "*", "pass": 77,   "fail": 842,  "accBefore": 3760},
+    {"col": 259259, "op": "*", "pass": null, "note": "*BA / *Ll[…]() — not yet measured"},
+    {"col": 262179, "op": "-", "pass": 1342, "note": "w3 = 1342; KW6 not in scope at this breakpoint"},
+    {"col": 382540, "op": "/", "note": "round-division, not yet measured"},
+    {"col": 398094, "op": "+", "note": "DOES NOT EXECUTE — 0 hits"},
+    {"col": 410837, "op": "+", "pass": 714, "note": "xb = 714; KW6 not in scope at this breakpoint"}
+  ],
+  "tailFit": {
+    "claim": "3760 * 77 = 289520; * 111 = 32136720; - 982 = 32135738 = the measured final Z6d",
+    "status": "arithmetic lands EXACTLY on the measured target, so the tail is almost certainly right",
+    "caveat": "982 is the FAIL arm of the -555/-982 pair, and site 262179's if-arm measured 1342. So either the -982 belongs to a different site, or some checks legitimately take the else branch on an untampered script. The all-PASS assumption may be wrong."
+  },
+  "openGap": "3075 -> 3760 (delta 685) via the remaining nested checks (one division, one addition)."
+}

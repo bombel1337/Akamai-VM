@@ -307,7 +307,7 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// +77 relation begins on the first FULL post.
 	mevl, tovl, tst := 32, 0, 0
 	if postIdx == 1 {
-		tovl, tst = mevl+77, mevl+77 // first full post is idle: 32 / 109
+		tovl, tst = mevl+tovlOverMevl, mevl+tovlOverMevl // first full post is idle: 32 / 109
 	}
 	if postIdx >= 2 {
 		grow := 1 << uint(postIdx-2) // 1, 2, 4 — the observed near-doubling once activity starts
@@ -318,10 +318,7 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		// mc, mevl and tst each pass, and the reason is visible here: our randomised `mevl + 60..260`
 		// both misses the constant AND could land tovl BELOW mevl, i.e. a total smaller than the
 		// component it contains.
-		tovl = mevl + 77
-		if postIdx >= 3 { // on the submit post tovl pulls away (vendor: 1030625 vs mevl 458086)
-			tovl = mevl * (210 + rng.Intn(40)) / 100
-		}
+		tovl = mevl + tovlOverMevl
 		tst = tovl * (90 + rng.Intn(25)) / 100
 	}
 
@@ -358,28 +355,29 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// second CSV field, which the vendor sets to -1 where the canonical has 2. So keep the real captured
 	// stream and correct that field, rather than synthesising one (synthFfs invented plausible-looking
 	// coordinates that belong to no page).
-	if postIdx > 0 {
-		if cur, ok := fieldValue(g, "ffs"); ok {
-			g = replaceBetween(g, `"ffs":"`, `"`, ffsSecondFieldToMinusOne(cur))
-		}
-		// vev: empty until post 2, then one entry held constant for the rest of the session
-		// (vendor: "", "3,2187;", "3,2187;", "3,2187;").
-		if postIdx >= 2 {
-			g = replaceBetween(g, `"vev":"`, `"`, fmt.Sprintf("3,%d;", sc.VevMs))
-		} else {
-			g = replaceBetween(g, `"vev":"`, `"`, "")
-		}
+	// CORRECTED against a live clearing session (`vendor accept --dump` + `vendor fielddiff`, cont.32).
+	// Both claims above were wrong: the vendor sends ffs on the OPENING post too, and `inf` carries the
+	// byte-identical string on every post — we were blanking both. It cost 178 bytes per post against a
+	// reference whose whole first sensor is 2715 bytes, and no grid bisect could ever see it: substituting
+	// values into a carrier cannot reveal a field we always emit empty.
+	if cur, ok := fieldValue(g, "ffs"); ok {
+		ffsVal := ffsSecondFieldToMinusOne(cur)
+		g = replaceBetween(g, `"ffs":"`, `"`, ffsVal)
+		g = replaceBetween(g, `"inf":"`, `"`, ffsVal)
+	}
+	// vev: empty until post 2, then one entry held constant for the rest of the session
+	// (vendor: "", "3,2187;", "3,2187;", "3,2187;").
+	if postIdx >= 2 {
+		g = replaceBetween(g, `"vev":"`, `"`, fmt.Sprintf("3,%d;", sc.VevMs))
 	} else {
-		g = replaceBetween(g, `"ffs":"`, `"`, "")
 		g = replaceBetween(g, `"vev":"`, `"`, "")
 	}
-	g = replaceBetween(g, `"inf":"`, `"`, "")
 
 	// TYPING. From the submit post onward the visitor has filled the form, so the sensor carries the
 	// keyboard block. gofast previously emitted kc=0, kev/if empty and tcd {} on every post — a login
 	// submitted without a single keystroke. Modelled on the vendor's cleared session (synthKeyboard).
 	kc, kevl, te := 0, 1, 0
-	if postIdx >= 2 {
+	if emitSynthKeyboard && postIdx >= 2 {
 		kb := synthKeyboard(rng, ffsLayoutWidth(g), 3800+rng.Intn(600), sc.FieldHash)
 		g = replaceBetween(g, `"kev":"`, `"`, kb.Kev)
 		g = replaceBetween(g, `"if":"`, `"`, kb.If)
@@ -459,6 +457,12 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// The session's opening sensor carries a REDUCED grid — the device/perf block has not been collected
 	// yet. Applied last so every substitution above still matches against the full canonical.
 	if postIdx == 0 {
+		// sww is REDUCED, not omitted: the vendor's opening sensor carries `{"s024":-1}` — the -1 says the
+		// userAgentData / timezone / WebGL sweep has not run yet. We were shipping the full 2174-byte block,
+		// which is essentially the entire gap between our 4580-byte opening post and the vendor's 2715-byte
+		// one. firstPostOmits was written for exactly this class of error and missed the largest block in
+		// the grid, because it lists keys to DROP and sww is present on both sides.
+		g = SetGridField(g, "sww", `{"s024":-1}`)
 		g = omitTopLevelKeys(g, firstPostOmits)
 	}
 
@@ -1082,6 +1086,17 @@ func ffsSecondFieldToMinusOne(ffs string) string {
 // fixture (sensor/vendor/), where post 0 has 39 keys and every later post has exactly the 55 our
 // canonical carries. gofast emitted all 55 on every post, so its opening sensor claimed measurements
 // the script could not yet have taken.
+// emitSynthKeyboard controls whether the submit post carries a synthesized keyboard block.
+//
+// Measured OFF against the reference: in a live session where the browser really did type an address into
+// the form, the vendor's script still posted `kev:""`, `if:""`, `tcd:{}`, `te:0`, `pte:0`, `kc:0` on every
+// post — and that session cleared on post 2. We were emitting 1189 bytes of keystrokes, the largest single
+// discrepancy on the post where the clear happens. Matching the thing that clears beats reasoning about
+// what a "realistic" login ought to contain.
+//
+// Flip to true to restore synthKeyboard if a flow is found whose real script does populate the block.
+const emitSynthKeyboard = false
+
 var firstPostOmits = []string{
 	"dsi", "wsl", "hls", "s017", "s148", "s151", "s153",
 	"s003", "s002", "s150", "s157", "s158", "s127", "s162", "s163", "s173",
@@ -1299,3 +1314,25 @@ func loginKey(obj string) string {
 	}
 	return "g+l+e+d+h+i+a+c+k+f+j+b+" // hyper's observed default
 }
+
+// tovlOverMevl is how far `mst.tovl` sits above `mst.mevl`, on EVERY full post.
+//
+// The constant matters less than the invariant. A cleared vendor session holds this gap fixed for the whole
+// session — the delivery measured on 2026-08-24 shows tovl-mevl = 64 on posts 1, 2 AND 3 (96/32,
+// 1415862/1415798, 1619406/1619342) — and an earlier cleared capture holds 77 the same way. The gap itself
+// varies by session; that it does not MOVE within a session is what both captures agree on.
+//
+// This replaced a branch that made tovl diverge from post 3 on:
+//
+//	if postIdx >= 3 { tovl = mevl * (210 + rng.Intn(40)) / 100 }
+//
+// which was fitted to a single capture whose post 3 happened to be the form submit (mevl 458086 ->
+// tovl 1030625). Keyed on postIdx alone it fired on every session, randomised, and pushed tovl to ~2.3x
+// mevl while the live vendor sat at 1.00004x. `vendor bisect --carrier ours --dvc-sync --repeat 3` had
+// `counters` FIX THE CLEAR 3/3 (4/4 with an earlier pass), and tovl is the field in that group whose value
+// contradicts the generator's own documented model (gridfield.go:150: delt == ssts, tst ~ 0.9*tovl).
+//
+// NOT settled: whether a real submit post does make tovl pull away. The older capture says it can. If a
+// future session shows the gap moving mid-session, this becomes a function of the submit rather than a
+// constant — key it on the submit, never on postIdx.
+const tovlOverMevl = 77

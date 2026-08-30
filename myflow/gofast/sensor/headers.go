@@ -56,7 +56,12 @@ func SecChUaHeaders(sensorData, ctx string) (secChUa, fullVersionList string) {
 	}
 	canon, ok := decodeWithSeed(sensorData, tseed)
 	if !ok {
-		return "", ""
+		return c.Brands, c.BrandsFull
+	}
+	// The opening sensor's sww is reduced to `{"s024":-1}` like the vendor's, so it has no brands to read.
+	// GenerateSession resolved them once and parked them in the context precisely for this call.
+	if s047 := brandsHeader(canon, "s047"); s047 == "" {
+		return c.Brands, c.BrandsFull
 	}
 	return brandsHeader(canon, "s047"), brandsHeader(canon, "s048")
 }

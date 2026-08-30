@@ -129,6 +129,13 @@ func TestVendorPerPostFieldsVary(t *testing.T) {
 	behaviourDriven := map[string]bool{
 		"kev": true, "if": true, "tcd": true, "te": true, "pte": true, "oev": true,
 		"mst.kc": true, "mst.kevl": true, "mst.pc": true,
+		// ffs is the form-field LAYOUT stream. This test used to pass for it by accident: our post 0 emitted
+		// ffs="" while posts 1+ shared one canonical string, so "" vs X read as variation. Post 0 now carries
+		// the stream like the vendor's does, which unmasks the fact that we have never actually varied ffs.
+		// A live clearing session settles which behaviour is right: its vendor ffs was byte-identical on
+		// posts 0, 1 and 2 (`vendor fielddiff --groups streams --all`), so constant is correct here and the
+		// fixture's variation is layout/focus-driven, not per-post by nature.
+		"ffs": true,
 	}
 	var frozen []string
 	checked := 0

@@ -42,3 +42,31 @@ func TestDvcSelfConsistent(t *testing.T) {
 		}
 	}
 }
+
+// TestRecomputeDvcIsNoOpOnOurGrids checks the harness-side reader agrees with the generator: running
+// RecomputeDvc over a grid gofast produced must change nothing. If it did, `vendor bisect --dvc-sync`
+// would be rewriting dvc from inputs it read differently than the generator wrote them, and every arm's
+// verdict would be about the reader rather than the values under test.
+func TestRecomputeDvcIsNoOpOnOurGrids(t *testing.T) {
+	fx := loadFixtureForTest(t)
+	sd, _ := fx.ScriptData()
+	const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"
+	for post := 1; post < 4; post++ {
+		rng := rand.New(rand.NewSource(int64(post) * 7))
+		wire := GenerateLoginSensor(4471110, sd.Key, sd, sd.Ver,
+			"https://accounts.zalando.com/authenticate", fx.Endpoint, ua,
+			"en-US,en;q=0.9", 1787155178871+int64(post)*2000, 1787155178871, post, rng)
+		grid := InvTransposeGrid(DecodeV3(wire).Plain, sd.Key)
+		out, ok := RecomputeDvc(grid)
+		if !ok {
+			t.Fatalf("post%d: RecomputeDvc could not read the dvc inputs", post)
+		}
+		if out != grid {
+			before, _ := GetGridField(grid, "dvc")
+			after, _ := GetGridField(out, "dvc")
+			t.Errorf("post%d: RecomputeDvc changed our own grid: %s -> %s", post, before, after)
+			continue
+		}
+		t.Logf("post%d: RecomputeDvc is a no-op (reader agrees with generator)", post)
+	}
+}

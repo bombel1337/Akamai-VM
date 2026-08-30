@@ -27,6 +27,12 @@ type Context struct {
 	// first POST (RooLink /parse or cache) and echoed through the context so later POSTs of the session
 	// reuse it without another lookup. See scriptdata.go.
 	SD *ScriptData `json:"sd,omitempty"`
+	// Brands / BrandsFull are the Sec-CH-UA and Sec-CH-UA-Full-Version-List values for this session,
+	// resolved once on the first POST. They live here because the opening sensor's sww is reduced and
+	// carries no brands, while the caller must still send those headers on that request — and must send
+	// the SAME ones for the rest of the session.
+	Brands     string `json:"b,omitempty"`
+	BrandsFull string `json:"bf,omitempty"`
 }
 
 func encodeContext(c Context) string {
@@ -148,6 +154,19 @@ func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, e
 			}
 		}
 		sd := GenerateLoginSensor(c.Seed, tseed, in.ScriptData, in.Section0, in.PageUrl, in.ScriptUrl, in.UserAgent, in.AcceptLanguage, sendMs, c.AnchorMs, c.Seq, rng)
+		// The opening sensor carries a REDUCED sww (`{"s024":-1}`, matching the vendor), so it has no
+		// userAgentData brands for SecChUaHeaders to read — yet the caller must send Sec-CH-UA on that very
+		// first request, and it must not change later in the session. Generate the seq-1 sensor once, purely
+		// to read the brands off it, and carry them in the context. Deriving them from the UA instead would
+		// invent a grease brand that disagrees with the one posts 1+ actually carry.
+		if c.Seq == 0 && c.Brands == "" {
+			probe := GenerateLoginSensor(c.Seed, tseed, in.ScriptData, in.Section0, in.PageUrl, in.ScriptUrl,
+				in.UserAgent, in.AcceptLanguage, sendMs, c.AnchorMs, 1, rand.New(rand.NewSource(c.AnchorMs+7919)))
+			if canon, ok := decodeWithSeed(probe, tseed); ok {
+				c.Brands = brandsHeader(canon, "s047")
+				c.BrandsFull = brandsHeader(canon, "s048")
+			}
+		}
 		return sd, encodeContext(c), nil
 	}
 
