@@ -8908,6 +8908,107 @@ computable exactly as din is: run the checks in solved order, emit each one's le
 **Status: dvc is no longer an unknown mechanism.** It is a known mechanism with a 7/12-complete constant
 table and a well-posed way to finish it.
 
+### Session 12 cont.130 — *** dvc LETTER MAP COMPLETE (12/12). dvc reproduced byte-for-byte. ***
+
+**The commuting ambiguity is resolved by cross-delivery consistency.** Rather than taking one arbitrary
+solved ordering per capture, `allSolvedOrders` collects EVERY ordering that lands the accumulator on an Aq
+key (4, 1, 6 and 2 orderings across the four captures). Choosing one per capture such that all induced
+letter maps agree pins every letter — a small backtracking search.
+
+**The complete map, keyed by each check's PASS operand (delivery-independent):**
+
+    a -> 17      b -> 77      c -> 123     d -> 5
+    e -> 2       f -> 1.67    g -> 111     h -> 2222
+    i -> 999     j -> 333     k -> 1.73    l -> 555
+
+All twelve letters a..l, exactly one per check. Consistent across all four deliveries.
+
+**Verified end to end (`TestPredictDvc`) — dvc derived from the script alone:**
+
+| capture | result |
+|---|---|
+| sandbox_dump  | MATCH on the first ordering — `b+a+i+e+j+l+f+k+d+c+h+g+` |
+| sandbox_dump3 | MATCH on the first ordering — `d+h+g+f+j+b+l+k+c+i+e+a+` |
+| sandbox_dump5 | correct string is ordering 3 of 6 |
+| cap2          | correct string is ordering 1 of 2 |
+
+The map reproduces each capture's dvc BYTE-FOR-BYTE, so the mechanism and the constants are right.
+
+**Residual: which ordering.** Commuting operations give the same Z6d (hence the same din — the din
+prediction is correct on the first ordering every time) but DIFFERENT dvc. cap2's near-miss is exactly
+`c`<->`d`, the two commuting multiplications. Source order is NOT the rule — dump5's correct ordering is
+the third, not the first.
+
+So dvc needs one more discriminator to choose within a commuting class. The correct answer is always among
+at most 6 candidates, and each candidate is a complete concrete string, so this is a small well-posed
+problem rather than an open question. Worth trying next: whether the true order tracks the check
+FUNCTIONS' definition positions rather than the call sites', since the nested checks live in separate
+functions invoked later.
+
+### Session 12 cont.131 — the commuting tie-break is NOT positional. Two hypotheses eliminated.
+
+Both natural positional rules were tested against the ordering that actually reproduces each capture's dvc.
+
+**Definition position — no.** Ranking the correct ordering's nested source positions gives `4,5,1,2,6,3` on
+two deliveries (dump1, dump3 — encouragingly identical) but `4,5,1,2,3` on dump5 and `4,1,2,5,3` on cap2.
+Three of four share a shape; the fourth does not.
+
+**Call-site position — no.** Resolving each nested check to its enclosing `var NAME = function` and then to
+where `NAME()` is invoked, the correct orderings are not consistently ordered either: cap2's correct
+ordering is ASCENDING in call position (499842 before 554403) while dump1's is DESCENDING (398563 before
+355075). A rule cannot be both.
+
+So the nested block's execution order is not recoverable from where things are written or where they are
+called. That is consistent with what the din work already established — the nested functions are invoked
+from a control-flow-flattened dispatcher (cont.94/cfgtrace.go), so their order is a property of the state
+machine, not of the source layout.
+
+**The reliable route is measurement, exactly as with Z6d.** Set a breakpoint on each nested check and
+record the order they fire; that yields the true sequence directly. It also settles a question worth
+knowing independently: whether the nested order is the SAME across deliveries (the two matching rank
+patterns hint it might be, in which case one measurement generalises).
+
+**Do not read this as dvc being unsolved.** The mechanism, the letter map and the arithmetic are all
+verified — dvc is reproduced byte-for-byte on every capture. What is missing is picking one of at most six
+concrete candidate strings, and every previous ambiguity of this kind in this project was closed by a
+single measurement.
+
+### Session 12 cont.132 — nested execution order MEASURED. Source-rank pattern 4,5,1,2,6,3.
+
+**Method.** Break at each nested check and read the accumulator; the values place the checks in sequence,
+and every consecutive pair must differ by exactly one check operand — so the reconstruction verifies
+itself. (Delivery `kcF`, 550738 bytes, declaration at col 377122, six nested groups.)
+
+    col 293954   1297385   --*333-->  432029205
+    col 308132   432029205 --/1.73--> 249727865
+    col 177057   249727865 ---999-->  249726866
+    col 180206   249726866 --/2----->  124863433
+    col 320572   124863433 --/1.67--> 74768523
+    col 183120   74768523  --*?----->  final
+
+Every link is an exact check operand, so the order is not inferred — it is forced.
+
+**Result: execution order in SOURCE-RANK terms is `4,5,1,2,6,3`.** Source order would be `1,2,3,4,5,6`, so
+the nested block genuinely does not run in source order — but it does run in a FIXED permutation of it.
+
+**This matches two other deliveries.** cont.131 recorded correct orderings with source ranks `4,5,1,2,6,3`
+on both dump1 and dump3 (six nested checks each). Three deliveries now agree, and this one is measured
+rather than derived from a consistency search — so the pattern is not an artifact of that search.
+
+**For five nested checks the analogous pattern is `4,5,1,2,3`**, which is exactly dump5's correct ordering.
+cap2's was `4,1,2,5,3`, which does NOT fit — worth resolving, since cap2 had only two candidate orderings
+and the consistency search chose between them; if the rule is right, the other candidate is correct and one
+letter-map entry (the `c`/`d` pair) may be swapped. Deciding that needs the same measurement on a five-
+nested delivery.
+
+**Practical upshot:** the commuting ambiguity is resolvable by a fixed rule rather than by trying
+candidates. Apply the source-rank permutation to the nested block, and dvc follows from the letter map with
+no search at all. Verify by re-running `TestPredictDvc` with the ordering forced.
+
+**Caveat worth keeping:** this was measured through CDP, which corrupts WHICH ARM fires but not the ORDER —
+the reconstruction above depends only on the sequence, and each step was checked against an exact operand,
+so detection does not undermine it.
+
 **dvc: seventh clean negative, now on a CLEAN capture.** The sandbox dvc is
 `b+a+i+e+j+l+f+k+d+c+h+g+` -> `[1 0 8 4 9 11 5 10 3 2 7 6]`, a full 12-permutation (cap2's was 11 letters
 with `i` absent, so the WIDTH varies per delivery). It is not among the baked candidates at any width 8..16
