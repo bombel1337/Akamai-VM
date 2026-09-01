@@ -77,32 +77,7 @@ func TestDinIndexFromCapture(t *testing.T) {
 }
 
 // vmProgramsFromScript runs the deobfuscation steps and recovers every VM program the delivery carries.
+// The implementation now lives in checksolve.go so din/dvc prediction can reach it outside tests.
 func vmProgramsFromScript(src string) ([][]byte, error) {
-	out, err := Beautify(src)
-	if err != nil {
-		return nil, err
-	}
-	if out, err = DecodeHex(out); err != nil {
-		return nil, err
-	}
-	if out, err = InlineOperators(out); err != nil {
-		return nil, err
-	}
-	if out, err = FoldConstants(out); err != nil {
-		return nil, err
-	}
-	tables, err := ExtractStringTables(out)
-	if err != nil {
-		return nil, err
-	}
-	keys := map[string]string{}
-	for _, tab := range tables {
-		if k, _, ok := CrackTable(tab.Raw, TableIndexHintsAliased(out, tab.Name)); ok {
-			keys[tab.Name] = k
-		}
-	}
-	return FindVMPrograms(tables, func(t StringTable) (string, bool) {
-		k, ok := keys[t.Name]
-		return k, ok
-	}), nil
+	return VMProgramsFromScript(src)
 }

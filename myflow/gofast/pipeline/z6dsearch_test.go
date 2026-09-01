@@ -1,38 +1,11 @@
 package pipeline
 
 import (
-	"math"
 	"testing"
 )
 
-// step applies one accumulator mutation the way JavaScript would.
-type step struct {
-	op  byte    // '+', '-', '*', '/'  ('/' is Math.round(acc / v), the shape the division checks use)
-	v   float64 // operand
-	tag string
-}
-
-func (s step) apply(acc float64) float64 {
-	switch s.op {
-	case '+':
-		return acc + s.v
-	case '-':
-		return acc - s.v
-	case '*':
-		return acc * s.v
-	case '/':
-		if s.v == 0 {
-			return math.NaN()
-		}
-		// Math.CEIL, not round. Confirmed against two measured transitions in the 592574 delivery with
-		// the divisors now resolved (RE_STATE cont.114):
-		//   333 / 1.73 = 192.4855 -> ceil 193 (round gives 192)   [measured 193]
-		//   193 / 1.67 = 115.569  -> ceil 116 (round gives 116)   [measured 116]
-		// The first transition is the discriminating one, and round is wrong there.
-		return math.Ceil(acc / s.v)
-	}
-	return acc
-}
+// `step` (one accumulator mutation, with the Math.CEIL division confirmed in cont.114) and
+// `permutations` now live in checksolve.go, so din/dvc prediction can use them outside tests.
 
 // TestSolveAccumulator searches for the evaluation that reproduces the observed Z6d.
 //
@@ -133,20 +106,4 @@ func TestSolveAccumulator(t *testing.T) {
 		t.Logf(">>> SOLUTION: nested order %v, RZ1=%.0f, RZ2=%.0f, nestedLast=%v",
 			names, s.rz1, s.rz2, s.nestedLast)
 	}
-}
-
-func permutations(in []int) [][]int {
-	if len(in) <= 1 {
-		return [][]int{append([]int{}, in...)}
-	}
-	var out [][]int
-	for i := range in {
-		rest := make([]int, 0, len(in)-1)
-		rest = append(rest, in[:i]...)
-		rest = append(rest, in[i+1:]...)
-		for _, p := range permutations(rest) {
-			out = append(out, append([]int{in[i]}, p...))
-		}
-	}
-	return out
 }

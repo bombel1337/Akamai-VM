@@ -1,0 +1,419 @@
+package pipeline
+
+import (
+	"errors"
+	"math"
+	"regexp"
+	"strconv"
+)
+
+// checksolve.go is the shared front half of din and dvc recovery.
+//
+// Both constants fall out of the SAME twelve integrity checks (RE_STATE cont.128): the checks'
+// ARITHMETIC trace is Z6d, which selects din; their LETTER trace is dvc. So everything up to "here are
+// the checks, resolved, split into the inline ones and the nested ones" is one computation, done once.
+//
+// This code was developed and verified in pipeline/*_test.go against seven captures across four
+// deliveries (cont.122-132). It is promoted here unchanged in behaviour so the sensor package can call
+// it; the research tests now delegate to these functions, which keeps them as parity checks rather than
+// as a second copy that can drift.
+//
+// COST: the four deobfuscation passes over a ~550 KB delivery take ~6s. SolveChecks runs them ONCE and
+// reuses the result for both the check extraction and the VM programs — the test helpers ran them twice
+// per prediction. Callers should still cache the result per delivery (sensor.ImportScriptData).
+
+// step applies one accumulator mutation the way JavaScript would.
+type step struct {
+	op  byte    // '+', '-', '*', '/'
+	v   float64 // operand
+	tag string
+}
+
+func (s step) apply(acc float64) float64 {
+	switch s.op {
+	case '+':
+		return acc + s.v
+	case '-':
+		return acc - s.v
+	case '*':
+		return acc * s.v
+	case '/':
+		if s.v == 0 {
+			return math.NaN()
+		}
+		// Math.CEIL, not round. Confirmed against two measured transitions in the 592574 delivery with
+		// the divisors resolved (RE_STATE cont.114):
+		//   333 / 1.73 = 192.4855 -> ceil 193 (round gives 192)   [measured 193]
+		//   193 / 1.67 = 115.569  -> ceil 116 (round gives 116)   [measured 116]
+		// The first transition is the discriminating one, and round is wrong there.
+		return math.Ceil(acc / s.v)
+	}
+	return acc
+}
+
+// permutations returns every ordering of in.
+func permutations(in []int) [][]int {
+	if len(in) <= 1 {
+		return [][]int{append([]int{}, in...)}
+	}
+	var out [][]int
+	for i := range in {
+		rest := make([]int, 0, len(in)-1)
+		rest = append(rest, in[:i]...)
+		rest = append(rest, in[i+1:]...)
+		for _, p := range permutations(rest) {
+			out = append(out, append([]int{in[i]}, p...))
+		}
+	}
+	return out
+}
+
+var (
+	// ErrNoAccumulator means the integrity accumulator was not found by shape.
+	ErrNoAccumulator = errors.New("pipeline: no accumulator in the deobfuscated source")
+	// ErrNoAccumulatorDecl means the accumulator was found but its initialising declaration was not.
+	ErrNoAccumulatorDecl = errors.New("pipeline: no accumulator declaration")
+	// ErrUnusableChecks means the check set cannot support a solve (no nested checks, or too many to
+	// enumerate). Refuse rather than guess: a wrong din or dvc is structurally fatal.
+	ErrUnusableChecks = errors.New("pipeline: unusable check set")
+	// ErrNoMatch means no ordering of the checks lands the accumulator on an Aq-region value.
+	ErrNoMatch = errors.New("pipeline: no ordering lands on an Aq-region value")
+)
+
+// maxNestedChecks caps the nested-ordering enumeration at 8! — beyond that the delivery does not have
+// the shape this solve was measured on and the answer would be a guess.
+const maxNestedChecks = 8
+
+// deobfuscateSource runs the four static passes that make the delivery readable.
+func deobfuscateSource(raw string) (string, error) {
+	out, err := Beautify(raw)
+	if err != nil {
+		return "", err
+	}
+	if out, err = DecodeHex(out); err != nil {
+		return "", err
+	}
+	if out, err = InlineOperators(out); err != nil {
+		return "", err
+	}
+	if out, err = FoldConstants(out); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// Deobfuscate runs the static passes and returns the readable source together with the integrity
+// accumulator's identifier, found by shape (ExtractIntegrityOps).
+func Deobfuscate(raw string) (src, acc string, err error) {
+	out, err := deobfuscateSource(raw)
+	if err != nil {
+		return "", "", err
+	}
+	a, ok := ExtractIntegrityOps(out)
+	if !ok {
+		return out, "", ErrNoAccumulator
+	}
+	return out, a.Name, nil
+}
+
+// DeobfuscatedPrograms recovers every VM program carried by ALREADY-deobfuscated source, cracking each
+// string table so the bytecode can be read out of it.
+func DeobfuscatedPrograms(src string) ([][]byte, error) {
+	tables, err := ExtractStringTables(src)
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string]string{}
+	for _, tab := range tables {
+		if k, _, ok := CrackTable(tab.Raw, TableIndexHintsAliased(src, tab.Name)); ok {
+			keys[tab.Name] = k
+		}
+	}
+	return FindVMPrograms(tables, func(t StringTable) (string, bool) {
+		k, ok := keys[t.Name]
+		return k, ok
+	}), nil
+}
+
+// VMProgramsFromScript deobfuscates a RAW delivery and recovers its VM programs.
+func VMProgramsFromScript(raw string) ([][]byte, error) {
+	src, err := deobfuscateSource(raw)
+	if err != nil {
+		return nil, err
+	}
+	return DeobfuscatedPrograms(src)
+}
+
+// SolvedCheck is one integrity check with its operand resolved to concrete candidates.
+type SolvedCheck struct {
+	Op   byte      // '+', '-', '*', '/'
+	Arms []float64 // candidate operands; more than one only for a division whose divisor is a call result
+	Pos  int       // source offset of the check's try-statement
+}
+
+// CheckSolve is a delivery's resolved check set plus the material both predictions need.
+//
+// The INLINE/NESTED split is by source position relative to the accumulator's declaration (cont.106).
+// Inline checks run in source order; the nested ones run in a fixed permutation of theirs that the
+// source does not express (cont.100/131), which is why Nested is enumerated rather than trusted.
+type CheckSolve struct {
+	Src      string
+	Acc      string
+	Init     float64
+	Inline   []SolvedCheck
+	Nested   []SolvedCheck
+	Tables   [][]float64
+	Programs [][]byte
+}
+
+// ProgramTables is one VM program's Aq keys (in push order) and Ht candidates (in VM order).
+type ProgramTables struct {
+	Aq    []float64
+	Cands [][]int
+}
+
+// SolveChecks extracts and resolves a delivery's integrity checks from the script source alone.
+func SolveChecks(raw string) (*CheckSolve, error) {
+	src, acc, err := Deobfuscate(raw)
+	if err != nil {
+		return nil, err
+	}
+	progs, err := DeobfuscatedPrograms(src)
+	if err != nil {
+		return nil, err
+	}
+	tables, _, _ := ExtractNumberTablesFloat(src)
+
+	declM := regexp.MustCompile(`\b` + regexp.QuoteMeta(acc) + `\s*=\s*(\d+)\s*;`).FindStringSubmatchIndex(src)
+	if declM == nil {
+		return nil, ErrNoAccumulatorDecl
+	}
+	init, _ := strconv.ParseFloat(src[declM[2]:declM[3]], 64)
+	declOff := declM[0]
+
+	checks, err := ExtractIntegrityChecks(src, acc)
+	if err != nil {
+		return nil, err
+	}
+
+	// Candidate divisors for a division check whose arms are both call results. Such a check cannot be
+	// completed from the fixed pairs, because the division pairs vary in STORAGE per delivery
+	// (1.73/2.11, 2/1.81, 1.67/1.43), so candidates are offered and the correct one is settled by the
+	// Aq match — verification, not a heuristic (cont.125).
+	//
+	// The known divisors come first and are always offered, even when the delivery's tables do not
+	// contain them. Reading candidates only off the tables is what made the oracle delivery
+	// (sensor/debug.json) unsolvable: BOTH its divisions are getter calls, and their true operands are
+	// 2 — an integer, so no fractional scan can see it — and 1.73, which that delivery does not store.
+	// Its table scan offered {1.81, 1.67, 1.43}, none of which is right, so no ordering could land.
+	//
+	// Fractional table entries are still appended, so a delivery using a divisor outside the known set
+	// stays solvable.
+	fracs := append([]float64(nil), knownDivisors...)
+	for _, tab := range tables {
+		for _, v := range tab {
+			if math.IsNaN(v) || v <= 1 || v >= 4 || v == math.Trunc(v) {
+				continue
+			}
+			dup := false
+			for _, f := range fracs {
+				if f == v {
+					dup = true
+				}
+			}
+			if !dup {
+				fracs = append(fracs, v)
+			}
+		}
+	}
+
+	resolve := func(o *Operand) (float64, bool) {
+		if o == nil {
+			return 0, false
+		}
+		if o.Literal {
+			return o.Value, true
+		}
+		if o.TableRef {
+			// A table INDEX can exist in several of a delivery's tables with different values. Prefer a
+			// fractional hit (divisors are the only fractional operands), else the first integer found.
+			var fb float64
+			have := false
+			for _, tab := range tables {
+				if o.Index < 0 || o.Index >= len(tab) || math.IsNaN(tab[o.Index]) {
+					continue
+				}
+				if tab[o.Index] != math.Trunc(tab[o.Index]) {
+					return tab[o.Index], true
+				}
+				if !have {
+					fb, have = tab[o.Index], true
+				}
+			}
+			return fb, have
+		}
+		return 0, false
+	}
+
+	out := &CheckSolve{Src: src, Acc: acc, Init: init, Tables: tables, Programs: progs}
+	for _, c := range checks {
+		if c.ElseArm == nil && c.CatchArm == nil {
+			continue // the nested try/if artifact
+		}
+		// Each check contributes its IF arm — a clean environment passes every check (cont.112/122).
+		// Where that arm does not resolve directly it is recovered from akamai's fixed pairs
+		// ({17,76}, {111,749}, …), which also CORRECT an arm that resolved against the wrong table.
+		var arms []float64
+		v, ok := resolve(c.IfArm)
+		other, ok2 := resolve(c.ElseArm)
+		switch {
+		case ok && ok2:
+			v, _ = CorrectArms(v, other)
+			arms = []float64{v}
+		case ok:
+			arms = []float64{v}
+		case ok2:
+			if pv, ok3 := CompleteArm(other, false); ok3 {
+				arms = []float64{pv}
+			}
+		}
+		if len(arms) == 0 && c.Op == '/' {
+			arms = append(arms, fracs...)
+		}
+		if len(arms) == 0 {
+			continue
+		}
+		sc := SolvedCheck{Op: c.Op, Arms: arms, Pos: c.Pos}
+		if c.Pos > declOff {
+			out.Inline = append(out.Inline, sc)
+		} else {
+			out.Nested = append(out.Nested, sc)
+		}
+	}
+	if len(out.Nested) == 0 || len(out.Nested) > maxNestedChecks {
+		return nil, ErrUnusableChecks
+	}
+	return out, nil
+}
+
+// ProgramTables returns the Aq keys and Ht candidates of every VM program that carries a delimited
+// permutation table. Callers try them in order and keep the first that yields a result.
+func (s *CheckSolve) ProgramTables() []ProgramTables {
+	var out []ProgramTables
+	for _, code := range s.Programs {
+		hits := DelimitPermTable(code, dinPermLen)
+		if len(hits) == 0 {
+			continue
+		}
+		// Aq in push order, mixed encodings handled (cont.123).
+		pt := ProgramTables{Aq: ExtractAqTable(code, hits[0].Op)}
+		// Ht in the VM's order (the outer MKARRAY reverses, hence both loops run backwards).
+		for i := len(hits) - 1; i >= 0; i-- {
+			pv := hits[i].Vals
+			r := make([]int, len(pv))
+			for j, v := range pv {
+				r[len(pv)-1-j] = v
+			}
+			pt.Cands = append(pt.Cands, r)
+		}
+		out = append(out, pt)
+	}
+	return out
+}
+
+// apply runs one ordering of the checks and returns the resulting accumulator value along with the
+// operand sequence in execution order. choice selects each check's arm; nestedOrder indexes s.Nested.
+func (s *CheckSolve) apply(choice []int, nestedOrder []int) (float64, []float64) {
+	v := s.Init
+	seq := make([]float64, 0, len(s.Inline)+len(s.Nested))
+	for i, c := range s.Inline {
+		a := c.Arms[choice[i]]
+		v = step{op: c.Op, v: a}.apply(v)
+		seq = append(seq, a)
+	}
+	for _, k := range nestedOrder {
+		a := s.Nested[k].Arms[choice[len(s.Inline)+k]]
+		v = step{op: s.Nested[k].Op, v: a}.apply(v)
+		seq = append(seq, a)
+	}
+	return v, seq
+}
+
+// nestedIndices returns [0,1,…,len(Nested)-1] — the nested checks in source order.
+func (s *CheckSolve) nestedIndices() []int {
+	idx := make([]int, len(s.Nested))
+	for i := range idx {
+		idx[i] = i
+	}
+	return idx
+}
+
+// walkArms enumerates every assignment of candidate arms and calls fn with each. fn reports whether to
+// stop. Only unresolved divisions contribute more than one candidate, so this is usually a single call.
+func (s *CheckSolve) walkArms(fn func(choice []int) bool) {
+	all := len(s.Inline) + len(s.Nested)
+	choice := make([]int, all)
+	arms := func(d int) []float64 {
+		if d < len(s.Inline) {
+			return s.Inline[d].Arms
+		}
+		return s.Nested[d-len(s.Inline)].Arms
+	}
+	var walk func(d int) bool
+	walk = func(d int) bool {
+		if d == all {
+			return fn(choice)
+		}
+		for j := range arms(d) {
+			choice[d] = j
+			if walk(d + 1) {
+				return true
+			}
+		}
+		return false
+	}
+	walk(0)
+}
+
+// AllOrders returns EVERY check ordering that lands the accumulator on one of the delivery's Aq keys,
+// each as the operand sequence in execution order.
+//
+// Commuting operations make several orderings satisfy the arithmetic; they produce the same Z6d (hence
+// the same din) but DIFFERENT dvc, which is why dvc needs the ordering rule and din does not.
+func (s *CheckSolve) AllOrders(limit int) [][]float64 {
+	perms := permutations(s.nestedIndices())
+	for _, pt := range s.ProgramTables() {
+		var out [][]float64
+		seen := map[string]bool{}
+		s.walkArms(func(choice []int) bool {
+			for _, perm := range perms {
+				v, seq := s.apply(choice, perm)
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					continue
+				}
+				for _, val := range pt.Aq {
+					if val != v && val != -v {
+						continue
+					}
+					key := ""
+					for _, x := range seq {
+						key += "|" + strconv.FormatFloat(x, 'g', -1, 64)
+					}
+					if !seen[key] {
+						seen[key] = true
+						out = append(out, append([]float64(nil), seq...))
+					}
+					break
+				}
+				if len(out) >= limit {
+					return true
+				}
+			}
+			return false
+		})
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return nil
+}

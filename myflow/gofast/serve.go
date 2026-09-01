@@ -277,10 +277,11 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(os.Stderr, "gofast serve: scriptData via %s (section0=%s key=%d dvc=%s)\n",
 				sdSrc, sec0, in.ScriptData.Key, in.ScriptData.Dvc)
 		} else {
-			// STATIC EXTRACTION — pure Go, nothing executed. section0 and the transpose seed are both
-			// recoverable from the script BYTES (sensor/staticextract.go), so the Node spawn that used to
-			// sit here is gone: it cost seconds, and the script could see it running. din and dvc are NOT
-			// static (RE_STATE cont.66), so they still have to come from the cache.
+			// STATIC EXTRACTION — pure Go, nothing executed. All four constants are now recoverable from
+			// the script BYTES (sensor/staticextract.go): section0 and the transpose seed are read out of
+			// the string/number tables, and din/dvc are computed by replaying the delivery's integrity
+			// checks. The Node spawn that used to sit here is gone — it cost seconds, and the script could
+			// see it running. This is the several-second path, so its result is cached below.
 			st := sensor.ExtractStatic(req.Script)
 			if st.Confidence.Ver {
 				sec0 = st.Data.Ver
@@ -307,7 +308,13 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 			if sdSrc == "" {
 				sdSrc = "static"
 			}
-			fmt.Fprintf(os.Stderr, "gofast serve: scriptData via %s (section0=%s key=%d)\n", sdSrc, sec0, in.ScriptData.Key)
+			// Cache it against the script. Solving the integrity checks deobfuscates a ~550 KB delivery, so
+			// it is the slow part of a first POST; persisting means a delivery costs it ONCE rather than
+			// once per session. Best-effort — a cache we cannot write is not a reason to refuse a sensor.
+			if err := sensor.ImportScriptData(req.Script, st.Data); err != nil {
+				fmt.Fprintf(os.Stderr, "gofast serve: warning: could not cache scriptData: %v\n", err)
+			}
+			fmt.Fprintf(os.Stderr, "gofast serve: scriptData via %s (section0=%s key=%d dvc=%s)\n", sdSrc, sec0, in.ScriptData.Key, in.ScriptData.Dvc)
 		}
 		in.Section0 = sec0
 

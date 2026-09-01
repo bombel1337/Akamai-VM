@@ -97,14 +97,25 @@ func runParse(args []string) error {
 	return emitScriptData(sd, compare)
 }
 
-// runParseLocal recovers the delivery constants with NO third-party call — akrun in Node — and scores
-// the result per field. With --compare it diffs against a known-good scriptData, which is how the
-// local extractor gets driven to parity with /parse.
+// runParseLocal recovers the delivery constants with NO third-party call and scores the result per
+// field. With --compare it diffs against a known-good scriptData, which is how the local extractor gets
+// driven to parity with /parse.
+//
+// STATIC FIRST. Reading the constants out of the script bytes resolves all four on most deliveries in
+// seconds, and it cannot be detected because nothing runs. akrun (akamai's own script under a Node mock)
+// is kept only to fill what static could not establish: it takes 1-2 minutes, and its Node environment
+// computes an env-dependent transpose seed that can disagree with the live server (RE_STATE S11cont2).
 func runParseLocal(script, bmsz, ua, comparePath string) error {
-	fmt.Fprintln(os.Stderr, "parse --local: running akrun (this takes ~1-2 min)…")
-	res, err := sensor.ExtractScriptDataLocal(script, bmsz, ua, "")
-	if err != nil {
-		return err
+	fmt.Fprintln(os.Stderr, "parse --local: static extraction (no JS executed)…")
+	res := sensor.ExtractStatic(script)
+	if missing := res.MissingConstants(); len(missing) > 0 {
+		fmt.Fprintf(os.Stderr, "parse --local: static left %v; running akrun (this takes ~1-2 min)…\n", missing)
+		got, err := sensor.ExtractScriptDataLocal(script, bmsz, ua, "")
+		if err != nil {
+			return err
+		}
+		res = res.Merge(got.Data)
+		res.Notes = append(res.Notes, got.Notes...)
 	}
 
 	out, _ := json.MarshalIndent(res.Data, "", "  ")

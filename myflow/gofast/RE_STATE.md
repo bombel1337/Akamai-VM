@@ -9014,3 +9014,69 @@ so detection does not undermine it.
 with `i` absent, so the WIDTH varies per delivery). It is not among the baked candidates at any width 8..16
 in any encoding, while din from the same programs is candidate[5]. dvc genuinely uses different machinery
 and remains the larger open problem.
+
+### Session 12 cont.133 — *** din AND dvc ARE SHIPPED: 4/4 constants cold-start on 4 of 5 deliveries ***
+
+The predictions stopped being research code. `pipeline/checksolve.go`, `din.go` and `dvc.go` are
+production, `sensor.ExtractStatic` calls them, and `serve.go` no longer refuses a delivery it has never
+seen. The research tests now delegate to the same functions, so they stay parity checks instead of a
+second copy that can drift.
+
+**What the generator needs from a caller is now: nothing per-delivery.** Given the script bytes,
+`ExtractStatic` returns all four constants:
+
+    sensor/debug.json     4/4 in  7.5s  ver+key+din+dvc  (d+j+g+i+b+k+e+l+f+h+c+a+)
+    sandbox_dump          4/4 in  7.7s  dvc b+a+i+e+j+l+f+k+d+c+h+g+
+    sandbox_dump3         4/4 in  7.4s  dvc d+h+g+f+j+b+l+k+c+i+e+a+
+    sandbox_dump5         4/4 in 17.8s  dvc d+h+i+l+c+k+e+j+g+a+f+
+    cap2                  3/4 in 16.3s  ver+key+din; dvc AMBIGUOUS, reported missing
+
+`sensor/debug.json` is a genuine HOLD-OUT: the letter map, the check solve and the nested order were all
+derived from cap2 and the sandbox dumps, never from it. Its din and dvc come out byte-exact.
+
+**End to end through the real handler (`TestServeSensorColdStart`, package main).** POST /sensor carrying
+only the script, a bm_sz and a UA — no `scriptData`, no `refSensor`, caches redirected to a temp dir — is
+now answered with a 2136-byte sensor in **7.7s**, where it used to be 422 `cannot resolve delivery
+constants [din dvc]`:
+
+    gofast serve: scriptData via static (section0=RFm3/33NLm… key=3856542 dvc=b+a+i+e+j+l+f+k+d+c+h+g+)
+
+and the resolved set is written to the cache, so the delivery's next session pays nothing.
+
+**★ The cont.132 order rule holds, and it removes the search.** Forcing the nested block into the measured
+source-rank order (`4,5,1,2,6,3` for six, `4,5,1,2,3` for five) yields the correct dvc directly on every
+delivery that fits — including dump5, whose correct string was previously ordering 3 of 6. No candidate
+list, no tie-break.
+
+**★ CORRECTION to cont.125 — the division pairs do NOT vary per delivery.** cont.125 recorded
+"divisor pairs vary per delivery (1.73/2.11, 2/1.81, 1.67/1.43)", so they were left out of `checkPairs` and
+an unresolved division fell back to scanning the numeric tables for fractional candidates. Dumping every
+check's three arms (`TestCheckArms`) shows those are three DIFFERENT CHECKS' pairs, each stable across
+deliveries — only their storage varies, exactly like every other pair:
+
+    sandbox_dump  [3] if=call() else=1.43   [4] if=1.73 else=2.11   [9] if=2 else=1.81
+    debug         [0] if=1.67  else=1.43    [3] if=call() else=1.81
+
+This was not cosmetic. It is why the oracle delivery did not solve AT ALL: both its divisions are getter
+calls, and their true operands are 2 — an INTEGER, so no fractional scan can ever offer it — and 1.73,
+which that delivery does not store. With the pairs added, `else=1.81` completes its partner to 2 with no
+search, and the delivery goes from "no ordering lands on an Aq-region value" to 4/4.
+
+**cap2 stays ambiguous, and that is the correct outcome.** Its two candidate strings differ by the `c`/`d`
+swap — 123 and 5, both multiplications, which commute EXACTLY. No arithmetic can separate them, and cap2 is
+the delivery whose nested order (4,1,2,5,3) does not fit the measured rule, so nothing else does either.
+`PredictDvc` returns no forced answer plus the candidates, `ExtractStatic` reports dvc missing, and
+`serve.go` refuses and names it. Shipping one of two coin-flip tokens would burn the session silently;
+refusing costs a `refSensor`.
+
+**Cost and caching.** A cold delivery is ~7-18s, almost all of it the four deobfuscation passes over
+~550 KB. Three things keep it there: `SolveChecks` runs the passes ONCE for both constants (the test
+helpers ran them twice per prediction), `Dvc()` short-circuits on the forced order instead of enumerating
+the commuting class, and `serve.go` persists the result via `ImportScriptData` so a delivery pays this
+once rather than once per session. The two 17s deliveries are the ones with several unresolved divisor
+candidates, where din's own search does the extra work.
+
+**Where to pick up.** Two threads, both narrow: (1) measure the nested execution order on a five-nested
+delivery to settle whether cap2's 4,1,2,5,3 is a second rule or a mis-measurement — that closes the last
+ambiguous case; (2) the live gate, which has not moved: these constants have never been posted, so a 3-post
+login run against the authorized target is what turns "4/4 offline" into "clears ~0~ cold".

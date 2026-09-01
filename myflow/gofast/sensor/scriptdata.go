@@ -8,8 +8,13 @@ import (
 
 // scriptdata.go models the PER-DELIVERY constant set that Akamai's script decodes at runtime and
 // bakes into every sensor of that delivery. None of these four values appear as literals in the
-// script source — they are emitted by the obfuscated string decoder — which is why they have to be
-// recovered either by RUNNING the script (jsrun/) or by asking a parser service (roolink.go).
+// script source — they are emitted by the obfuscated string decoder — which for a long time meant
+// recovering them by RUNNING the script (jsrun/) or by asking a parser service (roolink.go).
+//
+// That is no longer the primary route: ExtractStatic recovers all four from the script BYTES, with
+// din and dvc COMPUTED by replaying the delivery's integrity checks rather than read (staticextract.go,
+// pipeline/din.go, pipeline/dvc.go). The runtime and API routes remain as fallbacks for a delivery whose
+// dvc comes back ambiguous.
 //
 // Found 2026-08-19 from a RooLink-generated accounts.zalando.com login session that CLEARED
 // (_abck ~-1~ -> ~0~; sensor/debug.json). Its /parse response carried exactly four values:

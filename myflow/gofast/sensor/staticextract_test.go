@@ -8,7 +8,11 @@ import (
 )
 
 // TestExtractStaticOracle is the cold-start gate: given only the script bytes of a known delivery,
-// recover what can be recovered and prove it matches the delivery's true constants. Nothing is executed.
+// recover ALL FOUR constants and prove they match the delivery's true ones. Nothing is executed.
+//
+// This delivery is a genuine hold-out for din/dvc: the check-solve, the letter map and the nested
+// execution order were all derived from cap2 and the sandbox dumps (pipeline/dvc*_test.go), never from
+// this capture, and its dvc `d+j+g+i+b+k+e+l+f+h+c+a+` appears in none of them.
 func TestExtractStaticOracle(t *testing.T) {
 	raw, err := os.ReadFile("debug.json")
 	if err != nil {
@@ -36,19 +40,23 @@ func TestExtractStaticOracle(t *testing.T) {
 	} else if got.Data.Key != cap.ScriptData.Key {
 		t.Errorf("key = %d, want %d", got.Data.Key, cap.ScriptData.Key)
 	}
-
-	// din and dvc are known-unrecovered. Assert that they are reported as such rather than silently
-	// carrying a wrong value — shipping a wrong ordering is worse than refusing to build the sensor.
-	if got.Confidence.Din {
-		t.Error("din reported confident, but it is not statically recoverable")
+	if !got.Confidence.Din {
+		t.Errorf("din not recovered; notes=%v", got.Notes)
+	} else if !sameInts(got.Data.Din, cap.ScriptData.Din) {
+		t.Errorf("din = %v, want %v", got.Data.Din, cap.ScriptData.Din)
 	}
-	if got.Confidence.Dvc {
-		t.Error("dvc reported confident, but it is not statically recoverable")
+	if !got.Confidence.Dvc {
+		t.Errorf("dvc not recovered; notes=%v", got.Notes)
+	} else if got.Data.Dvc != cap.ScriptData.Dvc {
+		t.Errorf("dvc = %q, want %q", got.Data.Dvc, cap.ScriptData.Dvc)
 	}
-	if missing := got.MissingConstants(); len(missing) != 2 || missing[0] != "din" || missing[1] != "dvc" {
-		t.Errorf("MissingConstants() = %v, want [din dvc]", missing)
+	if missing := got.MissingConstants(); len(missing) != 0 {
+		t.Errorf("MissingConstants() = %v, want none", missing)
 	}
-	t.Logf("static extraction in %v: ver=%v key=%d (missing %v)", took, got.Confidence.Ver, got.Data.Key, got.MissingConstants())
+	if err := got.Data.Valid(); err != nil {
+		t.Errorf("extracted ScriptData is not usable: %v", err)
+	}
+	t.Logf("all four constants in %v: ver=%s key=%d dvc=%s", took, got.Data.Ver, got.Data.Key, got.Data.Dvc)
 }
 
 // TestExtractStaticMergeKeepsConfident checks that a cache or reference-sensor value never overwrites a
@@ -82,6 +90,10 @@ func TestExtractStaticMergeKeepsConfident(t *testing.T) {
 //
 // Both were extraction bugs, not properties of the deliveries. One capture cannot tell those apart, which
 // is the whole reason this test takes a second one.
+//
+// cap2 is also the delivery whose nested execution order does NOT fit the measured rule (cont.132), so it
+// pins the other half of the contract: din is recovered, and dvc is REPORTED MISSING rather than guessed
+// from the two orderings that satisfy the arithmetic equally well.
 func TestExtractStaticGeneralises(t *testing.T) {
 	raw, err := os.ReadFile("../cap2.json")
 	if err != nil {
@@ -91,6 +103,8 @@ func TestExtractStaticGeneralises(t *testing.T) {
 		Script        string `json:"script"`
 		Section0      string `json:"section0"`
 		TransposeSeed int    `json:"transposeSeed"`
+		Din           []int  `json:"din"`
+		Dvc           string `json:"dvc"`
 	}
 	if err := json.Unmarshal(raw, &cap); err != nil || cap.Script == "" {
 		t.Skip("no capture")
@@ -109,9 +123,77 @@ func TestExtractStaticGeneralises(t *testing.T) {
 	} else if cap.TransposeSeed != 0 && got.Data.Key != cap.TransposeSeed {
 		t.Errorf("key = %d, want %d", got.Data.Key, cap.TransposeSeed)
 	}
-	// din and dvc remain unrecoverable; they must be REPORTED so, never silently wrong.
-	if got.Confidence.Din || got.Confidence.Dvc {
-		t.Error("din/dvc reported confident, but neither is statically recoverable yet")
+	if !got.Confidence.Din {
+		t.Errorf("din not recovered; notes=%v", got.Notes)
+	} else if len(cap.Din) > 0 && !sameInts(got.Data.Din, cap.Din) {
+		t.Errorf("din = %v, want %v", got.Data.Din, cap.Din)
 	}
-	t.Logf("delivery 2: ver+key recovered in %v (missing %v)", took, got.MissingConstants())
+	// The known ambiguous delivery: no dvc, and above all no WRONG dvc.
+	if got.Confidence.Dvc {
+		t.Errorf("dvc reported confident (%q) on the delivery cont.132 measured as not fitting the order rule", got.Data.Dvc)
+	}
+	if got.Data.Dvc != "" {
+		t.Errorf("dvc carries a value (%q) despite being unconfident", got.Data.Dvc)
+	}
+	if missing := got.MissingConstants(); len(missing) != 1 || missing[0] != "dvc" {
+		t.Errorf("MissingConstants() = %v, want [dvc]", missing)
+	}
+	t.Logf("delivery 2 in %v: ver+key+din recovered, dvc ambiguous as expected", took)
+}
+
+// TestExtractStaticColdStartFixtures runs the full static extraction over every sandbox delivery, so a
+// regression in any one stage shows up as "this delivery stopped resolving" rather than as a live
+// failure. Slow by nature — each delivery is a ~550 KB deobfuscation plus a check solve.
+func TestExtractStaticColdStartFixtures(t *testing.T) {
+	if testing.Short() {
+		t.Skip("cold-start extraction is minutes of AST work")
+	}
+	for _, p := range []string{"../sandbox_dump.json", "../sandbox_dump3.json", "../sandbox_dump5.json"} {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var cap struct {
+			Script        string `json:"script"`
+			Section0      string `json:"section0"`
+			TransposeSeed int    `json:"transposeSeed"`
+			Din           []int  `json:"din"`
+			Dvc           string `json:"dvc"`
+		}
+		if json.Unmarshal(raw, &cap) != nil || cap.Script == "" {
+			continue
+		}
+		start := time.Now()
+		got := ExtractStatic(cap.Script)
+		took := time.Since(start)
+
+		if missing := got.MissingConstants(); len(missing) != 0 {
+			t.Errorf("%-24s missing %v; notes=%v", p, missing, got.Notes)
+			continue
+		}
+		switch {
+		case cap.Section0 != "" && got.Data.Ver != cap.Section0:
+			t.Errorf("%-24s ver = %q, want %q", p, got.Data.Ver, cap.Section0)
+		case cap.TransposeSeed != 0 && got.Data.Key != cap.TransposeSeed:
+			t.Errorf("%-24s key = %d, want %d", p, got.Data.Key, cap.TransposeSeed)
+		case !sameInts(got.Data.Din, cap.Din):
+			t.Errorf("%-24s din = %v, want %v", p, got.Data.Din, cap.Din)
+		case got.Data.Dvc != cap.Dvc:
+			t.Errorf("%-24s dvc = %q, want %q", p, got.Data.Dvc, cap.Dvc)
+		default:
+			t.Logf("%-24s 4/4 in %v (dvc=%s)", p, took, got.Data.Dvc)
+		}
+	}
+}
+
+func sameInts(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

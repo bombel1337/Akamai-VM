@@ -273,24 +273,13 @@ func TestSolveAccumulatorFull(t *testing.T) {
 	}
 }
 
+// deobfuscate is the test-side wrapper around pipeline.Deobfuscate (checksolve.go), which is where the
+// passes live now that din/dvc prediction runs outside tests.
 func deobfuscate(t *testing.T, raw string) (string, string) {
 	t.Helper()
-	out, err := Beautify(raw)
+	src, acc, err := Deobfuscate(raw)
 	if err != nil {
-		t.Fatalf("beautify: %v", err)
+		t.Fatalf("deobfuscate: %v", err)
 	}
-	if out, err = DecodeHex(out); err != nil {
-		t.Fatalf("decodehex: %v", err)
-	}
-	if out, err = InlineOperators(out); err != nil {
-		t.Fatalf("inline: %v", err)
-	}
-	if out, err = FoldConstants(out); err != nil {
-		t.Fatalf("fold: %v", err)
-	}
-	a, ok := ExtractIntegrityOps(out)
-	if !ok {
-		t.Fatal("no accumulator in deobfuscated source")
-	}
-	return out, a.Name
+	return src, acc
 }

@@ -47,7 +47,7 @@ program.VisitWith(p.V)
 | 1 | **Inputs & grounding** | have | `script/script.js`, captured `script/sensor_data.json`, `script/data.txt` (UA, page/script URL, `_abck`, `bm_sz`) all present; babelflow findings treated as truth. |
 | 2 | **Deobfuscation pipeline** | **S** | The 5 passes below run end-to-end and emit a readable `script.final.js`. **← first thing we build.** |
 | 3 | **Locate the machinery** | **S** | In the cleaned source, identify SHA-256 (`vx`), MurmurHash3 (`pYU`), the `dD()[KI(...)]` decoder dispatch, the `;`-join body assembler, and the `IzU` 14-field registry (landmarks: [`../docs/04-sensor-data-pipeline.md`](../docs/04-sensor-data-pipeline.md)). |
-| 4 | **Decoder recovery (step 3)** | **D** ⛔ | The per-family string decoders only yield correct strings under authentic runtime state — the known project blocker. Plan: hook `dD()`/the char emitter in a real-Chrome run (cf. `../babelflow/generator/devtools-hook.user.js`) and capture decoded method/field names, endpoints, and the section[0] preimage. |
+| 4 | **Decoder recovery (step 3)** | **S** ✅ | Was the known project blocker ("only yields correct strings under authentic runtime state"). It is not: the decoder is a stream cipher and both string tables crack offline (RE_STATE cont.50-52), which is what made the delivery constants computable. **All four are now static** — `ver`/`key` are read out of the tables, `din`/`dvc` are computed by replaying the delivery's integrity checks (`sensor.ExtractStatic` → `pipeline.PredictDin`/`PredictDvc`, cont.122-133). ~7-18s per delivery, cached by script hash. One delivery in five returns dvc AMBIGUOUS and is refused rather than guessed. |
 | 5 | **Cipher** | **S** (port) | Port `../babelflow/generator/cipher.js` `decodeV3`/`encodeV3` to Go: substitution over the 92-char alphabet + LCG keystream `key=(key*65793+4282663)&0x7FFFFF`, `rZ=(key>>8)&0xFFFF`, `idx±(rZ%92)`, advancing every char; chars outside the alphabet pass through. Seed = first numeric token of `bm_sz`. DoD: re-encode of `sensor_data.json` is bit-exact. |
 | 6 | **Field modeling** | **D** ⛔ | Reproduce the plaintext grid. **Finding (2026-06-18):** the decrypted plaintext is **transposed/permuted per POST** — the cipher decodes live captures correctly (real GPU/UA/timezone values), but the field name↔value framing is shuffled (e.g. `"brand"` appears 9–11× with unrelated values; permutation keys like `d+c+g+b+a+h+j+e+l+k+i+` live in `fct`/`ajt`). So **static diff cannot recover a clean field map**. Unblock via the runtime hook ([capture/](capture/)): it records the assembled plaintext (`Array.join`) + section0 preimage (`crypto.subtle.digest`/`btoa`) before encryption. Then `gofast capture-analyze` cross-refs them. **Timing model recovered** ([capture/TIMING.md](capture/TIMING.md), via `gofast timemap`): a session-static **anchor epoch** + per-POST **elapsed timers** (`send − anchor`, matched to 1–17ms) + behavioral offsets + static device tokens. Coherent refresh = shift elapsed timers/offsets by `delta`, keep the anchor. **Anchor-shift replay TRIED & FAILED (2026-06-19):** keeping `elapsed` constant while session time advances is rejected (server expects `elapsed` to grow with session age). Corrected direction = **timer-shift** (grow the sampling clock, keep anchor); open risks = identifying the markers + behavioral anti-replay. Mounting evidence: only **fresh `passthrough`** bodies pass → the reliable product is a **harvester**, not an offline synthesizer. |
 | 7 | **Generate** | **S** | Assemble `3;0;1;0;<seed>;<section0>;<metaCsv>;<encryptSub(plaintext,seed)>` and round-trip-verify against a captured sample. |
@@ -103,9 +103,14 @@ For phase 6 (the field-modeling unblock) see [capture/README.md](capture/README.
 - Exact AST transforms for passes 02–05 (hex-escape handling, operator-helper detection,
   member-simplification rules) — designed when each stub is implemented.
 
-## Working API today — the sandbox bridge (path B)
-The offline generator is 2 computed fields short. `gofast bridge` warms a real session with the
-vendor's own script (via wred) — which clears `_abck ~0~` — and relays your requests through it:
+## The sandbox bridge (path B)
+Kept as the fallback for a delivery whose `dvc` comes back ambiguous, and as the way to warm a real
+session when you want the vendor's own script in the loop. It is no longer the only path: the offline
+generator resolves all four delivery constants from the script bytes (phase 4 above), so `/sensor`
+serves a delivery it has never seen without a reference sensor or a primed cache.
+
+`gofast bridge` warms a real session with the vendor's own script (via wred) — which clears
+`_abck ~0~` — and relays your requests through it:
 ```sh
 GOFAST_WRED=D:/wre-bin/wred.exe gofast bridge --addr :8090
 # then:  POST /warm {"url":"<page>"}  ->  {session, cleared, abck}

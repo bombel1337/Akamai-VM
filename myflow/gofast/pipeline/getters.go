@@ -42,6 +42,19 @@ var checkPairs = [][2]float64{
 	{555, 982},
 	{999, 32},
 	{2222, 219},
+	// The three DIVISION pairs. cont.125 recorded these as varying per delivery, which is why they were
+	// left out and a division with an unresolved arm fell back to scanning the numeric tables for
+	// fractional candidates. Dumping every check's three arms shows what actually varies is only their
+	// STORAGE, exactly as for the pairs above — the pairings themselves are identical across deliveries:
+	//
+	//	sandbox_dump  [3] if=call() else=1.43   [4] if=1.73 else=2.11   [9] if=2 else=1.81
+	//	debug         [0] if=1.67  else=1.43    [3] if=call() else=1.81
+	//
+	// This matters beyond tidiness: debug's hidden division is completed to 2 by its else arm, and 2 is
+	// an INTEGER, so no fractional-candidate scan could ever have offered it.
+	{2, 1.81},
+	{1.67, 1.43},
+	{1.73, 2.11},
 }
 
 // CorrectArms fixes a mis-resolved arm using its partner.

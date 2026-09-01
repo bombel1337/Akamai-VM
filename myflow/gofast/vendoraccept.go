@@ -58,6 +58,60 @@ func shuffleDvcPerm(dvc string) string {
 // payload post answers 201 regardless of content, so a 201 on its own proves nothing.
 //
 // This POSTS. It mutates the session's cookies at the target.
+// sessionScript returns the exact delivery body a wred session ran, or "" if it cannot be read.
+//
+// wred's `script` op is documented in its own descriptor (D:/wre-bin/describe.json, akamai op "script")
+// as {url, bytes, source}, where `source` is "the exact body the sandbox ran" — which matters, because
+// akamai re-randomises the script per fetch, so re-downloading the URL would give a DIFFERENT delivery
+// than the session's payloads were built by.
+func sessionScript(w *sensor.Wred, session string) (source, url string) {
+	raw, err := w.Call("script", map[string]any{}, session, 60*time.Second)
+	if err != nil {
+		return "", ""
+	}
+	var sc struct {
+		URL    string `json:"url"`
+		Bytes  int    `json:"bytes"`
+		Source string `json:"source"`
+	}
+	if json.Unmarshal(raw, &sc) != nil {
+		return "", ""
+	}
+	return sc.Source, sc.URL
+}
+
+// reportStaticVsTruth scores the static extractor against constants recovered from a real payload of the
+// same delivery, and prints a per-field verdict.
+//
+// This is the cheapest possible generalisation test. `truth` came out of a sensor the vendor's own script
+// built, so it is right by construction, and every disagreement here is a delivery the offline generator
+// would get wrong — reported now, in a run that is already happening, instead of at a live post.
+func reportStaticVsTruth(script string, truth sensor.ScriptData) {
+	start := time.Now()
+	got := sensor.ExtractStatic(script)
+	verdict := func(name string, ok bool, g, want string) {
+		switch {
+		case !ok:
+			fmt.Fprintf(os.Stderr, "    %-4s NOT RECOVERED (want %s)\n", name, want)
+		case g == want:
+			fmt.Fprintf(os.Stderr, "    %-4s MATCH  %s\n", name, g)
+		default:
+			fmt.Fprintf(os.Stderr, "    %-4s ★ DIFF\n          got  %s\n          want %s\n", name, g, want)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "  static extraction vs this delivery's real constants (%v, %d bytes):\n",
+		time.Since(start).Round(time.Millisecond), len(script))
+	verdict("ver", got.Confidence.Ver, got.Data.Ver, truth.Ver)
+	verdict("key", got.Confidence.Key, fmt.Sprint(got.Data.Key), fmt.Sprint(truth.Key))
+	verdict("din", got.Confidence.Din, fmt.Sprint(got.Data.Din), fmt.Sprint(truth.Din))
+	verdict("dvc", got.Confidence.Dvc, got.Data.Dvc, truth.Dvc)
+	for _, n := range got.Notes {
+		if strings.Contains(n, "ambiguous") || strings.Contains(n, "not resolved") || strings.Contains(n, "not solvable") {
+			fmt.Fprintf(os.Stderr, "    note: %s\n", n)
+		}
+	}
+}
+
 func vendorAccept(args []string) error {
 	page, ua, dumpPath, profile := "", "", "", ""
 	postsOverride := 0 // 0 = match the vendor script's own post count for this session
@@ -146,6 +200,11 @@ func vendorAccept(args []string) error {
 	}
 	defer w.Close()
 
+	// Deliveries already cross-checked against the static extractor, keyed by section0. warm() runs per
+	// arm per pass and usually lands on the same delivery, and the check is worth running once per
+	// delivery rather than once per session.
+	staticChecked := map[string]bool{}
+
 	// EVERY ARM GETS A FRESH SESSION. Sharing one is worthless: _abck is monotonic, so once any arm
 	// clears it every later arm reads ~0~ whatever it posted. An earlier version of this harness shared
 	// a session and reported gofast and a deliberately corrupted payload both "clearing", purely because
@@ -193,6 +252,21 @@ func vendorAccept(args []string) error {
 		sd, _, err = deliveryFromSession(built)
 		if err != nil {
 			return "", "", nil, sd, 0, err
+		}
+		// FREE GROUND TRUTH. `sd` above is recovered from the vendor's own payload, so it is this
+		// delivery's constants BY CONSTRUCTION — which makes it the oracle the static extractor has to
+		// agree with. Checking here costs one script fetch and one extraction per delivery, and it turns
+		// every live run into a labelled sample: the offline fixtures cover five deliveries, this covers
+		// every delivery the harness ever warms. It is also the alarm for a rotation that changes the
+		// check shape, which would otherwise surface much later as an unexplained refusal.
+		//
+		// It only MEASURES — the arms still post the vendor-derived constants, so this cannot change an
+		// outcome it is meant to observe.
+		if !staticChecked[sd.Ver] {
+			staticChecked[sd.Ver] = true
+			if script, _ := sessionScript(w, session); script != "" {
+				reportStaticVsTruth(script, sd)
+			}
 		}
 		cipherSeed = firstNumericToken(jarCookie(w, session, "bm_sz"))
 		return session, reply.Endpoint, built, sd, cipherSeed, nil
@@ -348,24 +422,13 @@ func vendorAccept(args []string) error {
 				"din":      sd.Din,
 				"dvc":      sd.Dvc,
 			}
-			// Save the delivery's SCRIPT too. wred's `script` op hands back the body this session actually
-			// ran, and the script is what carries the din permutation tables (pipeline.ExtractDinCandidates).
-			// Pairing a script with the din the same session really used is the only way to test whether the
-			// candidate INDEX is stable across deliveries — which is what stands between us and cold-start
-			// din (RE_STATE cont.82). Best-effort: a delivery without it is still a usable payload dump.
-			if raw, serr := w.Call("script", map[string]any{}, session, 60*time.Second); serr == nil {
-				// Field names per wred's own descriptor (D:/wre-bin/describe.json, akamai op "script"):
-				// {url, bytes, source} — `source` is "the exact body the sandbox ran".
-				var sc struct {
-					URL    string `json:"url"`
-					Bytes  int    `json:"bytes"`
-					Source string `json:"source"`
-				}
-				if json.Unmarshal(raw, &sc) == nil && sc.Source != "" {
-					dump["script"] = sc.Source
-					dump["scriptUrl"] = sc.URL
-					fmt.Fprintf(os.Stderr, "  captured delivery script (%d bytes)\n", len(sc.Source))
-				}
+			// Save the delivery's SCRIPT too. Pairing a script with the din the same session really used is
+			// what made cold-start din testable (RE_STATE cont.82), and it is what every fixture in
+			// pipeline/*_test.go is. Best-effort: a delivery without it is still a usable payload dump.
+			if sc, scURL := sessionScript(w, session); sc != "" {
+				dump["script"] = sc
+				dump["scriptUrl"] = scURL
+				fmt.Fprintf(os.Stderr, "  captured delivery script (%d bytes)\n", len(sc))
 			}
 			if body, jerr := json.MarshalIndent(dump, "", " "); jerr == nil {
 				if werr := os.WriteFile(dumpPath, body, 0644); werr == nil {
