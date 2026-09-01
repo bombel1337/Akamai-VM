@@ -44,20 +44,20 @@ func shuffleDvcPerm(dvc string) string {
 	return strings.Join(rotated, "+") + "+"
 }
 
-// vendorAccept is the end-to-end answer to "do our values work?".
-//
-// It warms one real session with the vendor's own script (which is known to clear from here), then
-// posts payloads into THAT session through wre's transport and reads _abck after each arm:
-//
-//	vendor  — the payload Akamai's own script built
-//	gofast  — ours, for the same delivery, same session, same jar, same transport
-//	control — a corrupted payload, to prove the endpoint discriminates at all
-//
-// Holding the transport, IP, cookies and delivery fixed leaves the sensor BYTES as the only variable,
-// which is the comparison every previous live run was missing. The control arm matters because every
-// payload post answers 201 regardless of content, so a 201 on its own proves nothing.
-//
-// This POSTS. It mutates the session's cookies at the target.
+// warmSession is one freshly warmed vendor session: the payloads akamai's own script built, the
+// constants recovered from them, and the delivery body it ran.
+type warmSession struct {
+	session    string
+	endpoint   string
+	built      []string // the vendor script's own payloads, in order
+	sd         sensor.ScriptData
+	cipherSeed int
+	// script is the exact body this session ran, or "" when wred could not hand it back. It is carried
+	// rather than re-fetched because akamai re-randomises the script per fetch, so a second fetch would
+	// be a DIFFERENT delivery than the one these payloads and constants belong to.
+	script string
+}
+
 // sessionScript returns the exact delivery body a wred session ran, or "" if it cannot be read.
 //
 // wred's `script` op is documented in its own descriptor (D:/wre-bin/describe.json, akamai op "script")
@@ -112,11 +112,26 @@ func reportStaticVsTruth(script string, truth sensor.ScriptData) {
 	}
 }
 
+// vendorAccept is the end-to-end answer to "do our values work?".
+//
+// It warms one real session with the vendor's own script (which is known to clear from here), then
+// posts payloads into THAT session through wre's transport and reads _abck after each arm:
+//
+//	vendor  — the payload Akamai's own script built
+//	gofast  — ours, for the same delivery, same session, same jar, same transport
+//	control — a corrupted payload, to prove the endpoint discriminates at all
+//
+// Holding the transport, IP, cookies and delivery fixed leaves the sensor BYTES as the only variable,
+// which is the comparison every previous live run was missing. The control arm matters because every
+// payload post answers 201 regardless of content, so a 201 on its own proves nothing.
+//
+// This POSTS. It mutates the session's cookies at the target.
 func vendorAccept(args []string) error {
 	page, ua, dumpPath, profile := "", "", "", ""
 	postsOverride := 0 // 0 = match the vendor script's own post count for this session
 	repeat := 1        // passes per arm, each in its own fresh session
 	mangle := ""       // "din" | "dvc": deliberately corrupt ONE delivery constant to test if it is enforced
+	constants := "vendor" // "vendor" | "static": where the gofast arm's delivery constants come from
 	arms := map[string]bool{"vendor": true, "gofast": true, "control": true}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -160,6 +175,19 @@ func vendorAccept(args []string) error {
 			if postsOverride < 1 {
 				return fmt.Errorf("--posts: want >= 1, got %q", args[i])
 			}
+		case "--constants":
+			// Where the gofast arm gets din/dvc/key/ver. "vendor" (default) recovers them from the vendor's
+			// own payload, which holds them fixed and tests the GRID. "static" derives them from the
+			// delivery script, which is the cold-start path a real offline caller has — and the only arm
+			// that tests the constants themselves.
+			i++
+			if i >= len(args) {
+				return fmt.Errorf("--constants needs vendor|static")
+			}
+			constants = strings.TrimSpace(args[i])
+			if constants != "vendor" && constants != "static" {
+				return fmt.Errorf("--constants: want vendor|static, got %q", args[i])
+			}
 		case "--mangle":
 			// Corrupt exactly one delivery constant in the gofast arm and leave the rest true, to find out
 			// whether the server enforces that field. See the MILESTONE 0 note at the gofast arm.
@@ -191,7 +219,7 @@ func vendorAccept(args []string) error {
 		}
 	}
 	if page == "" {
-		return fmt.Errorf("usage: gofast vendor accept --page <url> [--only vendor,gofast,control] [--posts N] [--repeat N] [--mangle din|dvc] [--dump path] [--sandbox-profile <id>]")
+		return fmt.Errorf("usage: gofast vendor accept --page <url> [--only vendor,gofast,control] [--posts N] [--repeat N] [--constants vendor|static] [--mangle din|dvc] [--dump path] [--sandbox-profile <id>]")
 	}
 
 	w, err := sensor.OpenWred()
@@ -209,7 +237,10 @@ func vendorAccept(args []string) error {
 	// clears it every later arm reads ~0~ whatever it posted. An earlier version of this harness shared
 	// a session and reported gofast and a deliberately corrupted payload both "clearing", purely because
 	// the vendor arm had already cleared the cookie.
-	warm := func() (session, endpoint string, built []string, sd sensor.ScriptData, cipherSeed int, err error) {
+	warm := func() (ws warmSession, err error) {
+		var session, endpoint string
+		var built []string
+		var sd sensor.ScriptData
 		cfg := map[string]any{
 			"page_url": page, "keep_payloads": true, "rounds": 3,
 			"behaviour": true, "typed": "test.user@example.com", "live_xhr": false,
@@ -226,11 +257,11 @@ func vendorAccept(args []string) error {
 		}
 		session, err = w.Open("akamai", cfg)
 		if err != nil {
-			return "", "", nil, sd, 0, fmt.Errorf("open: %w (%s)", err, w.Stderr(8))
+			return ws, fmt.Errorf("open: %w (%s)", err, w.Stderr(8))
 		}
 		raw, serr := w.Call("solve", map[string]any{"url": page, "rounds": 3, "post": false}, session, 5*time.Minute)
 		if serr != nil {
-			return "", "", nil, sd, 0, fmt.Errorf("solve: %w (%s)", serr, w.Stderr(12))
+			return ws, fmt.Errorf("solve: %w (%s)", serr, w.Stderr(12))
 		}
 		var reply struct {
 			Endpoint string `json:"endpoint"`
@@ -239,7 +270,7 @@ func vendorAccept(args []string) error {
 			} `json:"posts"`
 		}
 		if jerr := json.Unmarshal(raw, &reply); jerr != nil {
-			return "", "", nil, sd, 0, jerr
+			return ws, jerr
 		}
 		for _, p := range reply.Posts {
 			if p.Payload != "" {
@@ -247,29 +278,39 @@ func vendorAccept(args []string) error {
 			}
 		}
 		if len(built) < 2 {
-			return "", "", nil, sd, 0, fmt.Errorf("the vendor script built %d payloads, need at least 2", len(built))
+			return ws, fmt.Errorf("the vendor script built %d payloads, need at least 2", len(built))
 		}
 		sd, _, err = deliveryFromSession(built)
 		if err != nil {
-			return "", "", nil, sd, 0, err
+			return ws, err
 		}
+		endpoint = reply.Endpoint
 		// FREE GROUND TRUTH. `sd` above is recovered from the vendor's own payload, so it is this
 		// delivery's constants BY CONSTRUCTION — which makes it the oracle the static extractor has to
-		// agree with. Checking here costs one script fetch and one extraction per delivery, and it turns
+		// agree with. Scoring it here costs one script fetch and one extraction per delivery, and turns
 		// every live run into a labelled sample: the offline fixtures cover five deliveries, this covers
 		// every delivery the harness ever warms. It is also the alarm for a rotation that changes the
 		// check shape, which would otherwise surface much later as an unexplained refusal.
 		//
-		// It only MEASURES — the arms still post the vendor-derived constants, so this cannot change an
-		// outcome it is meant to observe.
-		if !staticChecked[sd.Ver] {
+		// Scoring only — what the arms POST is decided by --constants, so this cannot move the outcome it
+		// is meant to observe.
+		//
+		// The script is fetched once and carried on the result: a --constants static arm needs the body
+		// THIS session ran, and akamai re-randomises the script per fetch, so a second fetch would be a
+		// different delivery than these payloads belong to.
+		script, _ := sessionScript(w, session)
+		if script != "" && !staticChecked[sd.Ver] {
 			staticChecked[sd.Ver] = true
-			if script, _ := sessionScript(w, session); script != "" {
-				reportStaticVsTruth(script, sd)
-			}
+			reportStaticVsTruth(script, sd)
 		}
-		cipherSeed = firstNumericToken(jarCookie(w, session, "bm_sz"))
-		return session, reply.Endpoint, built, sd, cipherSeed, nil
+		return warmSession{
+			session:    session,
+			endpoint:   endpoint,
+			built:      built,
+			sd:         sd,
+			cipherSeed: firstNumericToken(jarCookie(w, session, "bm_sz")),
+			script:     script,
+		}, nil
 	}
 
 	results := map[string][]string{}
@@ -328,10 +369,11 @@ func vendorAccept(args []string) error {
 		if !arms[name] {
 			continue
 		}
-		session, endpoint, built, sd, cipherSeed, werr := warm()
+		ws, werr := warm()
 		if werr != nil {
 			return fmt.Errorf("accept %s: %w", name, werr)
 		}
+		session, endpoint, built, sd, cipherSeed := ws.session, ws.endpoint, ws.built, ws.sd, ws.cipherSeed
 		fmt.Fprintf(os.Stderr, "[%s] delivery section0=%s key=%d seed=%d, script built %d payloads\n",
 			name, sd.Ver, sd.Key, cipherSeed, len(built))
 		// Akamai re-randomises the script per fetch, so a multi-pass run can silently straddle two
@@ -375,6 +417,26 @@ func vendorAccept(args []string) error {
 			// comes back as the identity permutation). If the server tolerates that, the whole
 			// decoder-cracking effort those two fields would require is unnecessary.
 			armSD := sd
+			// THE COLD-START GATE. By default the arm posts constants recovered from the vendor's own
+			// payload, which tests the generator's grid but assumes the constants — the one thing a real
+			// offline caller does not have. --constants static makes it derive them from the delivery
+			// script instead, so a clear here means the whole offline path works end to end.
+			//
+			// A delivery the extractor cannot fully resolve FAILS THE ARM rather than falling back: the
+			// fallback is what the default already tests, and silently substituting it would report a
+			// clear for constants that were never under test.
+			if constants == "static" {
+				if ws.script == "" {
+					return fmt.Errorf("accept gofast --constants static: wred did not return the delivery script")
+				}
+				st := sensor.ExtractStatic(ws.script)
+				if missing := st.MissingConstants(); len(missing) > 0 {
+					return fmt.Errorf("accept gofast --constants static: cannot resolve %v from this delivery; notes: %s",
+						missing, strings.Join(st.Notes, "; "))
+				}
+				armSD = st.Data
+				fmt.Fprintf(os.Stderr, "  constants: STATIC (din=%v dvc=%s key=%d)\n", armSD.Din, armSD.Dvc, armSD.Key)
+			}
 			switch mangle {
 			case "din":
 				armSD.Din = identityPerm(len(sd.Din))

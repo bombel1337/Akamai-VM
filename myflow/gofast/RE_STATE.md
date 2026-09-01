@@ -9076,7 +9076,22 @@ the commuting class, and `serve.go` persists the result via `ImportScriptData` s
 once rather than once per session. The two 17s deliveries are the ones with several unresolved divisor
 candidates, where din's own search does the extra work.
 
-**Where to pick up.** Two threads, both narrow: (1) measure the nested execution order on a five-nested
-delivery to settle whether cap2's 4,1,2,5,3 is a second rule or a mis-measurement — that closes the last
-ambiguous case; (2) the live gate, which has not moved: these constants have never been posted, so a 3-post
-login run against the authorized target is what turns "4/4 offline" into "clears ~0~ cold".
+**The live gate is now one command, and it was NOT runnable before.** `vendor accept`'s gofast arm took its
+constants from `deliveryFromSession(built)` — recovered from the vendor's OWN payload — so it held din/dvc
+fixed and tested only the grid. It would have re-proved cont.36 and said nothing about any of this. Two
+changes fix that:
+
+    gofast vendor accept --page <login url> --constants static --repeat 3
+
+- `--constants static` makes the gofast arm derive all four from the delivery script. A delivery the
+  extractor cannot fully resolve FAILS the arm rather than falling back, because falling back is what the
+  default arm already tests and would report a clear for constants that were never under test.
+- Every run, with or without the flag, now scores `ExtractStatic` against the payload-derived constants of
+  each delivery it warms (`reportStaticVsTruth`). That is free ground truth on deliveries we do not have
+  fixtures for, and the alarm for a rotation that changes the check shape.
+
+**Where to pick up.** (1) Run that gate — these constants have never been posted, and "4/4 offline" is not
+"clears ~0~ cold". (2) Measure the nested execution order on a five-nested delivery to settle whether
+cap2's 4,1,2,5,3 is a second rule or a mis-measurement; that closes the last ambiguous case. (3) Optional:
+`ExtractSection0Static` and `SolveChecks` each re-run deobfuscation passes over the same 550 KB — threading
+one deobfuscated source through both would roughly halve a cold delivery.

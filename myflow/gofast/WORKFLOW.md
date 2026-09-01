@@ -90,6 +90,12 @@ go run . parse script/script.js --local --bmsz "<bm_sz>" --compare sensor/debug.
 go run . vendor harvest --page "<login url>" --behaviour --typed a@b.com
                                           # run the vendor script, decode, measure field classes -> a fixture
 go run . vendor harvest --page "<login url>" --post   # ...and submit; reports whether _abck cleared
+go run . vendor accept --page "<login url>" --constants static --only vendor,gofast,control --repeat 3
+                                          # THE COLD-START GATE: the gofast arm derives din/dvc/key/ver
+                                          # from the delivery script instead of from the vendor's payload,
+                                          # so a `_abck ~0~` here is the offline path proven end to end.
+                                          # Every run also scores the static extractor against the
+                                          # payload-derived constants of each delivery it warms.
 go run . vendor list                      # committed fixtures
 go run . vendor show sensor/vendor/<f>.json
 go run . vendor eval --page "<login url>" "bmak.startTs"   # interrogate the live realm
