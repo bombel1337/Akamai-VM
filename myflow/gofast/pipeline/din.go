@@ -68,5 +68,8 @@ func (s *CheckSolve) Din() ([]int, int, float64, error) {
 			return res, resIdx, resZ, nil
 		}
 	}
+	if !s.HasAq() {
+		return nil, -1, 0, ErrNoAqTable
+	}
 	return nil, -1, 0, ErrNoMatch
 }

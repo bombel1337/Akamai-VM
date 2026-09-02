@@ -9095,3 +9095,38 @@ changes fix that:
 cap2's 4,1,2,5,3 is a second rule or a mis-measurement; that closes the last ambiguous case. (3) Optional:
 `ExtractSection0Static` and `SolveChecks` each re-run deobfuscation passes over the same 550 KB — threading
 one deobfuscated source through both would roughly halve a cold delivery.
+
+### Session 12 cont.134 — a delivery that does NOT resolve: Aq absent, and the failure is now named
+
+First script captured after cont.133 shipped (`body.txt`, 592248 bytes, section0
+`CiM+5SJD/mamR5aroFBOE+d4r5ACGtKet+3DMAxM4Mg=`) does not yield din or dvc. Localised stage by stage, so
+this is not a guess:
+
+| stage | result |
+|---|---|
+| deobfuscation | OK — accumulator `Vg5` found by shape |
+| section0 (`ver`) | OK — recovered |
+| Ht candidates | OK — **5 tables, all length 23**, exactly the expected shape |
+| numeric tables | **1** (working deliveries have several) |
+| integrity checks | **10 found, 3 missing** — no 77, no 123, no 999 |
+| **Aq key table** | **EMPTY in BOTH VM programs, under all 256 opcodes** |
+
+The Aq region is the set of legal end states that verifies a solve, so with none of it there, EVERY
+ordering fails — for a reason that has nothing to do with the checks or the ordering rule. `DelimitPermTable`
+finds the din tables in program[0] (947 bytes, 5 hits) and `ExtractAqTable` returns nothing for any push
+opcode, in that program or the other (2472 bytes, 0 hits).
+
+**That failure is now its own error.** `ErrNoAqTable` ("no Aq key table found in any VM program") vs
+`ErrNoMatch` ("no ordering lands"): a PARSING failure and an ARITHMETIC one used to be reported
+identically, which is exactly the kind of conflation that cost sessions on Z6d. `CheckSolve.HasAq` is what
+tells them apart.
+
+**Open question that decides the next move:** which page this delivery came from. Every capture the din/dvc
+work was derived from is an `accounts.zalando.com` LOGIN delivery. If this script is from the product page
+(`www.zalando.pl`) it is a different site config and the mismatch may be expected; if it is a login
+delivery, the Aq parser genuinely does not generalise and cont.123/124's optional-marker work needs
+extending. The three missing checks and the single numeric table point the same way — this script is
+parsed only partially, not merely unlucky.
+
+Note the extractor did the right thing throughout: it reported din and dvc missing rather than returning
+anything, so a sensor was never built on a delivery we cannot read.

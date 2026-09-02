@@ -102,6 +102,9 @@ func (s *CheckSolve) Dvc() (string, []string, error) {
 		}
 	}
 	if len(cands) == 0 {
+		if !s.HasAq() {
+			return "", nil, ErrNoAqTable
+		}
 		return "", nil, ErrNoMatch
 	}
 	return "", cands, nil

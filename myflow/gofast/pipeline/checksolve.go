@@ -78,6 +78,12 @@ var (
 	ErrUnusableChecks = errors.New("pipeline: unusable check set")
 	// ErrNoMatch means no ordering of the checks lands the accumulator on an Aq-region value.
 	ErrNoMatch = errors.New("pipeline: no ordering lands on an Aq-region value")
+	// ErrNoAqTable means the delivery's Aq key table — the set of legal end states that verifies a solve —
+	// was not found in any of its VM programs. That is a PARSING failure, not an arithmetic one, and it is
+	// worth its own error: with no keys to land on, every ordering fails for a reason that has nothing to
+	// do with the checks. Seen on a delivery whose din candidate tables parse fine (5 x 23) while its Aq
+	// region reads empty under every opcode.
+	ErrNoAqTable = errors.New("pipeline: no Aq key table found in any VM program")
 )
 
 // maxNestedChecks caps the nested-ordering enumeration at 8! — beyond that the delivery does not have
@@ -294,6 +300,17 @@ func SolveChecks(raw string) (*CheckSolve, error) {
 		return nil, ErrUnusableChecks
 	}
 	return out, nil
+}
+
+// HasAq reports whether any program yielded Aq keys. Callers use it to tell a parsing failure apart from
+// an arithmetic one when nothing solves.
+func (s *CheckSolve) HasAq() bool {
+	for _, pt := range s.ProgramTables() {
+		if len(pt.Aq) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // ProgramTables returns the Aq keys and Ht candidates of every VM program that carries a delimited
