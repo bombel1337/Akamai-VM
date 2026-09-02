@@ -9130,3 +9130,35 @@ parsed only partially, not merely unlucky.
 
 Note the extractor did the right thing throughout: it reported din and dvc missing rather than returning
 anything, so a sensor was never built on a delivery we cannot read.
+
+### Session 12 cont.135 — ★★ OUT-OF-SAMPLE delivery: 4/4 against an oracle derived from its own sensor body ★★
+
+A delivery captured from a browser on 2026-09-02, **after** the static extractor was written and from a
+session nothing in this project had touched. Script and one real `sensor_data` body from the SAME page
+load (`captures/delivery_Z8J1.json`):
+
+    ver  MATCH  Z8J1+/vdX0JUvDsquOjHE1SsiHAh8ZrueEl5/BwaGtk=
+    key  MATCH  6484752
+    din  MATCH  [4 15 0 10 17 18 6 8 9 5 20 1 12 22 21 3 11 7 2 19 13 14 16]
+    dvc  MATCH  f+d+c+k+g+h+j+a+b+e+i+l+
+
+**Why this is stronger than the five fixtures.** The oracle is not recorded anywhere — it is DERIVED at
+test time by `DeliveryFromPayload` from the body the page itself POSTed, so it was built by akamai's own
+script for this exact delivery. A fixture carrying expected values produced by the extractor under test
+would agree with it however wrong both were; this cannot. And the `ver` match is what proves the body and
+the script are one delivery rather than two captures sharing a file.
+
+**dvc matched on the FORCED order, on a sixth delivery.** cont.132's measured nested execution order was
+derived from three deliveries and contradicted by cap2. This one fits it, with a twelve-letter token whose
+ordering matches none of the fixtures. The rule is now 4 for 5.
+
+Kept as `TestExtractStaticOutOfSample`, and it is the shape every future delivery check should take: pair a
+script with a body from the same load and let the payload supply the truth. `gofast checkstatic` does
+exactly this from the command line, with no wred and no network.
+
+**cont.134's delivery, in context.** The non-resolving 592 KB script is kept as
+`captures/nonresolving_CiM.js`. With a resolving delivery now captured from the same machine and browser,
+the likeliest reading of that one is a different page/site config rather than a rotation the parser cannot
+follow — but its Aq region really is empty under every opcode, so whatever produced it is a genuine second
+shape. Worth revisiting only if a delivery that MATTERS ever fails the same way; `ErrNoAqTable` names it
+when it does.

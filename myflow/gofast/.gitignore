@@ -10,3 +10,8 @@ sensor/_gettel.js
 
 # node harness deps
 jsrun/node_modules/
+
+# scratch capture inputs (paste a script/body here to run `gofast checkstatic`).
+# Anything worth keeping goes to captures/ under a name that says what it is.
+script.txt
+body.txt

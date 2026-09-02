@@ -186,6 +186,55 @@ func TestExtractStaticColdStartFixtures(t *testing.T) {
 	}
 }
 
+// TestExtractStaticOutOfSample is the honest generalisation test: a delivery captured from a browser
+// AFTER this extractor was written, which no part of the derivation saw.
+//
+// The oracle is not recorded in the fixture — it is DERIVED from a real sensor body the page POSTed, by
+// DeliveryFromPayload. That closes the loop a hardcoded expectation leaves open: a fixture whose expected
+// values came from the extractor under test would agree with it no matter how wrong both were. Here the
+// body was built by akamai's own script, and the ver match is what proves the body and the script are the
+// same delivery rather than two captures that happen to sit in one file.
+func TestExtractStaticOutOfSample(t *testing.T) {
+	if testing.Short() {
+		t.Skip("cold-start extraction is seconds of AST work")
+	}
+	raw, err := os.ReadFile("../captures/delivery_Z8J1.json")
+	if err != nil {
+		t.Skip(err)
+	}
+	var cap struct {
+		Script     string `json:"script"`
+		SensorData string `json:"sensor_data"`
+	}
+	if err := json.Unmarshal(raw, &cap); err != nil || cap.Script == "" || cap.SensorData == "" {
+		t.Skipf("capture unusable: %v", err)
+	}
+	truth, _, err := DeliveryFromPayload(cap.SensorData)
+	if err != nil {
+		t.Fatalf("recover the oracle from the capture's own sensor body: %v", err)
+	}
+
+	start := time.Now()
+	got := ExtractStatic(cap.Script)
+	took := time.Since(start)
+
+	if missing := got.MissingConstants(); len(missing) != 0 {
+		t.Fatalf("missing %v on an out-of-sample delivery; notes=%v", missing, got.Notes)
+	}
+	switch {
+	case got.Data.Ver != truth.Ver:
+		t.Errorf("ver = %q, want %q (script and body are not the same delivery)", got.Data.Ver, truth.Ver)
+	case got.Data.Key != truth.Key:
+		t.Errorf("key = %d, want %d", got.Data.Key, truth.Key)
+	case !sameInts(got.Data.Din, truth.Din):
+		t.Errorf("din = %v, want %v", got.Data.Din, truth.Din)
+	case got.Data.Dvc != truth.Dvc:
+		t.Errorf("dvc = %q, want %q", got.Data.Dvc, truth.Dvc)
+	default:
+		t.Logf("4/4 in %v against a payload-derived oracle (ver=%s dvc=%s)", took, got.Data.Ver, got.Data.Dvc)
+	}
+}
+
 func sameInts(a, b []int) bool {
 	if len(a) != len(b) {
 		return false
