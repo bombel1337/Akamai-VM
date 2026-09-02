@@ -86,17 +86,22 @@ func sessionScript(w *sensor.Wred, session string) (source, url string) {
 // This is the cheapest possible generalisation test. `truth` came out of a sensor the vendor's own script
 // built, so it is right by construction, and every disagreement here is a delivery the offline generator
 // would get wrong — reported now, in a run that is already happening, instead of at a live post.
-func reportStaticVsTruth(script string, truth sensor.ScriptData) {
+//
+// It reports whether all four agree, which is what `gofast checkstatic` turns into an exit code.
+func reportStaticVsTruth(script string, truth sensor.ScriptData) bool {
 	start := time.Now()
 	got := sensor.ExtractStatic(script)
+	allOK := true
 	verdict := func(name string, ok bool, g, want string) {
 		switch {
 		case !ok:
 			fmt.Fprintf(os.Stderr, "    %-4s NOT RECOVERED (want %s)\n", name, want)
+			allOK = false
 		case g == want:
 			fmt.Fprintf(os.Stderr, "    %-4s MATCH  %s\n", name, g)
 		default:
 			fmt.Fprintf(os.Stderr, "    %-4s ★ DIFF\n          got  %s\n          want %s\n", name, g, want)
+			allOK = false
 		}
 	}
 	fmt.Fprintf(os.Stderr, "  static extraction vs this delivery's real constants (%v, %d bytes):\n",
@@ -110,6 +115,7 @@ func reportStaticVsTruth(script string, truth sensor.ScriptData) {
 			fmt.Fprintf(os.Stderr, "    note: %s\n", n)
 		}
 	}
+	return allOK
 }
 
 // vendorAccept is the end-to-end answer to "do our values work?".

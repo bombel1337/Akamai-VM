@@ -90,6 +90,11 @@ go run . parse script/script.js --local --bmsz "<bm_sz>" --compare sensor/debug.
 go run . vendor harvest --page "<login url>" --behaviour --typed a@b.com
                                           # run the vendor script, decode, measure field classes -> a fixture
 go run . vendor harvest --page "<login url>" --post   # ...and submit; reports whether _abck cleared
+go run . checkstatic <capture.json>       # NO WRED, NO NETWORK: score the static din/dvc/key/ver against
+go run . checkstatic --script d.js --sensor body.txt
+                                          # a delivery's REAL constants, recovered from one sensor body
+                                          # the page actually POSTed. Exit 0 = all four reproduced.
+
 go run . vendor accept --page "<login url>" --constants static --only vendor,gofast,control --repeat 3
                                           # THE COLD-START GATE: the gofast arm derives din/dvc/key/ver
                                           # from the delivery script instead of from the vendor's payload,

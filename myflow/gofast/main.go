@@ -13,6 +13,8 @@
 //	gofast harvest <f>  # harvest.json -> validate + emit a ready-to-POST curl (the working path)
 //	gofast parse <f>    # akamai script -> the delivery's ScriptData (din/dvc/key/ver) via RooLink /parse
 //	gofast serve        # HTTP API: POST /sensor with an input.json body -> sensor_data string
+//	gofast checkstatic <capture.json>   # score the static din/dvc/key/ver against a delivery's real
+//	                    # constants, recovered from one real sensor body. No wred, no browser, no network.
 //
 // See WORKFLOW.md for the full roadmap. Deobfuscation covers phase 2; generate/
 // selftest cover phases 5 & 7 (the cipher is solved; an *accepted* sensor still
@@ -76,6 +78,8 @@ func main() {
 		err = runPoolBuild(os.Args[2:])
 	case "parse":
 		err = runParse(os.Args[2:])
+	case "checkstatic":
+		err = runCheckStatic(os.Args[2:])
 	case "vendor":
 		err = runVendor(os.Args[2:])
 	case "bridge":
