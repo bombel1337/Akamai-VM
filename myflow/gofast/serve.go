@@ -160,6 +160,19 @@ type sensorRequest struct {
 	SendTimeMs     int64  `json:"sendTimeMs"` // ms-epoch the client will POST at (login flow timing); 0 => now
 	Devl           string `json:"devl"`       // login-flow per-delivery token override; empty => derive from scriptUrl
 
+	// AnchorMs is the session-start ms-epoch: the moment the caller did the page GET that issued this
+	// session's bm_sz and _abck. The sensor bakes elapsed timers as `send - anchor`, so the anchor IS the
+	// session's age as the server will compute it.
+	//
+	// Without it the anchor becomes the time of the FIRST /sensor call, which is only right when the caller
+	// asks for a sensor the instant it loads the page. A client that fetches the page, parses it, resolves
+	// the script and then calls in reports a session younger than the cookies say it is — and RE_STATE's
+	// phase-8 work established that the server checks elapsed against session age (the anchor-shift replay
+	// was rejected for exactly this).
+	//
+	// Only the FIRST call in a session needs it; afterwards it is carried in Context and cannot drift.
+	AnchorMs int64 `json:"anchorMs"`
+
 	// TransposeSeed lets the caller pass the delivery's KNOWN transpose seed directly (highest priority). akrun's
 	// offline seed extraction is env-dependent and can mismatch the live server (RE_STATE S11cont2), so if you know
 	// the real seed for this delivery, pass it here to bypass akrun.
@@ -231,6 +244,7 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		Bmsz:           req.Bmsz,
 		AcceptLanguage: req.AcceptLanguage,
 		SendTimeMs:     req.SendTimeMs,
+		AnchorMs:       req.AnchorMs,
 		Devl:           req.Devl,
 	}
 
@@ -377,8 +391,11 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// deterministic anchor override for tests (only affects the FIRST POST, before a Context exists)
-	if v := os.Getenv("GOFAST_NOW_MS"); v != "" && req.Context == "" {
+	// Deterministic anchor for tests (first POST only, before a Context exists). It does NOT override an
+	// anchor the caller sent: an env var silently winning over an explicit request value is the footgun
+	// that cost this project two days as GOFAST_CHROME_UA (cont.35/37), and the caller is the only party
+	// that knows when its own page GET happened.
+	if v := os.Getenv("GOFAST_NOW_MS"); v != "" && req.Context == "" && req.AnchorMs == 0 {
 		if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
 			in.AnchorMs = n
 		}
