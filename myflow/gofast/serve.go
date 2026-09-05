@@ -311,11 +311,20 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 				// however good the field values are: akamai cannot inverse-transpose it, so the sensor is
 				// dead on arrival and the session, proxy and account are burned for nothing. Name exactly
 				// what is missing so the caller knows which input to supply.
+				//
+				// KEEP THE SCRIPT. A delivery that does not resolve is the only thing that can improve the
+				// extractor, and it is gone the moment the caller retries — akamai re-randomises per fetch,
+				// so this exact body is unreproducible. Saving it costs nothing and turns "it failed on my
+				// machine once" into a fixture. Same move as the seed path's _failed_seed_script.js.
+				dbg := filepath.Join(jsrunDirServe(), "_unresolved_script.js")
+				if werr := os.WriteFile(dbg, []byte(req.Script), 0644); werr == nil {
+					fmt.Fprintf(os.Stderr, "gofast serve: unresolved delivery saved -> %s (%d bytes)\n", dbg, len(req.Script))
+				}
 				httpError(w, http.StatusUnprocessableEntity, fmt.Sprintf(
 					"cannot resolve delivery constants %v from the script alone; supply `scriptData`, or "+
 						"`refSensor` (any known-good sensor for this delivery), or prime the cache with "+
-						"`gofast parse --import`. detail: %s",
-					missing, strings.Join(st.Notes, "; ")))
+						"`gofast parse --import`. the script was saved to %s. detail: %s",
+					missing, dbg, strings.Join(st.Notes, "; ")))
 				return
 			}
 			in.ScriptData = st.Data

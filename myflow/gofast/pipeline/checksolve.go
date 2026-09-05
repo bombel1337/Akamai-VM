@@ -2,9 +2,11 @@ package pipeline
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // checksolve.go is the shared front half of din and dvc recovery.
@@ -178,6 +180,65 @@ type ProgramTables struct {
 	Cands [][]int
 }
 
+// findAccumulatorInit locates the integrity accumulator's initialising assignment and returns its value
+// and source offset.
+//
+// The offset is load-bearing, not incidental: the INLINE/NESTED split is "does this check sit after the
+// declaration", so a wrong offset silently mis-classifies checks and the solve fails in a way that looks
+// like bad arithmetic.
+//
+// Matched by text rather than by AST because the source here is the GENERATOR's output, so its formatting
+// is regular — but not as regular as the first version assumed. It required `ACC = <digits>;` and a live
+// delivery had something else, which surfaced as a bare "no accumulator declaration" 17 seconds into a
+// request. Three forms are accepted now, in order of confidence:
+//
+//	ACC = 1;      a statement of its own
+//	ACC = 1,      one declarator among several (`var ACC = 1, other = 2;`)
+//	ACC = 1       any other terminator, including a newline under ASI
+//
+// A negative or fractional init is accepted too. Nothing here guesses: if no assignment of a numeric
+// literal to that name exists, it reports where the name DOES appear, so the next failure names its own
+// cause instead of costing another round trip.
+func findAccumulatorInit(src, acc string) (init float64, off int, err error) {
+	name := regexp.QuoteMeta(acc)
+	for _, pat := range []string{
+		`\b` + name + `\s*=\s*(-?\d+(?:\.\d+)?)\s*[;,]`,
+		`\b` + name + `\s*=\s*(-?\d+(?:\.\d+)?)\b`,
+	} {
+		if m := regexp.MustCompile(pat).FindStringSubmatchIndex(src); m != nil {
+			v, perr := strconv.ParseFloat(src[m[2]:m[3]], 64)
+			if perr != nil {
+				continue
+			}
+			return v, m[0], nil
+		}
+	}
+	return 0, 0, fmt.Errorf("%w: %q is assigned no numeric literal; %s",
+		ErrNoAccumulatorDecl, acc, describeOccurrences(src, acc, 3))
+}
+
+// describeOccurrences renders up to n snippets around a name, for an error that has to explain itself
+// without the script in hand.
+func describeOccurrences(src, name string, n int) string {
+	re, err := regexp.Compile(`\b` + regexp.QuoteMeta(name) + `\s*=[^=]`)
+	if err != nil {
+		return "could not scan for it"
+	}
+	locs := re.FindAllStringIndex(src, n)
+	if len(locs) == 0 {
+		return "it is never assigned anywhere in the deobfuscated source"
+	}
+	var out []string
+	for _, l := range locs {
+		lo, hi := l[0], l[1]+24
+		if hi > len(src) {
+			hi = len(src)
+		}
+		out = append(out, strconv.Quote(strings.TrimSpace(src[lo:hi])))
+	}
+	return "assignments seen: " + strings.Join(out, ", ")
+}
+
 // SolveChecks extracts and resolves a delivery's integrity checks from the script source alone.
 func SolveChecks(raw string) (*CheckSolve, error) {
 	src, acc, err := Deobfuscate(raw)
@@ -190,12 +251,10 @@ func SolveChecks(raw string) (*CheckSolve, error) {
 	}
 	tables, _, _ := ExtractNumberTablesFloat(src)
 
-	declM := regexp.MustCompile(`\b` + regexp.QuoteMeta(acc) + `\s*=\s*(\d+)\s*;`).FindStringSubmatchIndex(src)
-	if declM == nil {
-		return nil, ErrNoAccumulatorDecl
+	init, declOff, derr := findAccumulatorInit(src, acc)
+	if derr != nil {
+		return nil, derr
 	}
-	init, _ := strconv.ParseFloat(src[declM[2]:declM[3]], 64)
-	declOff := declM[0]
 
 	checks, err := ExtractIntegrityChecks(src, acc)
 	if err != nil {
