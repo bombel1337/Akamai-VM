@@ -9162,3 +9162,38 @@ the likeliest reading of that one is a different page/site config rather than a 
 follow — but its Aq region really is empty under every opcode, so whatever produced it is a genuine second
 shape. Worth revisiting only if a delivery that MATTERS ever fails the same way; `ErrNoAqTable` names it
 when it does.
+
+### Session 12 cont.136 — a TEN-check delivery: everything parses, nothing lands. The model does not fit it.
+
+The delivery a live `/sensor` call refused (`jsrun/_unresolved_script.js`, 602315 bytes, section0
+`q++t8/5HS4KjqsC+bYzrWGdPDKmZlhmy2SG7np4bx3g=`). Diagnosed to the end rather than guessed.
+
+**One real bug found and fixed.** `findAccumulatorInit` required the accumulator's initialiser to be a
+numeric literal. This delivery declares `var BJM = WH[…decoder lookup…]` @564178 — no literal, so the
+lookup failed and threw away the OFFSET with it. The offset is the half that matters: it splits the checks
+5 nested / 5 inline, and it is recoverable from `var ACC =` whether or not a number follows. Fixed; all six
+resolving deliveries still pass 4/4.
+
+**The shape is genuinely new: TEN checks, not twelve.** 30 accumulator mutation sites = 10 checks x 3 arms.
+The operand pairs present are 1.67/1.43, 2222/219, 17/76, ?/875, 5/87, 77/842, 2/1.81, 111/749, 123/5,
+555/982 — the `999/32` and `1.73/2.11` pairs are ABSENT, not missed. Every solved delivery had twelve.
+
+**And it still does not solve.** Aq is present (5 keys) and Ht is present (5 x 23), so the verifier is
+there. But no combination lands:
+
+- every ordering of the 5 nested checks, with the inline 5 in source order — nothing;
+- 107 candidate initial values (0..64 plus every numeric-table entry, since this delivery COMPUTES its
+  init) x every ordering — nothing.
+
+So the fault is neither the init nor the nested ordering. What remains is the model itself: the
+inline/nested split rule, the assumption that inline checks run in source order, or an arm resolved to the
+wrong operand (`?/875` completes to 333 from the fixed pairs, which is the one operand here taken on faith).
+
+**Two consecutive fresh deliveries now fail, in DIFFERENT ways** — cont.134's has an empty Aq region, this
+one has a full Aq and no landing — while six older captures (Aug 24 - Sep 2) all resolve. That pattern says
+akamai is serving more than one script shape, and the extractor was derived entirely from the twelve-check
+one. Treat "static constants work" as true of that shape only until a ten-check delivery is solved.
+
+**Practical consequence.** Cold-start extraction cannot be relied on for a live run right now: a caller
+gets a correct refusal (never a wrong sensor) but no sensor. The `refSensor` / `scriptData` inputs remain
+the way through for a delivery that does not resolve.

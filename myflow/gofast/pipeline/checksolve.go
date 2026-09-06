@@ -172,6 +172,10 @@ type CheckSolve struct {
 	Nested   []SolvedCheck
 	Tables   [][]float64
 	Programs [][]byte
+	// InitAssumed records that the delivery computes its accumulator's initialiser rather than stating it,
+	// so Init is the measured default rather than a value read from this script. The Aq landing still has
+	// to verify it, so this never weakens an answer — it marks one worth knowing about.
+	InitAssumed bool
 }
 
 // ProgramTables is one VM program's Aq keys (in push order) and Ht candidates (in VM order).
@@ -199,23 +203,54 @@ type ProgramTables struct {
 // A negative or fractional init is accepted too. Nothing here guesses: if no assignment of a numeric
 // literal to that name exists, it reports where the name DOES appear, so the next failure names its own
 // cause instead of costing another round trip.
-func findAccumulatorInit(src, acc string) (init float64, off int, err error) {
+func findAccumulatorInit(src, acc string) (init float64, off int, assumed bool, err error) {
 	name := regexp.QuoteMeta(acc)
+
+	// The DECLARATION is what fixes the split point, and it does so whether or not its initialiser is a
+	// literal. A live delivery declares `var BJM = WH[…decoder lookup…]`: no number to read, but the
+	// position is still exactly right — it splits that delivery's checks 5 nested / 6 inline, the shape
+	// cont.132 measured. The first version of this function returned an error here and threw the offset
+	// away with it.
+	declOff := -1
+	if m := regexp.MustCompile(`var\s+` + name + `\s*=`).FindStringIndex(src); m != nil {
+		declOff = m[0]
+	}
+
+	// A numeric initialiser, preferring one at the declaration itself over an assignment elsewhere (the
+	// same name can be a local in an unrelated function — the flat deobfuscated source does not separate
+	// scopes, and that shadowing has cost this project sessions before).
 	for _, pat := range []string{
+		`var\s+` + name + `\s*=\s*(-?\d+(?:\.\d+)?)\s*[;,]`,
 		`\b` + name + `\s*=\s*(-?\d+(?:\.\d+)?)\s*[;,]`,
 		`\b` + name + `\s*=\s*(-?\d+(?:\.\d+)?)\b`,
 	} {
 		if m := regexp.MustCompile(pat).FindStringSubmatchIndex(src); m != nil {
-			v, perr := strconv.ParseFloat(src[m[2]:m[3]], 64)
-			if perr != nil {
-				continue
+			if v, perr := strconv.ParseFloat(src[m[2]:m[3]], 64); perr == nil {
+				o := m[0]
+				if declOff >= 0 {
+					o = declOff
+				}
+				return v, o, false, nil
 			}
-			return v, m[0], nil
 		}
 	}
-	return 0, 0, fmt.Errorf("%w: %q is assigned no numeric literal; %s",
+
+	// Declared, but the initialiser is computed. Fall back to the value every delivery that DOES declare
+	// one literally uses (cont.122-125), and let the solve verify it: the accumulator's final value has to
+	// land on one of the delivery's Aq keys, so a wrong init lands nowhere and the caller is refused. This
+	// assumption cannot produce a wrong din or dvc, only a missing one.
+	if declOff >= 0 {
+		return defaultAccInit, declOff, true, nil
+	}
+
+	return 0, 0, false, fmt.Errorf("%w: %q is neither declared with `var` nor assigned a numeric literal; %s",
 		ErrNoAccumulatorDecl, acc, describeOccurrences(src, acc, 3))
 }
+
+// defaultAccInit is the accumulator's starting value on every delivery that states it literally
+// (RE_STATE cont.122-125). Used only when a delivery computes its initialiser, and always verified
+// downstream by the Aq landing.
+const defaultAccInit = 1
 
 // describeOccurrences renders up to n snippets around a name, for an error that has to explain itself
 // without the script in hand.
@@ -251,7 +286,7 @@ func SolveChecks(raw string) (*CheckSolve, error) {
 	}
 	tables, _, _ := ExtractNumberTablesFloat(src)
 
-	init, declOff, derr := findAccumulatorInit(src, acc)
+	init, declOff, initAssumed, derr := findAccumulatorInit(src, acc)
 	if derr != nil {
 		return nil, derr
 	}
@@ -320,7 +355,7 @@ func SolveChecks(raw string) (*CheckSolve, error) {
 		return 0, false
 	}
 
-	out := &CheckSolve{Src: src, Acc: acc, Init: init, Tables: tables, Programs: progs}
+	out := &CheckSolve{Src: src, Acc: acc, Init: init, InitAssumed: initAssumed, Tables: tables, Programs: progs}
 	for _, c := range checks {
 		if c.ElseArm == nil && c.CatchArm == nil {
 			continue // the nested try/if artifact
