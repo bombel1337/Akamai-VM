@@ -33,7 +33,20 @@ func PredictDin(raw string) ([]int, int, float64, error) {
 }
 
 // Din runs step 3-4 on an already-solved check set.
+//
+// When the delivery computes its accumulator's initialiser rather than stating it, the starting value is
+// SOLVED from the Aq keys first (DeriveInits) instead of being assumed. Every derived value already
+// reproduces a key exactly, so this widens what can be resolved without weakening what a resolution means.
 func (s *CheckSolve) Din() ([]int, int, float64, error) {
+	if s.InitAssumed {
+		for _, init := range s.DeriveInits(64) {
+			probe := *s
+			probe.Init, probe.InitAssumed = init, false
+			if din, idx, z6d, err := probe.Din(); err == nil {
+				return din, idx, z6d, nil
+			}
+		}
+	}
 	perms := permutations(s.nestedIndices())
 	for _, pt := range s.ProgramTables() {
 		var (

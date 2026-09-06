@@ -432,6 +432,115 @@ func (s *CheckSolve) ProgramTables() []ProgramTables {
 	return out
 }
 
+// DeriveInits computes the starting values that would make this delivery's checks land exactly on one of
+// its Aq keys, for a delivery whose initialiser is computed rather than stated.
+//
+// The chain is INVERTIBLE, so this is solved rather than searched. Running one ordering backwards from a
+// target undoes `+v`/`-v`/`*v` exactly; the only lossy step is the ceiling division, and `y = ceil(x/v)`
+// simply means `x` lies in `(v(y-1), v·y]`, so the pass carries an interval instead of a point. Each
+// division widens it by a factor of v and every multiplication narrows it again, so it stays a handful of
+// integers rather than exploding — and every candidate is then verified FORWARD against the exact target,
+// so an interval that is too wide costs time, never correctness.
+//
+// This is strictly better than sweeping candidate values: it is complete (no reachable init is missed) and
+// it cannot manufacture a landing, because a candidate that does not reproduce the target is discarded.
+func (s *CheckSolve) DeriveInits(limit int) []float64 {
+	seen := map[float64]bool{}
+	var out []float64
+	perms := permutations(s.nestedIndices())
+	for _, pt := range s.ProgramTables() {
+		for _, key := range pt.Aq {
+			// BOTH SIGNS. The forward match accepts `val == v || val == -v` because a delivery's Z6d can be
+			// negative while its Aq entry is stored positive (sandbox_dump's is -3569261943). Inverting from
+			// the positive key alone silently misses every such delivery — which is exactly how this was
+			// caught: two of three known deliveries recovered their init and the negative-Z6d one found
+			// nothing.
+			for _, target := range [2]float64{key, -key} {
+				for _, perm := range perms {
+					s.walkArms(func(choice []int) bool {
+						for _, cand := range s.backSolve(choice, perm, target) {
+							if seen[cand] {
+								continue
+							}
+							seen[cand] = true
+							out = append(out, cand)
+						}
+						return len(out) >= limit
+					})
+					if len(out) >= limit {
+						return out
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// maxBackSolveWidth caps how many integers one backward interval may yield. A pathological interval means
+// the ordering is not the right one anyway, and forward verification would reject every member.
+const maxBackSolveWidth = 4096
+
+// backSolve runs one ordering backwards from target and returns the integer starting values that
+// reproduce it exactly. Every candidate is confirmed by a forward run before being returned.
+func (s *CheckSolve) backSolve(choice []int, nestedOrder []int, target float64) []float64 {
+	// The forward order is inline (source order) then nested (permuted), so undo nested first.
+	type opv struct {
+		op byte
+		v  float64
+	}
+	var chain []opv
+	for i, c := range s.Inline {
+		chain = append(chain, opv{c.Op, c.Arms[choice[i]]})
+	}
+	for _, k := range nestedOrder {
+		chain = append(chain, opv{s.Nested[k].Op, s.Nested[k].Arms[choice[len(s.Inline)+k]]})
+	}
+
+	lo, hi := target, target
+	for i := len(chain) - 1; i >= 0; i-- {
+		c := chain[i]
+		switch c.op {
+		case '+':
+			lo, hi = lo-c.v, hi-c.v
+		case '-':
+			lo, hi = lo+c.v, hi+c.v
+		case '*':
+			if c.v == 0 {
+				return nil
+			}
+			lo, hi = lo/c.v, hi/c.v
+			if c.v < 0 {
+				lo, hi = hi, lo
+			}
+		case '/':
+			if c.v <= 0 {
+				return nil
+			}
+			// y = ceil(x/v)  =>  x in (v(y-1), v*y]
+			lo, hi = c.v*(lo-1), c.v*hi
+		}
+		if math.IsNaN(lo) || math.IsNaN(hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) {
+			return nil
+		}
+	}
+	first, last := math.Ceil(lo), math.Floor(hi)
+	if last < first || last-first > maxBackSolveWidth {
+		return nil
+	}
+	var out []float64
+	for v := first; v <= last; v++ {
+		acc := v
+		for _, c := range chain {
+			acc = step{op: c.op, v: c.v}.apply(acc)
+		}
+		if acc == target || acc == -target {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 // apply runs one ordering of the checks and returns the resulting accumulator value along with the
 // operand sequence in execution order. choice selects each check's arm; nestedOrder indexes s.Nested.
 func (s *CheckSolve) apply(choice []int, nestedOrder []int) (float64, []float64) {

@@ -90,6 +90,17 @@ func PredictDvc(raw string) (string, []string, error) {
 // nested-permutation × divisor-candidate search, which is the bulk of a delivery's extraction time, and
 // on a delivery that fits the rule none of it is needed.
 func (s *CheckSolve) Dvc() (string, []string, error) {
+	// Same as Din: a computed initialiser is solved from the Aq keys, not assumed. The init that yields
+	// din is the one that yields dvc — they are two traces of one run — so this keeps them consistent.
+	if s.InitAssumed {
+		for _, init := range s.DeriveInits(64) {
+			probe := *s
+			probe.Init, probe.InitAssumed = init, false
+			if tok, cands, err := probe.Dvc(); err == nil {
+				return tok, cands, nil
+			}
+		}
+	}
 	if seq, ok := s.forcedOrder(); ok {
 		if str, ok := dvcString(seq); ok {
 			return str, nil, nil

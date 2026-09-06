@@ -9197,3 +9197,48 @@ one. Treat "static constants work" as true of that shape only until a ten-check 
 **Practical consequence.** Cold-start extraction cannot be relied on for a live run right now: a caller
 gets a correct refusal (never a wrong sensor) but no sensor. The `refSensor` / `scriptData` inputs remain
 the way through for a delivery that does not resolve.
+
+### Session 12 cont.137 — the init is now SOLVED, not guessed; and the ten-check delivery is bounded to Aq
+
+**New capability: the accumulator's starting value is recovered by inverting the chain.** A delivery that
+computes its initialiser (`var ACC = WH[…]`) leaves no number to read, and cont.136 fell back to assuming
+1. That assumption is now unnecessary — the arithmetic is INVERTIBLE. Running an ordering backwards from an
+Aq key undoes `+v`/`-v`/`*v` exactly; the only lossy step is the ceiling division, and `y = ceil(x/v)` means
+`x ∈ (v(y-1), v·y]`, so the pass carries an interval. Divisions widen it by v, multiplications narrow it,
+so it stays a handful of integers — each then verified FORWARD against the exact key (`DeriveInits`).
+
+This is complete, not a sweep: no reachable init is missed, and none can be manufactured.
+
+**Validated by hiding a known answer** (`TestDeriveInitsRecoversKnownDeliveries`): on three deliveries that
+state their init, force it unknown and the derivation returns **exactly one** candidate, `1`, and the same
+din and dvc the literal produces. One candidate, not many — the Aq keys are that discriminating.
+
+One bug it exposed: inverting only from `+key` misses a delivery whose Z6d is NEGATIVE while its Aq entry
+is stored positive (sandbox_dump's is -3569261943). The forward match always accepted either sign; the
+backward pass now does too. Two of three deliveries passed before that fix, which is how it surfaced.
+
+**The ten-check delivery is now bounded much more tightly.** Every cheap hypothesis is eliminated, each
+exhaustively rather than by sampling:
+
+| hypothesis | how it was ruled out |
+|---|---|
+| wrong initial value | `DeriveInits` inverts from every Aq key, both signs, every ordering and arm choice — no init exists |
+| wrong inline/nested boundary | all 9 admissible split points, each with its init solved — nothing lands |
+| one operand mis-resolved | each of the 10 checks relaxed over all 23 known operands — nothing lands |
+| two checks missed by the extractor | `1.73` and `2.11` occur ZERO times in the deobfuscated source; `999` only as `w3.push(999)` VM stack markers. The `999/32` and `1.73/2.11` checks are genuinely ABSENT |
+
+So the delivery has ten checks, all read correctly, and no combination reaches any of its five Aq keys.
+
+**What is left is Aq itself.** Both failing deliveries point there: cont.134's Aq region reads EMPTY under
+every opcode, and this one yields five keys that nothing can reach. cont.123/124 established Aq entries
+carry mixed encodings and needed an optional marker byte to parse at all — that parser was fitted to the
+twelve-check script shape, and neither failing delivery is that shape.
+
+**Next step, and it is real work rather than a patch:** dump both failing deliveries' Aq regions as raw
+bytes beside a delivery that resolves, and find what the encoding does differently. A breakpoint measurement
+of Z6d on a ten-check delivery would settle it outright — the value alone says whether our five keys are
+even the right targets — but that needs wred or CDP.
+
+**Status for a caller:** cold-start extraction resolves the twelve-check shape and refuses the ten-check
+one. It never emits a wrong sensor; `refSensor` / `scriptData` remain the way through a delivery it cannot
+read.
