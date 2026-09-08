@@ -622,15 +622,28 @@ func ExtractAqTable(code []byte, htOp int) []float64 {
 	// Separators sit AFTER each entry, not before, so a "separator then entry" loop loses the first key.
 	// Derive the two push opcodes from the data instead and read entries in offset order.
 	//
-	// Aq keys observed across deliveries span ~3.8e6 to ~6.8e11, which is the magnitude window used to
-	// tell a real key from a byte coincidence.
-	const lo, hi = 1e6, 1e13
+	// Magnitude window for telling a real key from a byte coincidence.
+	//
+	// The floor was 1e6, taken from "keys observed span ~3.8e6 to ~6.8e11" — an assumption from the
+	// deliveries available at the time, and WRONG. A later delivery's keys include 179846 and 59438, so
+	// the filter silently discarded two of its five and left the run looking like three, which is why
+	// every attempt to find that table failed. A magnitude window is exactly the kind of assumption that
+	// rots as the target changes, so it is kept as loose as the other constraints allow: the run must be
+	// contiguous, same-opcode, and exactly len(hits) long, and those do the real discriminating.
+	const lo, hi = 1e4, 1e13
 	plausible := func(v float64) bool {
 		a := math.Abs(v)
 		return !math.IsNaN(v) && !math.IsInf(v, 0) && a >= lo && a <= hi && v == math.Trunc(v)
 	}
 	// Anchor on real data: every delivery encodes at least one key as float64, and a float64 read is
 	// unambiguous where an int32 read is not. Begin just before the first one.
+	// The anchored read below is tried FIRST and the contiguity reading is only a fallback, because a new
+	// strategy must not change deliveries the old one already handles. Running contiguity first was tried
+	// and it silently replaced a correct table on a delivery whose keys are MIXED (three float64 under one
+	// opcode plus two int32 under another), breaking a delivery that had been resolving for weeks in order
+	// to fix two that never had. Order matters more than elegance here.
+
+
 	anchor := -1
 	for k := i; k+9 <= len(code); k++ {
 		if plausible(math.Float64frombits(binary.BigEndian.Uint64(code[k+1 : k+9]))) {
@@ -639,7 +652,11 @@ func ExtractAqTable(code []byte, htOp int) []float64 {
 		}
 	}
 	if anchor < 0 {
-		return nil
+		// No float64 in the region: this delivery's keys all fit signed int32 and use the compact push.
+		// The anchored read cannot see such a table at all, so fall back to the contiguity finder, which
+		// locates the run by shape instead. It is a FALLBACK and not the primary path because running it
+		// first replaced a correct table on a delivery with mixed-width keys.
+		return aqContiguousRun(code, htOp, i, len(hits), plausible)
 	}
 	if i = anchor - 4; i < 0 {
 		i = 0
@@ -793,4 +810,131 @@ func ExtractDinCandidates2(code []byte, n int) [][]int {
 		out = append(out, r)
 	}
 	return out
+}
+
+// maxKeyGap bounds how far apart consecutive Aq keys may sit and still count as one run. Observed gaps are
+// 7-8 bytes for int32 keys and 11-12 for float64 ones; the bound is generous enough for a marker byte and
+// an encoding change mid-table, tight enough that scattered coincidences cannot form a run.
+const maxKeyGap = 20
+
+// aqContiguousRun finds Aq as a single tight run of same-opcode pushes, or reports nothing.
+//
+// Each key is the complete shape `<pushOp> <operand> [marker] <htOp> 00`, where the marker byte is present
+// on some entries and absent on others. The push opcode is per-delivery (the VM renumbers) and a delivery
+// may use two of them — one per operand width — so the run is sought per (opcode, width) and the two
+// widths are then merged if neither covers the table alone.
+//
+// It returns nil unless it finds exactly `want` keys, because a partial table is indistinguishable from a
+// wrong one, and a wrong Aq makes the din solve validate Z6d against garbage and emit a confidently wrong
+// din — the one outcome that must never ship.
+func aqContiguousRun(code []byte, htOp, from, want int, plausible func(float64) bool) []float64 {
+	if want <= 0 {
+		return nil
+	}
+	type hit struct {
+		off int
+		val float64
+	}
+	// matches lists every position where `op` pushes a `w`-byte operand that is followed by a separator.
+	matches := func(op, w int) []hit {
+		var out []hit
+		for p := from; p+w+3 < len(code); p++ {
+			if int(code[p]) != op {
+				continue
+			}
+			var v float64
+			if w == 8 {
+				v = math.Float64frombits(binary.BigEndian.Uint64(code[p+1 : p+9]))
+			} else {
+				v = float64(int32(binary.BigEndian.Uint32(code[p+1 : p+5])))
+			}
+			if !plausible(v) {
+				continue
+			}
+			for _, d := range []int{0, 1} { // optional marker byte before the separator
+				q := p + 1 + w + d
+				if q+1 < len(code) && int(code[q]) == htOp && code[q+1] == 0 {
+					out = append(out, hit{p, v})
+					break
+				}
+			}
+		}
+		return out
+	}
+	// longestRun keeps the entries that form one tight cluster.
+	longestRun := func(hs []hit) []hit {
+		var best, cur []hit
+		for _, h := range hs {
+			if len(cur) > 0 && h.off-cur[len(cur)-1].off > maxKeyGap {
+				if len(cur) > len(best) {
+					best = cur
+				}
+				cur = nil
+			}
+			cur = append(cur, h)
+		}
+		if len(cur) > len(best) {
+			best = cur
+		}
+		return best
+	}
+
+	// spread is the difference between the largest and smallest gap in a run. Every key is the same shape,
+	// so a real table is EVENLY spaced — one delivery's is 7,7,8,7 — while a coincidental opcode's run is
+	// ragged (15,7,15,7 on the same delivery). Two runs of the right length both occur in practice, so
+	// without this the tie falls to whichever opcode is numerically lower, which picked 0x00 over the real
+	// 0x0e and produced a table of pure noise.
+	spread := func(hs []hit) int {
+		if len(hs) < 3 {
+			return 1 << 30
+		}
+		lo, hi := 1<<30, 0
+		for i := 1; i < len(hs); i++ {
+			g := hs[i].off - hs[i-1].off
+			if g < lo {
+				lo = g
+			}
+			if g > hi {
+				hi = g
+			}
+		}
+		return hi - lo
+	}
+	// better prefers a run of exactly the wanted length, then the most evenly spaced, then the longest.
+	better := func(a, b []hit) bool {
+		aExact, bExact := len(a) == want, len(b) == want
+		if aExact != bExact {
+			return aExact
+		}
+		if aExact && bExact {
+			return spread(a) < spread(b)
+		}
+		return len(a) > len(b)
+	}
+
+	var byWidth [2][]hit // [0] = 8-byte, [1] = 4-byte
+	for wi, w := range []int{8, 4} {
+		for op := 0; op < 256; op++ {
+			if op == htOp { // a key is never pushed by the separator opcode
+				continue
+			}
+			if r := longestRun(matches(op, w)); len(r) > 0 && better(r, byWidth[wi]) {
+				byWidth[wi] = r
+			}
+		}
+	}
+	// A delivery may encode every key at one width, or split by magnitude across both.
+	merged := append(append([]hit{}, byWidth[0]...), byWidth[1]...)
+	sort.Slice(merged, func(a, b int) bool { return merged[a].off < merged[b].off })
+	for _, c := range [][]hit{byWidth[0], byWidth[1], longestRun(merged)} {
+		if len(c) != want {
+			continue
+		}
+		out := make([]float64, 0, want)
+		for _, h := range c {
+			out = append(out, h.val)
+		}
+		return out
+	}
+	return nil
 }
