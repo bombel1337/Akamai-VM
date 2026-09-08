@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // checksolve.go is the shared front half of din and dvc recovery.
@@ -131,10 +132,37 @@ func DeobfuscatedPrograms(src string) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	// Cracking is by far the most expensive step in a cold extraction — 1.4-4.1s of a 2-7s total,
+	// measured per stage in sensor.TestExtractStaticStageTiming — and a delivery carries up to seventeen
+	// tables, each cracked independently of the others. So they are cracked CONCURRENTLY.
+	//
+	// Results land in a slice indexed by table position, never in a shared map, so the outcome cannot
+	// depend on which goroutine finishes first: the map below is then filled in table order, exactly as
+	// the sequential version filled it. CrackTable and TableIndexHintsAliased both read only their
+	// arguments, so there is nothing else to synchronise.
+	type crack struct {
+		key string
+		ok  bool
+	}
+	cracked := make([]crack, len(tables))
+	var wg sync.WaitGroup
+	for i := range tables {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			tab := tables[i]
+			if k, _, ok := CrackTable(tab.Raw, TableIndexHintsAliased(src, tab.Name)); ok {
+				cracked[i] = crack{k, true}
+			}
+		}(i)
+	}
+	wg.Wait()
+
 	keys := map[string]string{}
-	for _, tab := range tables {
-		if k, _, ok := CrackTable(tab.Raw, TableIndexHintsAliased(src, tab.Name)); ok {
-			keys[tab.Name] = k
+	for i, tab := range tables {
+		if cracked[i].ok {
+			keys[tab.Name] = cracked[i].key
 		}
 	}
 	return FindVMPrograms(tables, func(t StringTable) (string, bool) {

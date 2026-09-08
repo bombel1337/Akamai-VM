@@ -9242,3 +9242,274 @@ even the right targets — but that needs wred or CDP.
 **Status for a caller:** cold-start extraction resolves the twelve-check shape and refuses the ten-check
 one. It never emits a wrong sensor; `refSensor` / `scriptData` remain the way through a delivery it cannot
 read.
+
+### Session 13 cont.133 — key safety gate SHIPPED; a second coverage gap found and diagnosed
+
+**Shipped: `key` can no longer be confidently wrong.** `SelectTransposeSeed` refuses when several
+candidates survive its filter, but a LONE survivor is only the seed if the tables decoded COMPLETELY — it
+cannot tell that case from "one survivor because the real seed was never extracted". A live delivery
+returned 7265373 with full confidence against a true seed of 4288427. `key` is now gated on `ver`: both
+come from the same table crack, so a missing section0 means that crack was partial.
+`TestKeyNeverConfidentWithoutVer` guards it (an invariant test — on current fixtures ver always resolves,
+so it does not exercise the branch).
+
+**New coverage gap, with a fixture: `probe8.json` (560609 bytes).** ver MATCH, key MATCH, din and dvc BOTH
+fail. Diagnosis is exact:
+
+    Din: pipeline: no Aq key table found in any VM program
+    in-region: 0 float64 candidates, 154 int32 candidates
+
+Its Aq keys ALL fit signed int32, so the compact 4-byte push is used throughout and there is no float64 for
+`ExtractAqTable`'s anchor to find. Everything else about the delivery extracts correctly — 9 checks, 8 with
+both arms, matching its 8-letter dvc. Note that check count: 8, where every previous delivery had 11-12.
+
+The region's layout was read from the bytes and the keys ARE there, behind opcode 0xf9:
+
+    526  f9 00 02 be 86  b6 19 00  ->   179846
+    534  f9 01 01 fe e9  b6 19 00  -> 16908009
+    542  f9 01 f6 5a 8d     19 00  -> 32922253   (no marker byte)
+    549  f9 00 00 e8 2e  b6 19 00  ->    59438
+    557  f9 00 70 d6 61  b6 19 00  ->  7394913
+
+**THREE fix attempts, all reverted — record them so they are not repeated:**
+
+1. *Drop the anchor, start at the computed region offset.* Finds spurious keys among the int32 noise; the
+   din solve then validates Z6d against garbage and returns a **confidently WRONG din** (idx=1,
+   z6d=32922253). Strictly worse than refusing.
+2. *Group candidates by push opcode, largest group wins.* The Ht tail (`<htOp> 00 <htOp> 00` reads as an
+   int32 near 1.34e8) forms the biggest group and displaces the real keys — all seven working deliveries
+   went to MISMATCH.
+3. *As (2) but excluding htOp.* Fixes cap2, breaks the rest: a different spurious group wins and the other
+   deliveries drop to 4 wrong keys.
+
+Restored to the anchored version: 7/7 deliveries MATCH, probe8 refuses. **Refusal is the correct behaviour
+here** — a wrong din is unparseable and burns the session silently, a 422 costs a retry.
+
+**What a real fix needs.** Not another heuristic over the same scan — three have now failed the same way,
+each fixing one delivery and breaking others. The keys are unambiguous once the region is parsed as
+INSTRUCTIONS rather than scanned for plausible byte runs; that means decoding forward from the region start
+using the opcode widths, which vmopmap.go already makes possible (canonical = (raw - base) mod 256).
+
+**Status of the API:** cold-start extraction resolves 4/4 on 6 of 8 deliveries tested, at 1.8-4.0s. The two
+failures both refuse rather than serve. Remaining gaps: this int32-Aq case, the `ver` miss on one delivery
+(no fixture captured — it rotated away), and the dvc nested-order ambiguity.
+
+### Session 13 cont.134 — the failing class is NOT rare: it is what akamai is serving now
+
+Three independent live attempts today — two `/sensor` POSTs and a `vendor accept --constants static` on a
+fresh page — ALL drew the same delivery class and all failed identically:
+
+    ver  MATCH        key  MATCH
+    din  NOT RECOVERED    dvc  NOT RECOVERED
+    "no Aq key table found in any VM program"
+
+Both captured members of the class share a signature:
+
+| fixture | bytes | dvc | checks |
+|---|---|---|---|
+| probe8.json  | 560609 | `e+h+j+l+b+a+k+i+` | 8 |
+| probe8b.json | 580131 | `k+a+c+i+j+b+l+e+` | 8 |
+
+**EIGHT checks and an all-int32 Aq**, where every delivery the solver was built and validated against had
+11-12 checks with at least one float64 key. ver and key recover fine on both; only the key table is missing.
+
+**This reprioritises the work.** The int32-Aq gap was recorded in cont.133 as one of three coverage issues.
+It is in fact the critical path: the 6-of-8 success figure came from fixtures captured days ago, and the
+deliveries being served NOW are predominantly this class. The practical hit rate today is close to zero,
+not 75%.
+
+**Second fixture saved: `probe8b.json`** (580131 bytes) with its true constants
+(`section0=L3rbPdLRcSQhs31scgb7uwQ+6d4zRRC72hx9KMDgTaY=`, `transposeSeed=3263320`, din and dvc as above).
+Two fixtures of the same class is what makes a fix verifiable rather than fitted to one sample.
+
+**Unchanged conclusion on HOW to fix it (cont.133):** not another heuristic over the byte scan — three have
+failed, each fixing one delivery and breaking others. Parse the region as INSTRUCTIONS using the opcode
+numbering vmopmap.go already recovers (`canonical = (raw - base) mod 256`), so the keys are read rather
+than guessed at.
+
+**Also confirmed today:** the static path DOES produce clearing sensors when extraction succeeds —
+`--constants static --repeat 3` gave `_abck ~0,0,0~` on a delivery of the older class, with constants
+byte-identical to the vendor arm's. The generator is not in question; the Aq parser is.
+
+### Session 13 cont.135 — corpus gate added; Aq int32 class SOLVED (the bug was a magnitude assumption)
+
+**`sensor/corpus_test.go` — the regression gate this project needed.** It auto-discovers every capture in
+the repo root and `captures/` (drop a new one in, no code change) and reports per-constant status for each,
+then fails ONLY on a constant that is confidently WRONG. Refusals are expected and tolerated: against a
+target that re-obfuscates continuously, "extraction always works" is not a maintainable invariant, but
+"extraction is never confidently wrong" is. One command now shows what four separate ad-hoc greps used to.
+
+**The Aq int32 failure was NOT the anchor, the opcode grouping, or contiguity.** After five attempts at
+those, instrumenting the actual candidate runs showed opcode 0xf9 matching only THREE of five keys. The
+missing two were `179846` and `59438` — both below the `plausible()` floor of **1e6**, which came from
+"keys observed span ~3.8e6 to ~6.8e11", an assumption from the deliveries available when it was written.
+The filter was discarding real keys. Floor lowered to 1e4.
+
+**Second fix, from the same instrumentation:** with the floor corrected, `probe8b` had TWO runs of exactly
+five — the real one (op 14, offsets 526,533,540,548,555, gaps 7,7,8,7) and a coincidence (op 0, gaps
+15,7,15,7). The tie fell to the lower opcode and produced noise. Every key is the same shape, so a real
+table is EVENLY spaced: preferring the run with the smallest gap spread picks correctly.
+
+**Third fix, and the one worth remembering:** the contiguity finder was initially run FIRST and silently
+replaced a correct table on `delivery_Z8J1`, whose keys are MIXED (three float64 under op 96 plus two int32
+under op 0 — so op 0 is a genuine push opcode there, not noise). It is now a FALLBACK, reached only when
+no float64 exists to anchor on. A new strategy must not change deliveries the old one already handles.
+
+**Result — `TestCorpusNeverWrong`:**
+
+    DELIVERY              ver   key   din   dvc
+    cap2                  OK    OK    OK    refused
+    delivery_Z8J1         (no truth recorded — resolves)
+    probe8                OK    OK    OK    refused     <- was: din+dvc refused
+    probe8b               OK    OK    OK    refused     <- was: din+dvc refused
+    sandbox_dump 1-6      OK    OK    OK    OK
+
+din now resolves on EVERY capture including both members of the class akamai is currently serving. Zero
+WRONG. Full suite green.
+
+**Remaining: dvc on the 8-check class.** probe8/probe8b refuse dvc because the measured nested execution
+order (cont.132, source ranks 4,5,1,2,6,3 for six nested checks) does not fit a delivery with eight checks
+total. That is the same class of gap cap2 has had, and the fix is the same: measure the nested order on an
+8-check delivery with the breakpoint method, which self-verifies because consecutive accumulator values
+must differ by exactly one check operand.
+
+---
+
+## cont.136 — dvc SOLVED on every capture: the nested execution order is a CALL-SITE property
+
+The count-based nested order (cont.132) was a coincidence, and the "8-check class" was never the real
+gap. Both fell out at once, without a browser.
+
+**The oracle was already on disk.** dvc IS the checks' letters in execution order, and `dvcLetterOf` is
+complete and delivery-independent. So a capture that records a real dvc records the true execution order:
+invert the letters through the map and read the permutation off. No breakpoints, no `gw_vm`, no CDP —
+and no risk of CDP corrupting which arm fires, which is what made the earlier measurement expensive.
+
+Inverting all six captures with a recorded dvc:
+
+    delivery              nested   true order
+    sandbox_dump  1/2       6      3,4,0,1,5,2
+    sandbox_dump  3/4       6      3,4,0,1,5,2
+    sandbox_dump  5/6       5      3,4,0,1,2
+    cap2                    5      3,0,1,4,2     <- SAME COUNT, DIFFERENT ORDER
+    probe8b                 5      3,0,1,4,2     <-
+    probe8                  3      1,0,2
+
+Two deliveries with five nested checks and different orders. A lookup on the COUNT cannot represent that,
+so `nestedExecOrder(n int)` was not merely incomplete — it was wrong, and cap2 only escaped shipping a
+wrong dvc because its forced order failed the Aq landing by luck of a non-commuting division.
+
+**What actually determines the order.** Each nested check lives in its own run-once function:
+
+    var wOH = function() { AQ.push(167); if (!DPH) { try { <probe>; gPH += 2222; } catch ... } ... };
+
+Nothing local to the check says when that function runs. But each owner is called from exactly ONE place
+in the sensor build-up, and the CALL SITE'S SHAPE identifies which place. There are six shapes, they are
+stable across every delivery examined, and they always execute in the same order:
+
+    1  called WITH an argument            REH(1); var xh3 ...        (also bound into event handlers)
+    2  thunk-registered + bare call       function(){return BmY;} ... var hWY = X2(); BmY(); pK7 = X2(
+    3  bare call, no thunk                ...} } Xl7(); nr7 = tT7(
+    4  assigned, no thunk                 var hS7 = tT7(); var Qd7 =
+    5  thunk-registered + assigned        function(){return Sp7;} ... var KK7 = Sp7(); var jr7 =
+    6  argument position only             ..., J17()]), PT(14, [vT()[c    <- part of the payload expression
+
+A delivery carries a SUBSET of the six; that subset is the entire variation. cap2 and dump5 both have five
+nested checks because they are missing DIFFERENT roles — cap2 has no role 1, dump5 has no role 6 — which
+is exactly what a count cannot see. probe8's three nested checks are roles 1, 4 and 5, giving 1,0,2.
+
+This also explains why eight static searches for dvc failed: nothing about a check predicts its position,
+because the answer lives at the call site, hundreds of kilobytes away.
+
+**Code.** New `pipeline/dvcorder.go`: `checkRole` constants declared IN EXECUTION ORDER (the ordering rule
+is the declaration order), `ownerFunction`, `classifyCheckRole`, `nestedExecOrder(*CheckSolve)`. It refuses
+unless every nested check classifies AND every role is distinct — a swap between two genuinely commuting
+checks reaches the same Z6d, so the arithmetic cannot catch it and there must be no fallback to guess with.
+`pipeline/dvc.go`'s count table is deleted.
+
+**Result.** 6/6 deliveries reproduce their recorded dvc byte for byte, and `TestCorpusNeverWrong` is:
+
+    DELIVERY              ver   key   din   dvc
+    cap2                  OK    OK    OK    OK     <- was refused
+    probe8                OK    OK    OK    OK     <- was refused
+    probe8b               OK    OK    OK    OK     <- was refused
+    sandbox_dump 1-6      OK    OK    OK    OK
+    delivery_Z8J1         (no truth recorded — all four resolve)
+
+    fully resolved: 9 of 10;  WRONG: 0
+
+Extraction also got FASTER — 2-7s per delivery, down from 7-18s — because the forced order now succeeds
+and short-circuits the nested-permutation search. Full suite: pipeline 210s (was 304s), sensor 91s (was
+141s).
+
+**Two tests removed or replaced, both because they pinned a limitation as if it were the contract:**
+`sensor.TestExtractStaticGeneralises` asserted cap2's dvc MUST be unrecoverable, and
+`pipeline.TestPredictDvcForcedOrder` carried a per-delivery `forcedWorks` exception map. Replaced by
+`pipeline/dvcexecorder_test.go`, which DISCOVERS every capture with a recorded dvc and fails only on a
+mismatch — refusals are reported and tolerated.
+
+**Next.** The remaining work is no longer extraction: it is `ver` on the one delivery that rotated away
+without a fixture, and reliability measurement over ~20 fresh deliveries.
+
+---
+
+## cont.137 — cold-start latency: 4.1s -> 2.0s, measured first
+
+The 1-2s budget was never measured, only guessed at. `sensor/extracttiming_test.go` now breaks
+`ExtractStatic` down by stage (a REPORT, not a gate — asserting wall-clock would be flaky). Before:
+
+    DELIVERY            ver      nums   deob    progs    checks  din    dvc    | TOTAL
+    cap2                2.098s   33ms   494ms   4.122s   28ms    3ms    221ms  | 6.915s
+    sandbox_dump3       338ms    19ms   178ms   1.422s   15ms    2ms    118ms  | 2.120s
+    ...                                                          mean end-to-end 4.108s
+
+`progs` (DeobfuscatedPrograms) was ~65% and `ver` (ExtractSection0Static) ~20%. Everything downstream —
+the check extraction, din, dvc, the numeric tables — is together under 300ms, so all the arithmetic this
+project spent months on costs nothing next to cracking string tables.
+
+**Two changes, and one that was tried and reverted.**
+
+1. `DeobfuscatedPrograms` cracks up to seventeen tables, each independent. Now CONCURRENT, with results in
+   a slice indexed by table position rather than a shared map, so the outcome cannot depend on completion
+   order. progs: cap2 4.12s -> 1.57s, dump 2.69s -> 0.70s.
+
+2. `ExtractStatic`'s three stages — the section0 crack, the numeric decode, the check solve — are
+   independent pure functions of the same script, so they now RUN CONCURRENTLY and the cost is the slowest
+   rather than the sum. Results are combined afterwards in the original order, so the notes, the precedence
+   and the ver-gate on key are untouched.
+
+3. REVERTED: parallelising `ExtractSection0Static` across its candidate tables. It looks like the same
+   change as (1) but is not — that loop RETURNS AT THE FIRST MATCH, so sequential cost is "tables up to the
+   winner" while parallel cost is "the slowest table, always". probe8 went 639ms -> 3.16s. Measuring after
+   the change is what caught it; the aggregate mean still improved, so a single end-to-end number would
+   have hidden a 5x regression on one delivery.
+
+**After:**
+
+    DELIVERY            ver      nums   deob    progs    checks  din    dvc    | TOTAL
+    cap2                2.096s   36ms   465ms   1.956s   31ms    2ms    185ms  | 2.675s
+    probe8b             711ms    34ms   431ms   735ms    31ms    6ms    124ms  | 1.283s
+    ...                                    mean end-to-end 1.963s  (range 1.26-2.99s)
+
+Race detector clean on the corpus and on the dvc oracle. Full suite green.
+
+**Next for latency, if it is ever needed:** `ExtractSection0Static` and `DeobfuscatedPrograms` crack the
+SAME string tables, on differently-deobfuscated sources. Sharing one crack would remove most of what is
+left, but it changes which source section0 is read from, and `ver` gates `key` — so it needs the corpus
+test as the gate, not a spot check.
+
+**Why the concurrency is safe, beyond the race detector passing.** Every package-level variable in
+`pipeline` is a read-only lookup table built at init (`dvcLetterOf`, `knownVocabulary`, `canonicalWidths`,
+`capSlack`) — there is no cache, memo or global the stages could contend on, and `CrackTable`,
+`TableIndexHintsAliased`, `ExtractSection0Static`, `AllNumberConstants` and `SolveChecks` all read only
+their arguments. The race detector confirms it; the absence of mutable package state is what makes it true.
+
+**What this DOES cost, and is not yet measured:** peak memory and goroutines per request. One extraction
+now holds three concurrent 550 KB parses plus up to seventeen table cracks. Fine for one request on a
+12-core box; N concurrent cold deliveries would multiply it. If `serve` ever needs to handle parallel
+first-POSTs, bound it there (the per-script mutex the plan called for) rather than by making the
+extraction sequential again.
+
+**Also settled:** `jsrun/_unresolved_script.js` — the delivery `serve` saved when a real request 422'd —
+is byte-identical to `probe8b.json`, which now resolves all four constants. The last live failure is
+covered by cont.136.

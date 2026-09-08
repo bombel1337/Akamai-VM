@@ -19,6 +19,9 @@ import (
 // That explains every property that defeated eight static searches: dvc is never stored (built by
 // straight-line code), its letter SET varies (a check that does not execute contributes nothing), and
 // its ORDER varies per delivery (statement order is randomised per delivery).
+//
+// The execution ORDER is the whole difficulty, and it is recovered in dvcorder.go — from the call sites
+// of the functions the checks live in, not from anything near the checks themselves.
 
 // dvcLetterOf maps a check to the letter it appends, keyed by the check's PASS operand.
 //
@@ -47,35 +50,13 @@ var dvcLetterOf = map[string]string{
 // (SolveChecks). Note 2 is an INTEGER — a scan for fractional constants cannot find it.
 var knownDivisors = []float64{2, 1.67, 1.73}
 
-// nestedExecOrder returns the nested checks' EXECUTION order as indices into the source-ordered set.
-//
-// MEASURED, not inferred (cont.132): breakpoints on each nested check of delivery kcF recorded the
-// accumulator at each hit, and every consecutive pair differs by exactly one check operand, so the
-// sequence is forced rather than fitted. In source-rank terms the order is 4,5,1,2,6,3 — confirmed
-// independently as the correct ordering on two further deliveries (dump1, dump3).
-//
-// For five nested checks the analogous pattern 4,5,1,2,3 is dump5's correct ordering. cap2's correct
-// ordering was 4,1,2,5,3, which does NOT fit; cont.132 flags that as unresolved, so a caller that gets
-// no forced answer must fall back to the candidate list rather than assume.
-//
-// ok is false for any other count: the rule has only been measured at these two widths, and guessing an
-// order ships a wrong permutation, which is structurally fatal.
-func nestedExecOrder(n int) ([]int, bool) {
-	switch n {
-	case 6:
-		return []int{3, 4, 0, 1, 5, 2}, true // source ranks 4,5,1,2,6,3
-	case 5:
-		return []int{3, 4, 0, 1, 2}, true // source ranks 4,5,1,2,3
-	}
-	return nil, false
-}
-
 // PredictDvc derives a delivery's dvc permutation token from its script.
 //
-// On success it returns the token and no candidates. When the delivery does not fit the measured
-// execution order it returns an EMPTY token plus every token consistent with the arithmetic, which
-// callers must treat as "not recovered" rather than picking one — the members of a commuting class are
-// indistinguishable by any arithmetic, so choosing is a coin flip that silently burns the session.
+// On success it returns the token and no candidates. When the execution order cannot be recovered from
+// the owners' call sites (dvcorder.go) it returns an EMPTY token plus every token consistent with the
+// arithmetic, which callers must treat as "not recovered" rather than picking one — the members of a
+// commuting class are indistinguishable by any arithmetic, so choosing is a coin flip that silently
+// burns the session. CheckSolve.NestedOrderDiagnostic says which check defeated the classification.
 func PredictDvc(raw string) (string, []string, error) {
 	s, err := SolveChecks(raw)
 	if err != nil {
@@ -121,13 +102,16 @@ func (s *CheckSolve) Dvc() (string, []string, error) {
 	return "", cands, nil
 }
 
-// forcedOrder runs the checks in the measured execution order and returns the operand sequence.
+// forcedOrder runs the checks in the execution order recovered from the script's own call sites
+// (nestedExecOrder) and returns the operand sequence.
 //
-// The Aq landing is still required: it settles any unresolved divisor AND self-checks the order, since
-// the true execution order necessarily ends on a legal Z6d. An order that misses Aq is reported as no
-// answer rather than as a string.
+// The Aq landing is still required. It settles any unresolved divisor, and it is a real check on the
+// order rather than a formality: the accumulator's ceiling divisions do NOT commute with its additions,
+// so most wrong orders end on a value no Aq key matches. What it cannot catch is a swap between two
+// checks that genuinely commute — hence nestedExecOrder refusing outright unless every role is
+// recovered and distinct, rather than ever falling back to a guess.
 func (s *CheckSolve) forcedOrder() ([]float64, bool) {
-	order, ok := nestedExecOrder(len(s.Nested))
+	order, ok := nestedExecOrder(s)
 	if !ok {
 		return nil, false
 	}
@@ -153,11 +137,15 @@ func (s *CheckSolve) forcedOrder() ([]float64, bool) {
 	return nil, false
 }
 
+// formatOperand renders an operand the way dvcLetterOf is keyed: shortest exact decimal, so 1.67 and 2
+// both round-trip to the strings in the map.
+func formatOperand(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
+
 // dvcString renders a check sequence as the dvc token: each check's letter followed by '+'.
 func dvcString(seq []float64) (string, bool) {
 	var sb strings.Builder
 	for _, pv := range seq {
-		l, have := dvcLetterOf[strconv.FormatFloat(pv, 'g', -1, 64)]
+		l, have := dvcLetterOf[formatOperand(pv)]
 		if !have {
 			return "", false
 		}

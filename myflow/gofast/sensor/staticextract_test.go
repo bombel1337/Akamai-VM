@@ -91,9 +91,12 @@ func TestExtractStaticMergeKeepsConfident(t *testing.T) {
 // Both were extraction bugs, not properties of the deliveries. One capture cannot tell those apart, which
 // is the whole reason this test takes a second one.
 //
-// cap2 is also the delivery whose nested execution order does NOT fit the measured rule (cont.132), so it
-// pins the other half of the contract: din is recovered, and dvc is REPORTED MISSING rather than guessed
-// from the two orderings that satisfy the arithmetic equally well.
+// cap2 was for a long time the delivery whose nested execution order did not fit the count-based rule
+// (cont.132), so this test used to pin "dvc is REPORTED MISSING rather than guessed". That rule is gone:
+// the order is now read from the owner functions' call sites (pipeline/dvcorder.go, cont.136), which
+// resolves cap2 and every other capture. The assertion is therefore the ordinary one — all four
+// constants recovered and equal to the recorded truth — and pipeline's TestPredictDvcMatchesRecorded is
+// where a wrong-vs-refused dvc is adjudicated across the whole corpus.
 func TestExtractStaticGeneralises(t *testing.T) {
 	raw, err := os.ReadFile("../cap2.json")
 	if err != nil {
@@ -128,17 +131,20 @@ func TestExtractStaticGeneralises(t *testing.T) {
 	} else if len(cap.Din) > 0 && !sameInts(got.Data.Din, cap.Din) {
 		t.Errorf("din = %v, want %v", got.Data.Din, cap.Din)
 	}
-	// The known ambiguous delivery: no dvc, and above all no WRONG dvc.
-	if got.Confidence.Dvc {
-		t.Errorf("dvc reported confident (%q) on the delivery cont.132 measured as not fitting the order rule", got.Data.Dvc)
+	// A wrong dvc is worse than a missing one, so an unconfident field must also be EMPTY — a caller that
+	// reads Data without checking Confidence then gets nothing rather than a plausible-looking guess.
+	if !got.Confidence.Dvc {
+		t.Errorf("dvc not recovered; notes=%v", got.Notes)
+		if got.Data.Dvc != "" {
+			t.Errorf("dvc carries a value (%q) despite being unconfident", got.Data.Dvc)
+		}
+	} else if cap.Dvc != "" && got.Data.Dvc != cap.Dvc {
+		t.Errorf("dvc = %q, want %q", got.Data.Dvc, cap.Dvc)
 	}
-	if got.Data.Dvc != "" {
-		t.Errorf("dvc carries a value (%q) despite being unconfident", got.Data.Dvc)
+	if missing := got.MissingConstants(); len(missing) != 0 {
+		t.Errorf("MissingConstants() = %v, want none", missing)
 	}
-	if missing := got.MissingConstants(); len(missing) != 1 || missing[0] != "dvc" {
-		t.Errorf("MissingConstants() = %v, want [dvc]", missing)
-	}
-	t.Logf("delivery 2 in %v: ver+key+din recovered, dvc ambiguous as expected", took)
+	t.Logf("delivery 2 in %v: all four constants recovered", took)
 }
 
 // TestExtractStaticColdStartFixtures runs the full static extraction over every sandbox delivery, so a
@@ -245,4 +251,41 @@ func sameInts(a, b []int) bool {
 		}
 	}
 	return true
+}
+
+// TestKeyNeverConfidentWithoutVer pins the safety coupling added after a live delivery returned a
+// transpose seed of 7265373 with full confidence against a true seed of 4288427.
+//
+// SelectTransposeSeed refuses when several candidates survive its filter, but a LONE survivor only means
+// the seed if the tables decoded completely — it cannot tell "one candidate" from "one candidate because
+// the real one was never extracted". section0 and the seed come from the same table crack, so a missing
+// section0 is evidence the crack was partial and the seed is not trustworthy.
+//
+// A wrong seed is the worst failure mode available: the grid is unparseable, akamai rejects it, and the
+// session is burned with no error raised anywhere. A 422 costs a retry.
+//
+// On the current fixtures ver always resolves, so this asserts an INVARIANT rather than exercising the
+// branch — it is a guard against the coupling being removed, not a reproduction of the live failure. The
+// delivery that failed has rotated away; capturing one is item B1 of the plan.
+func TestKeyNeverConfidentWithoutVer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("cold-start extraction is minutes of AST work")
+	}
+	for _, p := range []string{"../sandbox_dump.json", "../sandbox_dump3.json", "../sandbox_dump5.json", "../cap2.json"} {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var cap struct {
+			Script string `json:"script"`
+		}
+		if json.Unmarshal(raw, &cap) != nil || cap.Script == "" {
+			continue
+		}
+		st := ExtractStatic(cap.Script)
+		if !st.Confidence.Ver && st.Confidence.Key {
+			t.Errorf("%s: key confident (%d) while ver was not recovered — the table crack was partial, "+
+				"so the seed cannot be trusted", p, st.Data.Key)
+		}
+	}
 }
