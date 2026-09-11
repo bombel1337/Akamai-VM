@@ -26,26 +26,10 @@ import (
 // WHY: gofast used to be calibrated against another solver's output, which was wrong about what the
 // script does. A fixture captured from the script itself is the reference the conformance tests score
 // against — see sensor/vendor_conformance_test.go.
-// deliveryFromSession recovers a delivery's constants from the vendor's payloads, scanning from the LAST
-// one BACKWARDS.
-//
-// Reading only built[len-1] is wrong: a session does not always end on a full sensor. It can end on a
-// REDUCED one — the same shape as the opening post — whose grid carries no `din` block, and the whole run
-// then dies with "delivery: din not readable" even though every full post in that same session carries the
-// constants. They are per-delivery, so any readable post will do.
+// deliveryFromSession validates the recovered key across every vendor payload.
+// A short last payload can admit a collision key or omit the full din/dvc blocks.
 func deliveryFromSession(built []string) (sensor.ScriptData, string, error) {
-	var lastErr error
-	for i := len(built) - 1; i >= 0; i-- {
-		sd, canon, err := sensor.DeliveryFromPayload(built[i])
-		if err == nil {
-			return sd, canon, nil
-		}
-		lastErr = err
-	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("no payloads")
-	}
-	return sensor.ScriptData{}, "", fmt.Errorf("delivery: none of %d payloads readable (last error: %w)", len(built), lastErr)
+	return sensor.DeliveryFromPayloads(built)
 }
 
 // vendorSessionUA returns the user agent of the browser that actually produced the vendor's payloads,

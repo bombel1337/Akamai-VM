@@ -119,6 +119,8 @@ var BisectGroups = map[string][]string{
 	"misc": {"fpt", "fpc", "eem", "pev", "o9", "tev", "sde", "per", "wsl", "hls", "pde", "pus", "ffl",
 		"nte", "mte", "pnte", "pmte", "tab", "sws", "mis", "og", "s017", "s003", "s002", "s157", "s158",
 		"s162", "s163", "s173"},
+	// Current script-generation fields added by scriptgen.go. Their values need their own arm.
+	"s1xx": {"s166", "s170", "s171", "s172", "s177", "s180", "s181", "s183", "s184"},
 
 	// uaset: din and sww together. The userAgent is stored in BOTH (din.ua, sww.s041/s042 + the s047/s048
 	// brand versions), so moving one without the other posts a grid that disagrees with itself about which
@@ -188,7 +190,7 @@ func init() {
 func BisectGroupNames() []string {
 	return []string{
 		"counters", "keyboard", "mouse", "ajr", "streams", "devmotion", "perf", "identity",
-		"device", "sww", "dsi", "fwd", "mstrest", "misc",
+		"device", "sww", "dsi", "fwd", "mstrest", "misc", "s1xx",
 	}
 }
 

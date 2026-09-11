@@ -81,14 +81,16 @@ func TestSstsTracksRealElapsed(t *testing.T) {
 	}
 }
 
-// TestCountersAccumulateAtAHumanRate is the mc/mevl half of the same fix. Both are cumulative session
-// totals, so what has to look right is the RATE against the session's own clock, not the magnitude: the
-// cleared fixture's mevl spans 6.2x across its posts while mevl/ssts stays inside 22-36, and its mc spans
-// 2.6x while mc/ssts holds 4.1-6.5 per second.
+// TestMouseRelationshipsHoldAcrossTheSession pins the three relationships read off requests the vendor's
+// own script built (mouse.go), at two posting paces:
 //
-// Modelling them from postIdx claimed the same totals whether the session was 3 seconds or 3 minutes old,
-// which at a slow pace reads as a hand that stopped moving while the clock kept running.
-func TestCountersAccumulateAtAHumanRate(t *testing.T) {
+//  1. every post's mev starts with the previous post's rows, byte-identical (the stream is cumulative);
+//  2. mevl == 32 + Σ(idx+type+t+x+y) over the rows, and mc == the row count;
+//  3. an active ajr's tail is the verbatim row whose index it names.
+//
+// It REPLACES a test that asserted mevl/ssts sat in a "human rate" band. That model was wrong: the
+// band was ~20 row timestamps summed, and it let mevl fall below the sum of its own visible rows.
+func TestMouseRelationshipsHoldAcrossTheSession(t *testing.T) {
 	fx := loadFixtureForTest(t)
 	sd, err := fx.ScriptData()
 	if err != nil {
@@ -97,19 +99,19 @@ func TestCountersAccumulateAtAHumanRate(t *testing.T) {
 	const anchor = int64(1787155178871)
 	const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
 
-	byPace := map[string]float64{}
 	for _, tc := range []struct {
 		name string
 		gap  int64
 	}{
-		{"fast client, ~3s apart", 3000},
+		{"api pace, ~2s apart", 2000},
 		{"slow client, ~40s apart", 40000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var prevMevl, prevMc float64
-			for post := 2; post < 5; post++ {
-				sendMs := anchor + int64(post)*tc.gap
-				rng := rand.New(rand.NewSource(anchor + int64(post)))
+			prevMev := ""
+			active := 0
+			for post := 0; post < 6; post++ {
+				sendMs := anchor + int64(post)*tc.gap + 300
+				rng := rand.New(rand.NewSource(anchor + int64(post)*7919))
 				wire := GenerateLoginSensor(fx.Posts[0].CipherSeed, sd.Key, sd, fx.Section0,
 					"https://accounts.zalando.com/authenticate", fx.Endpoint, ua, "pl-PL,pl;q=0.9",
 					sendMs, anchor, post, rng)
@@ -121,47 +123,54 @@ func TestCountersAccumulateAtAHumanRate(t *testing.T) {
 				if err != nil {
 					t.Fatalf("post%d: flatten: %v", post, err)
 				}
-				num := func(k string) float64 {
-					v, _ := strconv.ParseFloat(f["mst."+k], 64)
-					return v
+				mev := strings.Trim(f["mev"], `"`)
+				var rows []string
+				for _, row := range strings.Split(mev, ";") {
+					if row != "" {
+						rows = append(rows, row)
+					}
 				}
-				ssts, mevl, mc := num("ssts"), num("mevl"), num("mc")
-				if ssts <= 0 {
-					t.Fatalf("post%d: ssts=%.0f, nothing to rate against", post, ssts)
+				sum := 32
+				for _, row := range rows {
+					for _, c := range strings.Split(row, ",")[:5] {
+						v, _ := strconv.Atoi(c)
+						sum += v
+					}
 				}
-				rate, mcRate := mevl/ssts, mc/ssts*1000
-				t.Logf("post%d ssts=%-7.0f mevl=%-10.0f mc=%-5.0f  mevl/ssts=%5.2f  mc/s=%4.2f",
-					post, ssts, mevl, mc, rate, mcRate)
+				mevl, _ := strconv.Atoi(f["mst.mevl"])
+				mc, _ := strconv.Atoi(f["mst.mc"])
+				ajr := strings.Trim(f["ajr"], `"`)
+				t.Logf("post%d ssts=%s rows=%d mc=%d mevl=%d  ajr=…|%s", post, f["mst.ssts"], len(rows), mc, mevl,
+					strings.Join(strings.Split(ajr, "|")[1:], "|"))
 
-				// the fixture's measured bands, with a little slack for the mc floor at the sample count
-				if rate < 20 || rate > 38 {
-					t.Errorf("post%d mevl/ssts=%.2f, outside the cleared session's 22-36", post, rate)
+				if post <= 1 && len(rows) != 0 {
+					t.Errorf("post%d: opening posts must be idle, got %d rows", post, len(rows))
 				}
-				if mcRate > 8 {
-					t.Errorf("post%d mc=%.0f over %.0fms is %.2f events/sec, above human", post, mc, ssts, mcRate)
+				if !strings.HasPrefix(mev, prevMev) {
+					t.Errorf("post%d: mev does not extend the previous post's rows — the history changed", post)
 				}
-				// cumulative totals must never go backwards
-				if mevl < prevMevl {
-					t.Errorf("post%d mevl went backwards: %.0f -> %.0f", post, prevMevl, mevl)
+				if mevl != sum {
+					t.Errorf("post%d: mevl=%d, want 32+Σrows=%d", post, mevl, sum)
 				}
-				if mc < prevMc {
-					t.Errorf("post%d mc went backwards: %.0f -> %.0f", post, prevMc, mc)
+				if mc != len(rows) {
+					t.Errorf("post%d: mc=%d, want the row count %d", post, mc, len(rows))
 				}
-				prevMevl, prevMc = mevl, mc
-				if post == 2 {
-					byPace[tc.name] = mevl
+				parts := strings.Split(ajr, "|")
+				if len(parts) == 3 && parts[1] != "-1" {
+					active++
+					n, _ := strconv.Atoi(parts[1])
+					if n >= len(rows) || rows[n] != parts[2] {
+						t.Errorf("post%d: ajr tail %q does not match mev row %d", post, parts[2], n)
+					}
+				} else if len(rows) > 0 && post >= 2 {
+					t.Errorf("post%d: has %d mouse rows but an idle ajr", post, len(rows))
 				}
+				prevMev = mev
+			}
+			if active == 0 {
+				t.Errorf("no active post in the session — the relationship checks ran vacuously")
 			}
 		})
-	}
-
-	// the point of the change: a session that ran 13x longer reports proportionally more movement.
-	fast, slow := byPace["fast client, ~3s apart"], byPace["slow client, ~40s apart"]
-	if fast > 0 && slow > 0 {
-		t.Logf("post2 mevl: fast=%.0f slow=%.0f (%.1fx)", fast, slow, slow/fast)
-		if slow < fast*5 {
-			t.Errorf("a 13x longer session reported only %.1fx the movement — mevl is still pace-blind", slow/fast)
-		}
 	}
 }
 

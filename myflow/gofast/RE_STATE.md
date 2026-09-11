@@ -9784,3 +9784,84 @@ and were updated to the invariant or to "fixture + the nine known-new keys", kee
 **Next:** `vendor bisect --carrier ours` is only usable again once a baseline clears sometimes (it
 refuses a carrier that never clears). With gofast at 0/N, carrier=vendor is the direction that can still
 discriminate: substitute our value groups into the vendor's cleared grid and see which one breaks it.
+
+#### Session 12 cont.7-12 — Codex branch (RECONSTRUCTED after an accidental `rm`; original prose lost)
+
+These entries were Codex's, unstaged, and were destroyed when I removed the working copy and restored the
+committed version. Reconstructed from the git diff read earlier in the session; facts preserved, wording mine.
+
+- **cont.7:** Branch `sensor-values`, snapshot commit `34fafa0` (working tree as-is, no generator change).
+  `go test ./...` green. Noted harness limits: `vendor accept` prebuilds gofast with a fabricated anchor
+  (`now-12000`) and synthetic send times, posting without gaps, so clock-derived fields get fake times;
+  `--dvc-sync` does not close every timing coupling; `s1xx` must be added to BOTH `BisectGroups` and
+  `BisectGroupNames`.
+- **cont.8:** Full authorization URL supplied (`sensor-values-auth-url.txt`). Baseline vendor 3/3, gofast
+  2/3, NO generator change. Delivery constant across the run; static din/dvc refused but accept used
+  vendor constants. Added `s1xx` group.
+- **cont.9:** Offline: each active `ajr` tail is byte-identical to the SAME request's mev row at the index
+  it names (fixture posts 14/21; live 15/20/0). And `mevl == 32 + Σ(idx+type+t+x+y)` over the sampled rows
+  (exact on all 5 comparable vendor posts). So mevl is an accumulator, not a movement rate; the apparent
+  "rate" was ~20 timestamps summed. Also: vendor telemetry age (ssts~67s) is NOT real dwell — the wred
+  sandbox clock runs ~45-62s ahead of the Go solve wall time. `TestVendorAjrTailMatchesMouseSamples` added.
+- **cont.10:** Decoded the repo-root `failed.har` (2026-09-10, pre-fix, no control): 3 posts, all ~-1~,
+  seed 4578202. UA/Sec-CH-UA/locale all coherent (no UA contradiction). Still had 54 sww keys, ffs 178 /
+  inf empty (the old field set). Active post mc=24 but its 23 visible rows sum above the reported mevl —
+  an aggregate defect, but no control so not attributable. Added real-clock JIT generation, `--gap-ms`,
+  per-repetition dumps to accept; serve paces before generating, anchors missing first-call time at
+  receipt, honors cancellation, 6-min write timeout.
+- **cont.11:** Vendor-carrier sweep: all 17 groups + 21 controls cleared 3/3 (each arm 6 posts). No failing
+  group. Real-clock repeat-5: vendor 5/5, gofast 0/5 — but the delivery had rotated and the harness
+  recovered a COLLISION key (1314980) that decoded only 2 of 6 payloads, so that run is void. Added an
+  `--api-url` driver.
+- **cont.12:** Key-collision fix: `DeliveryFromPayloads` accepts a key only if it decodes EVERY recorded
+  payload with the matching ver; used by both the session helper and the WRED API fallback. Regression
+  fixture `sensor/testdata/session-key-collision.json`. The "nested-order regression" was actually an
+  operand read from the wrong numeric table (`jc[30]`→111 instead of 2); `numconst.go` now keeps
+  per-table names so references resolve against their own table. After the fix, accept vendor 3/3 /
+  gofast 3/3 — but the delivery had rotated again (key 2833980), so not attributable to the fix alone.
+
+#### Session 12 cont.13 — mouse stream modelled from its real relationships; ffs is page-dependent; clock origin fixed; the fault is DISTRIBUTED
+
+Applied the generator changes Codex's offline findings implied. `go test ./...` green.
+
+**mouse.go (new) — three EXACT relationships replace three models:**
+1. mev is CUMULATIVE — post3 opens with all of post2's rows byte-identical. Was a fresh trajectory per
+   post (a different history each request). Now one session trajectory revealed up to each post's ssts.
+2. `mevl == 32 + Σ(idx+type+t+x+y)` over the rows (cont.9). The cont.6 clock-rate mevl was wrong — it
+   could report less total than its own visible rows. `mc == row count`.
+3. active `ajr` tail == the mev row it indexes, verbatim (cont.9). `synthAjr` copied independent ranges
+   before. Test: `TestMouseRelationshipsHoldAcrossTheSession`.
+
+**inf/ffs is PAGE-DEPENDENT — why the references disagreed for a dozen entries.** ffs is the login form's
+field-layout stream: vendor sends it EMPTY from bare /authenticate, and our canonical's exact stream
+(field2=-1) from the full login URL where the form renders. App posts the full URL → POPULATED default;
+`GOFAST_INF=empty` is the bare page. inf===ffs both ways. Tests: `TestInfFollowsThePage`, `TestInfEqualsFfs`.
+
+**Clock origin = SCRIPT start, not page GET (session.go).** Receipt-anchoring made a cold API post0 claim
+ssts≈21.7s; since the trajectory is placed by age, post2 then dumped all 100 capped rows (1.9KB mev). The
+vendor's post0 is 27ms on every capture, so origin = `firstSend − (5..35ms per-bm_sz)`. `GOFAST_ANCHOR=caller`
+restores the old behavior. Tests: `TestServeSensorDefaultAnchorIsScriptStart` + updated clock tests.
+
+**LIVE, full login URL, vendor control every run:** structure now matches within device-legit bytes on all
+posts (post0 2405/2408, post1 4410/4423, post2 5068/4829). vendor ~0,0,0~ / gofast ~-1,-1,-1~ (API path).
+`--posts 6`: ~-1~ through post5 → post COUNT not the gate. `--gap-ms 30000` (post2 ssts~60s): ~-1~ →
+apparent AGE not the gate.
+
+**★ REVERSE BISECT (carrier=ours, vendor groups swapped INTO our failing payload) — the decisive result:**
+
+    everything  FIXES THE CLEAR       <- our GRID values are the fault (prefix/encoding are fine)
+    every single group  still fails   <- counters, keyboard, mouse, ajr, streams, devmotion, perf,
+                                          identity, dsi, fwd, mstrest, misc, uaset, s1xx, prefix — ALL fail alone
+    vendorbase controls 8/8 clear
+
+So the fault is DISTRIBUTED across grid values: no one group is solely responsible; only replacing (nearly)
+all of them clears. This is the "no single side at fault" case gridfield.go anticipates. It also explains
+why the FORWARD (carrier=vendor) sweep cleared every group — each individual defect is small enough to pass
+on the vendor's otherwise-correct carrier, but their SUM keeps our payload out.
+
+**Next: SUBSET bisection.** Split the 16 grid groups into halves as single arms (needs a composite-group
+or multi-`--fields` arm the harness does not yet expose) to find which half carries the mass of the fault,
+then narrow. The device/UA block (din/sww/dsi — Mac-vs-Windows byte diffs) is the largest untested-in-
+combination surface and the first subset to try, against the note that a Windows grid DID clear before.
+
+Uncommitted experiment artifacts `sensor-values-*.json/.log` (~30MB) and `gofast.exe` want a gitignore.

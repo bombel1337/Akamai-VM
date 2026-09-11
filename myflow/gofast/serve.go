@@ -232,10 +232,12 @@ func runServe(args []string) error {
 	mux.HandleFunc("/diff", handleDiff)
 
 	srv := &http.Server{
-		Addr:         addr,
-		Handler:      withLogging(mux),
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 30 * time.Second, // first POST runs section0 + akrun seed extraction in Node
+		Addr:        addr,
+		Handler:     withLogging(mux),
+		ReadTimeout: 10 * time.Second,
+		// Cold recovery can spend five minutes in the bounded WRED solve;
+		// allow another minute for extraction, sandbox startup and response encoding.
+		WriteTimeout: 6 * time.Minute,
 		IdleTimeout:  60 * time.Second,
 	}
 	fmt.Fprintf(os.Stderr, "gofast serve: listening on %s  (POST /sensor, POST /diff, GET /healthz)\n", addr)
@@ -364,6 +366,16 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		SendTimeMs:     req.SendTimeMs,
 		AnchorMs:       req.AnchorMs,
 		Devl:           req.Devl,
+	}
+	if req.Context == "" && in.AnchorMs == 0 {
+		// Include body parsing, delivery extraction and pacing in this session's age.
+		// An explicit caller anchor always wins over the deterministic test override.
+		in.AnchorMs = reqStart.UnixMilli()
+		if v := os.Getenv("GOFAST_NOW_MS"); v != "" {
+			if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
+				in.AnchorMs = n
+			}
+		}
 	}
 
 	// FIRST POST: resolve everything that is a constant of THIS script delivery. Subsequent POSTs omit
@@ -609,28 +621,13 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Deterministic anchor for tests (first POST only, before a Context exists). It does NOT override an
-	// anchor the caller sent: an env var silently winning over an explicit request value is the footgun
-	// that cost this project two days as GOFAST_CHROME_UA (cont.35/37), and the caller is the only party
-	// that knows when its own page GET happened.
-	if v := os.Getenv("GOFAST_NOW_MS"); v != "" && req.Context == "" && req.AnchorMs == 0 {
-		if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
-			in.AnchorMs = n
-		}
-	}
-
-	postIdx := nextPostIndex(req.Context)
-	sd, ctxOut, err := sensor.GenerateSession(in, req.Context)
-	dumpExchange(&req, sd, ctxOut, postIdx, err)
-	if err != nil {
-		httpError(w, http.StatusUnprocessableEntity, "generate: "+err.Error())
-		return
-	}
 	// PACING (RE_STATE Session 9): hyper's API round-trip (~2s) naturally spaced the 3 login posts ~2s apart, which
 	// reads as a human filling the form. Our local serve returns in ~2ms, so the SAME app fired all 3 within ~200ms —
 	// a hard bot tell akamai sees server-side (real inter-arrival times; unfakeable from the sensor). So make each
 	// LOGIN response take ~1.6–2.4s total (jittered so the gaps aren't identical), unless a slow first-post akrun
 	// extraction already consumed that. GOFAST_PACE_MS overrides the base (set 0 to disable).
+	// Wait BEFORE generation so an omitted sendTimeMs is sampled close to dispatch.
+	// Explicit caller timestamps remain unchanged, and disconnected callers stop waiting.
 	if sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) {
 		base := 1600
 		if v := os.Getenv("GOFAST_PACE_MS"); v != "" {
@@ -641,9 +638,26 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		if base > 0 {
 			target := time.Duration(base+int(time.Now().UnixNano()%800)) * time.Millisecond
 			if d := target - time.Since(reqStart); d > 0 {
-				time.Sleep(d)
+				timer := time.NewTimer(d)
+				select {
+				case <-r.Context().Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
 			}
 		}
+	}
+	if r.Context().Err() != nil {
+		return
+	}
+
+	postIdx := nextPostIndex(req.Context)
+	sd, ctxOut, err := sensor.GenerateSession(in, req.Context)
+	dumpExchange(&req, sd, ctxOut, postIdx, err)
+	if err != nil {
+		httpError(w, http.StatusUnprocessableEntity, "generate: "+err.Error())
+		return
 	}
 
 	// Client-hint headers the caller MUST send on the sensor POST so the request's Sec-CH-UA agrees with the

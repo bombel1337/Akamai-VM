@@ -79,28 +79,15 @@ func ExtractDeliveryViaWred(pageURL, ua string) (ScriptData, error) {
 		return ScriptData{}, fmt.Errorf("wred delivery: the sandbox built no payloads")
 	}
 
-	// Scan BACKWARDS. A session does not always end on a full sensor — it can end on a REDUCED one whose
-	// grid carries no din block at all, and reading only the last post then fails on a session where every
-	// other post carries the constants. They are per-delivery, so any readable post will do.
-	var lastErr error
-	for i := len(reply.Posts) - 1; i >= 0; i-- {
-		p := reply.Posts[i].Payload
-		if p == "" {
-			continue
+	var payloads []string
+	for _, post := range reply.Posts {
+		if post.Payload != "" {
+			payloads = append(payloads, post.Payload)
 		}
-		sd, _, derr := DeliveryFromPayload(p)
-		if derr != nil {
-			lastErr = derr
-			continue
-		}
-		if verr := sd.Valid(); verr != nil {
-			lastErr = verr
-			continue
-		}
-		return sd, nil
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("no usable payload")
+	sd, _, err := DeliveryFromPayloads(payloads)
+	if err != nil {
+		return ScriptData{}, fmt.Errorf("wred delivery: %w", err)
 	}
-	return ScriptData{}, fmt.Errorf("wred delivery: %d payloads, none readable (last: %w)", len(reply.Posts), lastErr)
+	return sd, nil
 }

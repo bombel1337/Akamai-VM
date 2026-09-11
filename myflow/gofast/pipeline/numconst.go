@@ -280,6 +280,20 @@ func ExtractNumberTableFloat(src string) ([]float64, map[byte]byte, bool) {
 // runs off the end — which looked like "the divisor is not a table entry" when the integrity checks'
 // divisors were first traced (RE_STATE cont.113).
 func ExtractNumberTablesFloat(src string) ([][]float64, map[byte]byte, bool) {
+	tables, alphabet, ok := extractNamedNumberTablesFloat(src)
+	var values [][]float64
+	for _, table := range tables {
+		values = append(values, table.values)
+	}
+	return values, alphabet, ok
+}
+
+type namedNumberTable struct {
+	name   string
+	values []float64
+}
+
+func extractNamedNumberTablesFloat(src string) ([]namedNumberTable, map[byte]byte, bool) {
 	prog, err := parser.ParseFile(src)
 	if err != nil {
 		return nil, nil, false
@@ -288,9 +302,9 @@ func ExtractNumberTablesFloat(src string) ([][]float64, map[byte]byte, bool) {
 	c.V = c
 	prog.VisitWith(c.V)
 
-	var out [][]float64
+	var out []namedNumberTable
 	var bestMap map[byte]byte
-	for _, tokens := range c.tables {
+	for tableIndex, tokens := range c.tables {
 		bestRate := 0.0
 		var bestVals []float64
 		for _, exp := range exponentCandidates(tokens) {
@@ -316,7 +330,7 @@ func ExtractNumberTablesFloat(src string) ([][]float64, map[byte]byte, bool) {
 			}
 		}
 		if bestRate >= 0.75 {
-			out = append(out, bestVals)
+			out = append(out, namedNumberTable{c.names[tableIndex], bestVals})
 		}
 	}
 	return out, bestMap, len(out) > 0
@@ -328,6 +342,35 @@ func ExtractNumberTablesFloat(src string) ([][]float64, map[byte]byte, bool) {
 type numTableCollector struct {
 	ast.NoopVisitor
 	tables [][]string
+	names  []string
+	owner  string
+}
+
+func (c *numTableCollector) VisitAssignExpression(n *ast.AssignExpression) {
+	previous := c.owner
+	c.owner = ""
+	if id, ok := n.Left.Expr.(*ast.Identifier); ok && n.Operator.String() == "=" {
+		c.owner = string(id.Name)
+	}
+	n.VisitChildrenWith(c.V)
+	c.owner = previous
+}
+
+func (c *numTableCollector) VisitVariableDeclarator(n *ast.VariableDeclarator) {
+	previous := c.owner
+	c.owner = ""
+	if id, ok := n.Target.Target.(*ast.Identifier); ok {
+		c.owner = string(id.Name)
+	}
+	n.VisitChildrenWith(c.V)
+	c.owner = previous
+}
+
+func (c *numTableCollector) VisitFunctionLiteral(n *ast.FunctionLiteral) {
+	previous := c.owner
+	c.owner = ""
+	n.VisitChildrenWith(c.V)
+	c.owner = previous
 }
 
 func (c *numTableCollector) VisitArrayLiteral(n *ast.ArrayLiteral) {
@@ -352,6 +395,7 @@ func (c *numTableCollector) VisitArrayLiteral(n *ast.ArrayLiteral) {
 		return
 	}
 	c.tables = append(c.tables, out)
+	c.names = append(c.names, c.owner)
 }
 
 // ExtractNumberTable finds the encoded numeric table and decodes it. Returns the decoded values indexed

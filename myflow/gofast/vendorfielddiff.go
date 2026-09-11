@@ -84,14 +84,21 @@ func vendorFieldDiff(args []string) error {
 			dumpPath, len(dump.Vendor), len(dump.Gofast))
 	}
 
-	// Derive the transpose seed from EACH payload rather than trusting the dump's single value. The dump
-	// records the seed of the run's last vendor post, and a session whose delivery is re-served part-way
-	// carries more than one — which is why the first cut of this command reported every vendor post as
-	// undecodable while ours read fine. Fall back to the dump's seed, then report what actually failed.
+	// Validate the recorded seed against each payload's JSON before doing expensive recovery. A session
+	// can span deliveries, so a failed decode still recovers that payload's own seed. Cache successful
+	// flattening: field/group loops repeatedly inspect the same payloads.
+	flatCache := map[string]map[string]string{}
 	flatten := func(wire string) (map[string]string, error) {
+		if flat, ok := flatCache[wire]; ok {
+			return flat, nil
+		}
 		d := sensor.DecodeV3(wire)
 		if !d.OK {
 			return nil, fmt.Errorf("payload did not decode")
+		}
+		if flat, ferr := sensor.FlattenGrid(sensor.InvTransposeGrid(d.Plain, dump.TransposeSeed)); ferr == nil && flat["ver"] == strconv.Quote(d.Section0) {
+			flatCache[wire] = flat
+			return flat, nil
 		}
 		var seeds []int
 		if sd, _, derr := sensor.DeliveryFromPayload(wire); derr == nil {
@@ -103,8 +110,12 @@ func vendorFieldDiff(args []string) error {
 		var lastErr error
 		for _, seed := range seeds {
 			flat, ferr := sensor.FlattenGrid(sensor.InvTransposeGrid(d.Plain, seed))
-			if ferr == nil {
+			if ferr == nil && flat["ver"] == strconv.Quote(d.Section0) {
+				flatCache[wire] = flat
 				return flat, nil
+			}
+			if ferr == nil {
+				ferr = fmt.Errorf("decoded grid ver does not match the payload's section0")
 			}
 			lastErr = ferr
 		}

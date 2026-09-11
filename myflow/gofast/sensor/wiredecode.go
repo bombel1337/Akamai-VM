@@ -26,6 +26,12 @@ import (
 // this delivery's section0. That also rejects the smaller COLLISION seeds that plain valid-JSON
 // matching admits (RE_STATE S11cont3).
 func bruteTransposeSeedFor(plain, section0 string) (seed int, canon string, ok bool) {
+	return bruteTransposeSeedMatching(plain, section0, nil)
+}
+
+// An individual grid can admit collision seeds even after its ver and JSON are
+// checked. A session supplies additional grids with which to reject those seeds.
+func bruteTransposeSeedMatching(plain, section0 string, accept func(int) bool) (seed int, canon string, ok bool) {
 	zw := strings.Split(plain, ":")
 	n := len(zw)
 	if n < 2 {
@@ -59,7 +65,7 @@ func bruteTransposeSeedFor(plain, section0 string) (seed int, canon string, ok b
 			continue
 		}
 		c := invTranspose(plain, ":", s)
-		if json.Valid([]byte(c)) {
+		if json.Valid([]byte(c)) && (accept == nil || accept(s)) {
 			return s, c, true
 		}
 	}

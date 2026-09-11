@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -176,6 +177,58 @@ func DeliveryFromPayload(payload string) (ScriptData, string, error) {
 		return ScriptData{}, "", fmt.Errorf("delivery: transpose seed not found for section0 %s", r.Section0)
 	}
 	sd := ScriptData{Key: seed, Ver: r.Section0}
+	return deliveryFromCanonical(sd, canon)
+}
+
+// DeliveryFromPayloads recovers one key that decodes the whole recorded session.
+// A key that works on a short final payload may be a collision and must not be
+// used to encode a full sensor. Start with the largest token set and validate
+// every candidate against all the other payloads before accepting it.
+func DeliveryFromPayloads(payloads []string) (ScriptData, string, error) {
+	type sample struct{ plain, ver string }
+	var samples []sample
+	for i, payload := range payloads {
+		r := DecodeV3(payload)
+		if !r.OK {
+			return ScriptData{}, "", fmt.Errorf("delivery: post%d decode: %s", i, r.Reason)
+		}
+		if len(samples) > 0 && r.Section0 != samples[0].ver {
+			return ScriptData{}, "", fmt.Errorf("delivery: section0 changes at post%d", i)
+		}
+		samples = append(samples, sample{r.Plain, r.Section0})
+	}
+	if len(samples) == 0 {
+		return ScriptData{}, "", fmt.Errorf("delivery: no payloads")
+	}
+	sort.SliceStable(samples, func(i, j int) bool {
+		return strings.Count(samples[i].plain, ":") > strings.Count(samples[j].plain, ":")
+	})
+	valid := func(key int) bool {
+		for _, p := range samples {
+			g := invTranspose(p.plain, ":", key)
+			v, ok := GetGridField(g, "ver")
+			if !json.Valid([]byte(g)) || !ok || v != strconv.Quote(p.ver) {
+				return false
+			}
+		}
+		return true
+	}
+	key, _, ok := bruteTransposeSeedMatching(samples[0].plain, samples[0].ver, valid)
+	if !ok {
+		return ScriptData{}, "", fmt.Errorf("delivery: no key decodes all %d payloads", len(samples))
+	}
+	var lastErr error
+	for _, p := range samples {
+		sd, canon, err := deliveryFromCanonical(ScriptData{Key: key, Ver: p.ver}, invTranspose(p.plain, ":", key))
+		if err == nil {
+			return sd, canon, nil
+		}
+		lastErr = err
+	}
+	return ScriptData{}, "", fmt.Errorf("delivery: no complete constants in %d payloads: %w", len(samples), lastErr)
+}
+
+func deliveryFromCanonical(sd ScriptData, canon string) (ScriptData, string, error) {
 	perm, ok := dinPermFromCanonical(canon)
 	if !ok {
 		return ScriptData{}, canon, fmt.Errorf("delivery: din not readable")

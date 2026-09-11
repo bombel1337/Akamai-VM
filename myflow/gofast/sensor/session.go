@@ -72,6 +72,27 @@ func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, e
 		if serr != nil {
 			return "", "", serr
 		}
+		// LOGIN FLOW: the grid's clock starts when the SCRIPT starts, which is just before its first sensor.
+		// The vendor's post0 is 27 ms into its session on every capture — whatever happened before the
+		// script ran (page GET, and for us a cold delivery recovery of ~20 s) is not part of that age.
+		//
+		// Anchoring at the page GET / request receipt instead made an API post0 claim 21.7 s, and because
+		// the mouse trajectory is placed by session age, post2 then revealed all 100 capped rows at once
+		// (1.9 KB of mev against the vendor's 21 rows / 378 B). With the origin here, the API's own ~2 s
+		// pacing gives post1 ≈ 2 s and post2 ≈ 4 s — the vendor's shape (27 ms, 3.2 s, first movement ~3 s).
+		//
+		// GOFAST_ANCHOR=caller restores the caller's anchor, for harness runs that align sts to a vendor arm.
+		if IsLoginFlow(in.PageUrl, in.ScriptUrl) && os.Getenv("GOFAST_ANCHOR") != "caller" {
+			first := in.SendTimeMs
+			if first == 0 {
+				first = nowMsFn()
+			}
+			onLoad := int64(seed % 31)
+			if onLoad < 0 {
+				onLoad = -onLoad
+			}
+			anchor = first - (5 + onLoad) // 5-35 ms, stable per bm_sz
+		}
 		// device profile: use the caller's if given, else pick a RANDOM one — fixed for the whole session.
 		prof := in.Profile
 		if prof == "" {

@@ -312,7 +312,11 @@ func SolveChecks(raw string) (*CheckSolve, error) {
 	if err != nil {
 		return nil, err
 	}
-	tables, _, _ := ExtractNumberTablesFloat(src)
+	namedTables, _, _ := extractNamedNumberTablesFloat(src)
+	var tables [][]float64
+	for _, table := range namedTables {
+		tables = append(tables, table.values)
+	}
 
 	init, declOff, initAssumed, derr := findAccumulatorInit(src, acc)
 	if derr != nil {
@@ -363,22 +367,25 @@ func SolveChecks(raw string) (*CheckSolve, error) {
 			return o.Value, true
 		}
 		if o.TableRef {
-			// A table INDEX can exist in several of a delivery's tables with different values. Prefer a
-			// fractional hit (divisors are the only fractional operands), else the first integer found.
-			var fb float64
+			// Resolve the actual table identifier. The same index in an unrelated
+			// numeric table can name a different check's operand (observed: a
+			// division by jc[30] became 111 instead of 2).
+			var value float64
 			have := false
-			for _, tab := range tables {
+			for _, table := range namedTables {
+				if table.name != o.Table {
+					continue
+				}
+				tab := table.values
 				if o.Index < 0 || o.Index >= len(tab) || math.IsNaN(tab[o.Index]) {
 					continue
 				}
-				if tab[o.Index] != math.Trunc(tab[o.Index]) {
-					return tab[o.Index], true
+				if have && value != tab[o.Index] {
+					return 0, false
 				}
-				if !have {
-					fb, have = tab[o.Index], true
-				}
+				value, have = tab[o.Index], true
 			}
-			return fb, have
+			return value, have
 		}
 		return 0, false
 	}

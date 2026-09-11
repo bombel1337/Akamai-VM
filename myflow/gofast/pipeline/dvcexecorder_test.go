@@ -119,6 +119,24 @@ func TestNestedExecOrderMatchesRecordedDvc(t *testing.T) {
 		}
 		if !equalInts(got, want) {
 			t.Errorf("%-20s nestedExecOrder = %v, true order from the recorded dvc = %v", name, got, want)
+			for index, check := range s.Nested {
+				role, evidence, classified := classifyCheckRole(s.Src, check.Pos)
+				t.Logf("  nested%d arms=%v role=%d classified=%t: %s", index, check.Arms, role, classified, evidence)
+				if evidence.Owner == "" {
+					continue
+				}
+				for at := 0; at < len(s.Src); {
+					pos := indexFrom(s.Src, evidence.Owner, at)
+					if pos < 0 {
+						break
+					}
+					at = pos + len(evidence.Owner)
+					if pos > 0 && isIdentByte(s.Src[pos-1]) || at < len(s.Src) && isIdentByte(s.Src[at]) {
+						continue
+					}
+					t.Logf("    at %d: %s", pos, strings.Join(strings.Fields(s.Src[max(0, pos-80):min(len(s.Src), at+100)]), " "))
+				}
+			}
 			continue
 		}
 		resolved++

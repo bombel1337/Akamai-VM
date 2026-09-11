@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -55,7 +58,113 @@ type warmSession struct {
 	// script is the exact body this session ran, or "" when wred could not hand it back. It is carried
 	// rather than re-fetched because akamai re-randomises the script per fetch, so a second fetch would
 	// be a DIFFERENT delivery than the one these payloads and constants belong to.
-	script string
+	script        string
+	scriptURL     string
+	clock         acceptVendorTiming
+	clockErr      error
+	warmStarted   time.Time
+	solveFinished time.Time
+	solveDuration time.Duration
+}
+
+// acceptVendorTiming keeps the sandbox's reported clock separate from Go's wall clock.
+// A large ssts is not evidence of a long real dwell if the sandbox advances virtual time.
+type acceptVendorTiming struct {
+	AnchorMs     int64   `json:"anchorMs"`
+	ElapsedMs    []int64 `json:"elapsedMs"` // -1 means that post had no readable ssts
+	MaxElapsedMs int64   `json:"maxElapsedMs"`
+}
+
+func vendorAcceptTiming(built []string, key int) (acceptVendorTiming, error) {
+	timing := acceptVendorTiming{MaxElapsedMs: -1}
+	for i, p := range built {
+		elapsed := int64(-1)
+		if d := sensor.DecodeV3(p); d.OK {
+			grid := sensor.InvTransposeGrid(d.Plain, key)
+			if !json.Valid([]byte(grid)) {
+				timing.ElapsedMs = append(timing.ElapsedMs, elapsed)
+				continue
+			}
+			if v, ok := sensor.GetGridField(grid, "ssts"); ok {
+				if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n >= 0 {
+					elapsed = n
+				}
+			}
+			if v, ok := sensor.GetGridField(grid, "sts"); ok {
+				n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+				if err != nil || n <= 0 {
+					return timing, fmt.Errorf("vendor post%d has invalid sts %q", i, v)
+				}
+				if timing.AnchorMs != 0 && timing.AnchorMs != n {
+					return timing, fmt.Errorf("vendor sts changes within the session: %d -> %d at post%d", timing.AnchorMs, n, i)
+				}
+				timing.AnchorMs = n
+			}
+		}
+		timing.ElapsedMs = append(timing.ElapsedMs, elapsed)
+		if elapsed > timing.MaxElapsedMs {
+			timing.MaxElapsedMs = elapsed
+		}
+	}
+	if timing.AnchorMs == 0 {
+		return timing, fmt.Errorf("vendor session has no readable sts; cannot establish its real anchor")
+	}
+	return timing, nil
+}
+
+func parseAcceptGap(s string) (time.Duration, error) {
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || n < 0 || n > int64(time.Duration(1<<63-1)/time.Millisecond) {
+		return 0, fmt.Errorf("--gap-ms: want a nonnegative integer number of milliseconds within time.Duration, got %q", s)
+	}
+	return time.Duration(n) * time.Millisecond, nil
+}
+
+type acceptPostTiming struct {
+	Index        int    `json:"postIndex"`
+	PreparedAtMs int64  `json:"preparedAtMs"` // generator clock for gofast; replay preparation for vendor
+	DispatchAtMs int64  `json:"dispatchAtMs"`
+	FinishedAtMs int64  `json:"finishedAtMs"`
+	HTTP         string `json:"http"`
+	Abck         string `json:"abckStatus"`
+}
+
+// Build only after the previous response and optional gap, immediately before dispatch.
+// Clock and sleep are injected so the ordering can be tested without a live session or waits.
+func dispatchAcceptPayloads(count int, gap time.Duration, build func(int, int64) (string, error), dispatch func(int, string, int64, int64) acceptPostTiming, now func() time.Time, sleep func(time.Duration)) ([]string, []acceptPostTiming, error) {
+	var sent []string
+	var timings []acceptPostTiming
+	for i := 0; i < count; i++ {
+		if i > 0 && gap > 0 {
+			sleep(gap)
+		}
+		generatedAt := now().UnixMilli()
+		p, err := build(i, generatedAt)
+		if err != nil {
+			return sent, timings, err
+		}
+		dispatchedAt := now().UnixMilli()
+		timings = append(timings, dispatch(i, p, generatedAt, dispatchedAt))
+		sent = append(sent, p)
+	}
+	return sent, timings, nil
+}
+
+func writeAcceptDump(path, arm string, repetition int, dump map[string]any) error {
+	body, err := json.MarshalIndent(dump, "", " ")
+	if err != nil {
+		return err
+	}
+	ext := filepath.Ext(path)
+	passPath := fmt.Sprintf("%s.%s-%d%s", strings.TrimSuffix(path, ext), arm, repetition, ext)
+	if err := os.WriteFile(passPath, body, 0644); err != nil {
+		return err
+	}
+	// Keep the existing final-file schema for vendor fielddiff, while retaining every arm/pass.
+	if arm == "gofast" {
+		return os.WriteFile(path, body, 0644)
+	}
+	return nil
 }
 
 // sessionScript returns the exact delivery body a wred session ran, or "" if it cannot be read.
@@ -134,10 +243,13 @@ func reportStaticVsTruth(script string, truth sensor.ScriptData) bool {
 // This POSTS. It mutates the session's cookies at the target.
 func vendorAccept(args []string) error {
 	page, ua, dumpPath, profile := "", "", "", ""
-	postsOverride := 0 // 0 = match the vendor script's own post count for this session
-	repeat := 1        // passes per arm, each in its own fresh session
-	mangle := ""       // "din" | "dvc": deliberately corrupt ONE delivery constant to test if it is enforced
+	postsOverride := 0    // 0 = match the vendor script's own post count for this session
+	repeat := 1           // passes per arm, each in its own fresh session
+	mangle := ""          // "din" | "dvc": deliberately corrupt ONE delivery constant to test if it is enforced
 	constants := "vendor" // "vendor" | "static": where the gofast arm's delivery constants come from
+	clockMode := "real"   // legacy is an explicit reproduction of the old fabricated timestamps
+	apiURL := ""          // optional real HTTP /sensor endpoint for the gofast arm
+	var gap time.Duration // gofast only; the vendor control keeps its original replay behavior
 	arms := map[string]bool{"vendor": true, "gofast": true, "control": true}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -180,6 +292,35 @@ func vendorAccept(args []string) error {
 			postsOverride, _ = strconv.Atoi(strings.TrimSpace(args[i]))
 			if postsOverride < 1 {
 				return fmt.Errorf("--posts: want >= 1, got %q", args[i])
+			}
+		case "--gap-ms":
+			i++
+			if i >= len(args) {
+				return fmt.Errorf("--gap-ms needs a nonnegative millisecond count")
+			}
+			var err error
+			gap, err = parseAcceptGap(args[i])
+			if err != nil {
+				return err
+			}
+		case "--api-url":
+			i++
+			if i >= len(args) {
+				return fmt.Errorf("--api-url needs an HTTP /sensor endpoint")
+			}
+			apiURL = args[i]
+			parsed, err := url.Parse(apiURL)
+			if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+				return fmt.Errorf("--api-url needs an HTTP(S) /sensor endpoint")
+			}
+		case "--clock":
+			i++
+			if i >= len(args) {
+				return fmt.Errorf("--clock needs real|legacy")
+			}
+			clockMode = strings.TrimSpace(args[i])
+			if clockMode != "real" && clockMode != "legacy" {
+				return fmt.Errorf("--clock: want real|legacy, got %q", args[i])
 			}
 		case "--constants":
 			// Where the gofast arm gets din/dvc/key/ver. "vendor" (default) recovers them from the vendor's
@@ -225,7 +366,10 @@ func vendorAccept(args []string) error {
 		}
 	}
 	if page == "" {
-		return fmt.Errorf("usage: gofast vendor accept --page <url> [--only vendor,gofast,control] [--posts N] [--repeat N] [--constants vendor|static] [--mangle din|dvc] [--dump path] [--sandbox-profile <id>]")
+		return fmt.Errorf("usage: gofast vendor accept --page <url> [--only vendor,gofast,control] [--posts N] [--repeat N] [--gap-ms N (gofast only)] [--clock real|legacy] [--api-url <HTTP /sensor endpoint>] [--constants vendor|static] [--mangle din|dvc] [--dump path] [--sandbox-profile <id>]")
+	}
+	if apiURL != "" && (clockMode != "real" || constants != "vendor" || mangle != "") {
+		return fmt.Errorf("--api-url uses the API's real clock and delivery recovery; incompatible with --clock legacy, --constants static, or --mangle")
 	}
 
 	w, err := sensor.OpenWred()
@@ -233,6 +377,10 @@ func vendorAccept(args []string) error {
 		return err
 	}
 	defer w.Close()
+	fmt.Fprintf(os.Stderr, "accept timing: gofast clock=%s gap-ms=%d; vendor payloads replay unchanged without added gaps\n", clockMode, gap.Milliseconds())
+	if apiURL != "" {
+		fmt.Fprintf(os.Stderr, "accept gofast via HTTP API: %s (API recovers its own constants)\n", apiURL)
+	}
 
 	// Deliveries already cross-checked against the static extractor, keyed by section0. warm() runs per
 	// arm per pass and usually lands on the same delivery, and the check is worth running once per
@@ -244,6 +392,7 @@ func vendorAccept(args []string) error {
 	// a session and reported gofast and a deliberately corrupted payload both "clearing", purely because
 	// the vendor arm had already cleared the cookie.
 	warm := func() (ws warmSession, err error) {
+		warmStarted := time.Now()
 		var session, endpoint string
 		var built []string
 		var sd sensor.ScriptData
@@ -265,7 +414,9 @@ func vendorAccept(args []string) error {
 		if err != nil {
 			return ws, fmt.Errorf("open: %w (%s)", err, w.Stderr(8))
 		}
+		solveStarted := time.Now()
 		raw, serr := w.Call("solve", map[string]any{"url": page, "rounds": 3, "post": false}, session, 5*time.Minute)
+		solveFinished := time.Now()
 		if serr != nil {
 			return ws, fmt.Errorf("solve: %w (%s)", serr, w.Stderr(12))
 		}
@@ -291,6 +442,7 @@ func vendorAccept(args []string) error {
 			return ws, err
 		}
 		endpoint = reply.Endpoint
+		vendorClock, clockErr := vendorAcceptTiming(built, sd.Key)
 		// FREE GROUND TRUTH. `sd` above is recovered from the vendor's own payload, so it is this
 		// delivery's constants BY CONSTRUCTION — which makes it the oracle the static extractor has to
 		// agree with. Scoring it here costs one script fetch and one extraction per delivery, and turns
@@ -304,18 +456,24 @@ func vendorAccept(args []string) error {
 		// The script is fetched once and carried on the result: a --constants static arm needs the body
 		// THIS session ran, and akamai re-randomises the script per fetch, so a second fetch would be a
 		// different delivery than these payloads belong to.
-		script, _ := sessionScript(w, session)
+		script, scriptURL := sessionScript(w, session)
 		if script != "" && !staticChecked[sd.Ver] {
 			staticChecked[sd.Ver] = true
 			reportStaticVsTruth(script, sd)
 		}
 		return warmSession{
-			session:    session,
-			endpoint:   endpoint,
-			built:      built,
-			sd:         sd,
-			cipherSeed: firstNumericToken(jarCookie(w, session, "bm_sz")),
-			script:     script,
+			session:       session,
+			endpoint:      endpoint,
+			built:         built,
+			sd:            sd,
+			cipherSeed:    firstNumericToken(jarCookie(w, session, "bm_sz")),
+			script:        script,
+			scriptURL:     scriptURL,
+			clock:         vendorClock,
+			clockErr:      clockErr,
+			warmStarted:   warmStarted,
+			solveFinished: solveFinished,
+			solveDuration: solveFinished.Sub(solveStarted),
 		}, nil
 	}
 
@@ -324,12 +482,16 @@ func vendorAccept(args []string) error {
 	// of them cannot be read as repeated measurements of one thing.
 	firstDelivery := ""
 	deliveryChanged := false
-	postArm := func(name, session, endpoint string, payloads []string) {
+	postArm := func(name, session, endpoint string, count int, build func(int, int64) (string, error)) ([]string, []acceptPostTiming, string, error) {
 		fmt.Fprintf(os.Stderr, "--- arm %q: posting %d payload(s) into a FRESH session (baseline ~%s~)\n",
-			name, len(payloads), abckStatusOf(jarCookie(w, session, "_abck")))
-		reply := struct{ Endpoint string }{endpoint}
-		for i, p := range payloads {
-			res, perr := w.Call("post", map[string]any{"payload": p, "endpoint": reply.Endpoint}, session, 90*time.Second)
+			name, count, abckStatusOf(jarCookie(w, session, "_abck")))
+		armGap := time.Duration(0)
+		if name == "gofast" {
+			armGap = gap
+		}
+		var previousDispatch int64
+		payloads, timings, dispatchErr := dispatchAcceptPayloads(count, armGap, build, func(i int, p string, generatedAt, dispatchedAt int64) acceptPostTiming {
+			res, perr := w.Call("post", map[string]any{"payload": p, "endpoint": endpoint}, session, 90*time.Second)
 			status := "?"
 			if perr != nil {
 				status = "ERR " + perr.Error()
@@ -351,15 +513,24 @@ func vendorAccept(args []string) error {
 			}
 			abck := jarCookie(w, session, "_abck")
 			fmt.Fprintf(os.Stderr, "    post%d http=%-5s _abck=~%s~  len=%d\n", i, status, abckStatusOf(abck), len(p))
-		}
+			finishedAt := time.Now().UnixMilli()
+			actualGap := int64(0)
+			if previousDispatch != 0 {
+				actualGap = dispatchedAt - previousDispatch
+			}
+			previousDispatch = dispatchedAt
+			fmt.Fprintf(os.Stderr, "      go-clock prepared=%d dispatch=%d finished=%d build-ms=%d dispatch-gap-ms=%d\n",
+				generatedAt, dispatchedAt, finishedAt, dispatchedAt-generatedAt, actualGap)
+			return acceptPostTiming{i, generatedAt, dispatchedAt, finishedAt, status, abckStatusOf(abck)}
+		}, time.Now, time.Sleep)
 		final := abckStatusOf(jarCookie(w, session, "_abck"))
 		verdict := "did NOT clear"
 		if final == "0" {
 			verdict = "CLEARED"
 		}
 		fmt.Fprintf(os.Stderr, "    => arm %q: _abck ~%s~  %s\n\n", name, final, verdict)
-		_ = reply
 		results[name] = append(results[name], final)
+		return payloads, timings, final, dispatchErr
 	}
 
 	// Repeat each arm N times. gofast first cleared here on a single run, after ~20 consecutive failures
@@ -382,6 +553,21 @@ func vendorAccept(args []string) error {
 		session, endpoint, built, sd, cipherSeed := ws.session, ws.endpoint, ws.built, ws.sd, ws.cipherSeed
 		fmt.Fprintf(os.Stderr, "[%s] delivery section0=%s key=%d seed=%d, script built %d payloads\n",
 			name, sd.Ver, sd.Key, cipherSeed, len(built))
+		warmFinished := time.Now()
+		fmt.Fprintf(os.Stderr, "  go-clock warm-start=%d solve-finish=%d warm-finish=%d solve-wall-ms=%d warm-wall-ms=%d\n",
+			ws.warmStarted.UnixMilli(), ws.solveFinished.UnixMilli(), warmFinished.UnixMilli(), ws.solveDuration.Milliseconds(), warmFinished.Sub(ws.warmStarted).Milliseconds())
+		if ws.clockErr != nil {
+			fmt.Fprintf(os.Stderr, "  vendor-clock unavailable: %v\n", ws.clockErr)
+		} else {
+			fmt.Fprintf(os.Stderr, "  vendor-clock sts=%d ssts=%v max-ssts=%dms; Go age at solve-finish=%dms at warm-finish=%dms\n",
+				ws.clock.AnchorMs, ws.clock.ElapsedMs, ws.clock.MaxElapsedMs, ws.solveFinished.UnixMilli()-ws.clock.AnchorMs, warmFinished.UnixMilli()-ws.clock.AnchorMs)
+			for i, elapsed := range ws.clock.ElapsedMs {
+				if elapsed >= 0 && ws.clock.AnchorMs+elapsed > ws.solveFinished.UnixMilli()+1000 {
+					fmt.Fprintf(os.Stderr, "  CLOCK MISMATCH: vendor post%d sts+ssts is %dms after Go solve-finish; sandbox time may be virtual\n",
+						i, ws.clock.AnchorMs+elapsed-ws.solveFinished.UnixMilli())
+				}
+			}
+		}
 		// Akamai re-randomises the script per fetch, so a multi-pass run can silently straddle two
 		// DELIVERIES — different section0, key, and even dvc width. When that happens the passes are not
 		// repeats of each other and a split result says nothing about the thing under test. It is only
@@ -411,6 +597,9 @@ func vendorAccept(args []string) error {
 		}
 
 		var payloads []string
+		var buildPayload func(int, int64) (string, error)
+		postCount := 0
+		generatorAnchor := int64(0)
 		switch name {
 		case "vendor":
 			payloads = built
@@ -461,12 +650,44 @@ func vendorAccept(args []string) error {
 			if postsOverride > 0 {
 				n = postsOverride
 			}
-			anchor := time.Now().UnixMilli() - 12000
-			for post := 0; post < n; post++ {
-				rng := rand.New(rand.NewSource(anchor + int64(post)*7919))
-				payloads = append(payloads, sensor.GenerateLoginSensor(cipherSeed, armSD.Key, armSD, armSD.Ver,
-					page, endpoint, armUA, "en-US,en;q=0.9",
-					anchor+int64(post)*2500+1500, anchor, post, rng))
+			postCount = n
+			generatorAnchor = ws.clock.AnchorMs
+			if clockMode == "legacy" {
+				// Diagnostic only: reproduce the previous harness's synthetic anchor and post ages.
+				generatorAnchor = time.Now().UnixMilli() - 12000
+			} else if ws.clockErr != nil {
+				_, _ = w.Call("close", map[string]any{}, session, 20*time.Second)
+				return fmt.Errorf("accept gofast --clock real: %w", ws.clockErr)
+			}
+			fmt.Fprintf(os.Stderr, "  generator clock=%s anchor=%d (vendor sts=%d)\n", clockMode, generatorAnchor, ws.clock.AnchorMs)
+			buildPayload = func(post int, nowMs int64) (string, error) {
+				sendMs := nowMs
+				if clockMode == "legacy" {
+					sendMs = generatorAnchor + int64(post)*2500 + 1500
+				} else if nowMs < generatorAnchor {
+					return "", fmt.Errorf("accept real clock: vendor sts=%d is after Go now=%d; cannot claim a truthful session age", generatorAnchor, nowMs)
+				}
+				rng := rand.New(rand.NewSource(generatorAnchor + int64(post)*7919))
+				return sensor.GenerateLoginSensor(cipherSeed, armSD.Key, armSD, armSD.Ver,
+					page, endpoint, armUA, "en-US,en;q=0.9", sendMs, generatorAnchor, post, rng), nil
+			}
+			if apiURL != "" {
+				if ws.script == "" {
+					return fmt.Errorf("accept API: no delivery script available for the first request")
+				}
+				scriptURL := ws.scriptURL
+				if scriptURL == "" {
+					scriptURL = endpoint
+				}
+				if armUA == "" {
+					armUA = sensor.CanonicalLoginUA()
+				}
+				buildPayload = acceptAPIBuilder(apiURL, sensorRequest{
+					PageUrl: page, ScriptUrl: scriptURL, Script: ws.script,
+					UserAgent: armUA, AcceptLanguage: "en-US,en;q=0.9", AnchorMs: generatorAnchor,
+				}, func() (string, string) {
+					return jarCookie(w, session, "_abck"), jarCookie(w, session, "bm_sz")
+				}, &http.Client{Timeout: 6 * time.Minute})
 			}
 		case "control":
 			// the vendor's own last payload with its body corrupted: same prefix, same length class,
@@ -477,36 +698,66 @@ func vendorAccept(args []string) error {
 			}
 			payloads = []string{bad}
 		}
+		if buildPayload == nil {
+			postCount = len(payloads)
+			buildPayload = func(post int, _ int64) (string, error) { return payloads[post], nil }
+		}
+		dispatched, postTimings, final, dispatchErr := postArm(name, session, endpoint, postCount, buildPayload)
 		// Capture BOTH sides from the SAME warm, so a later diff compares like with like: same delivery,
 		// same session, same transport. Every earlier field diff in this project compared payloads from
 		// different sessions and deliveries, which muddied every conclusion drawn from it.
-		if dumpPath != "" && name == "gofast" {
+		if dumpPath != "" {
 			dump := map[string]any{
 				"note":     "vendor and gofast payloads from ONE accept run: same delivery, same session, same transport",
 				"section0": sd.Ver, "transposeSeed": sd.Key, "cipherSeed": cipherSeed,
-				"endpoint": endpoint,
-				"vendor":   built,
-				"gofast":   payloads,
-				"din":      sd.Din,
-				"dvc":      sd.Dvc,
+				"endpoint":          endpoint,
+				"vendor":            built,
+				"gofast":            []string{},
+				"din":               sd.Din,
+				"dvc":               sd.Dvc,
+				"arm":               name,
+				"repetition":        len(results[name]),
+				"dispatched":        dispatched,
+				"postTimings":       postTimings,
+				"abckStatus":        final,
+				"clock":             clockMode,
+				"apiURL":            apiURL,
+				"gofastGapMs":       gap.Milliseconds(),
+				"generatorAnchorMs": generatorAnchor,
+				"vendorTiming":      ws.clock,
+				"warmStartedAtMs":   ws.warmStarted.UnixMilli(),
+				"solveFinishedAtMs": ws.solveFinished.UnixMilli(),
+				"warmFinishedAtMs":  warmFinished.UnixMilli(),
+				"solveWallMs":       ws.solveDuration.Milliseconds(),
+				"warmWallMs":        warmFinished.Sub(ws.warmStarted).Milliseconds(),
+			}
+			if name == "gofast" {
+				dump["gofast"] = dispatched
+			}
+			if dispatchErr != nil {
+				dump["error"] = dispatchErr.Error()
+			}
+			if ws.clockErr != nil {
+				dump["vendorTimingError"] = ws.clockErr.Error()
 			}
 			// Save the delivery's SCRIPT too. Pairing a script with the din the same session really used is
 			// what made cold-start din testable (RE_STATE cont.82), and it is what every fixture in
 			// pipeline/*_test.go is. Best-effort: a delivery without it is still a usable payload dump.
-			if sc, scURL := sessionScript(w, session); sc != "" {
-				dump["script"] = sc
-				dump["scriptUrl"] = scURL
-				fmt.Fprintf(os.Stderr, "  captured delivery script (%d bytes)\n", len(sc))
+			if ws.script != "" {
+				dump["script"] = ws.script
+				dump["scriptUrl"] = ws.scriptURL
 			}
-			if body, jerr := json.MarshalIndent(dump, "", " "); jerr == nil {
-				if werr := os.WriteFile(dumpPath, body, 0644); werr == nil {
-					fmt.Fprintf(os.Stderr, "  dumped both arms -> %s\n", dumpPath)
-				}
+			if err := writeAcceptDump(dumpPath, name, len(results[name]), dump); err != nil {
+				fmt.Fprintf(os.Stderr, "  dump failed: %v\n", err)
+			} else {
+				fmt.Fprintf(os.Stderr, "  dumped dispatched %s pass %d (base path %s)\n", name, len(results[name]), dumpPath)
 			}
 		}
 
-		postArm(name, session, endpoint, payloads)
 		_, _ = w.Call("close", map[string]any{}, session, 20*time.Second)
+		if dispatchErr != nil {
+			return dispatchErr
+		}
 	}
 
 	fmt.Println("\n=== RESULTS (each arm in its own fresh session) ===")

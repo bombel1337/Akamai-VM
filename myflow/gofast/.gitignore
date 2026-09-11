@@ -15,3 +15,8 @@ jsrun/node_modules/
 # Anything worth keeping goes to captures/ under a name that says what it is.
 script.txt
 body.txt
+
+# sensor value-experiment artifacts (large, machine-specific)
+myflow/gofast/sensor-values-*
+myflow/gofast/gofast.exe
+myflow/gofast/jsrun/debug-api/

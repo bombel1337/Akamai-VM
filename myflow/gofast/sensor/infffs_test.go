@@ -24,8 +24,8 @@ func TestInfEqualsFfs(t *testing.T) {
 	const anchor = int64(1787155178871)
 
 	for _, mode := range []struct{ name, env string }{
-		{"default (both empty)", ""},
-		{"GOFAST_INF=ffs (both populated)", "ffs"},
+		{"default (both populated — the login-form page)", ""},
+		{"GOFAST_INF=empty (both empty — the bare page)", "empty"},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			if mode.env == "" {
@@ -54,11 +54,11 @@ func TestInfEqualsFfs(t *testing.T) {
 				}
 				// and the mode must actually have taken effect, or the test above passes vacuously
 				empty := inf == `""`
-				if mode.env == "" && !empty {
-					t.Errorf("post%d: default mode left inf/ffs populated (%.40s)", post, inf)
+				if mode.env == "" && empty {
+					t.Errorf("post%d: default mode left inf/ffs empty; the login-form page carries the stream", post)
 				}
-				if mode.env == "ffs" && empty && post > 0 {
-					t.Errorf("post%d: GOFAST_INF=ffs left inf/ffs empty", post)
+				if mode.env == "empty" && !empty {
+					t.Errorf("post%d: GOFAST_INF=empty left inf/ffs populated (%.40s)", post, inf)
 				}
 			}
 		})

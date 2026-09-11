@@ -243,10 +243,9 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// ~2.7s long. Claiming 142 mouse events before the page has settled is the strongest bot tell we were
 	// emitting. Constants below are read from that session; a longer session extrapolates linearly.
 	var (
-		mev   string
-		M     int
-		ssts  int
-		lastT int
+		mev  string
+		ssts int
+		rows []mouseRow // the mouse rows this post reveals — see mouse.go
 	)
 	// SESSION CLOCK. Keep these SMALL and matched to how fast the caller actually posts.
 	//
@@ -277,60 +276,26 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	if elapsed < 0 {
 		elapsed = 0
 	}
-	mevlPerMs, mcPerSec := sessionRates(anchorMs)
-	if postIdx <= 1 {
-		// NO interaction on the first TWO posts. The vendor's post 0 fires within a few ms of page load,
-		// and its first FULL post is still idle — mc=0, mev empty, tovl=93 — with real activity only from
-		// post 2. gofast started reporting mouse movement on post 1, i.e. before the vendor's own script
-		// has any to report.
-		mev, M = "", 0
-		ssts = elapsed
-		if postIdx == 0 && ssts < 5 {
-			// post 0 fires on load; the vendor's is 27ms, never 0. A caller whose first sensor request
-			// IS the session start would otherwise claim a zero-age session.
-			ssts = 5 + rng.Intn(24)
-		}
-	} else {
-		ssts = elapsed
-		mev, M, lastT = synthMevCursory(rng, ssts)
-		if M < 8 { // guard: cursory occasionally picks a degenerate trajectory
-			M = 20 + rng.Intn(5)
-			mev, lastT = synthMevCal(rng, M, ssts)
-		}
-		// Cap at the length the VENDOR session that cleared actually carried: 21-24 samples, not the ~100
-		// taken from hyper. Emitting 100 also forced mc (floored at the sample count) far above the 21-54
-		// the cleared session reported.
-		if M > 26 {
-			mev, M = truncateMev(mev, 21+rng.Intn(4))
-			lastT = lastMevT(mev)
-		}
-		// ssts must COVER the mouse stream — a stream that ends after the session did is impossible.
-		//
-		// This used to RAISE ssts to fit an overshooting stream. It cannot any more: ssts is now the real
-		// elapsed time, and inflating it to accommodate synthetic mouse data would put back exactly the
-		// contradiction this change removes. Trim the stream to the session instead — the events are ours
-		// to choose, the clock is not.
-		if lastT > ssts {
-			mev, M = truncateMevAt(mev, ssts)
-			lastT = lastMevT(mev)
-		}
+	ssts = elapsed
+	if postIdx == 0 && ssts < 5 {
+		// post 0 fires on load; the vendor's is 27ms, never 0. A caller whose first sensor request
+		// IS the session start would otherwise claim a zero-age session.
+		ssts = 5 + rng.Intn(24)
+	}
+	// NO interaction on the first TWO posts. The vendor's post 0 fires within a few ms of page load, and
+	// its first FULL post is still idle — mc=0, mev empty — with real activity only from post 2.
+	//
+	// From post 2 the post reveals the session's ONE mouse trajectory up to its own age (mouse.go). It
+	// replaces a fresh trajectory per post, which showed the server a different history on every request
+	// where the vendor's post3 repeats post2's rows byte-for-byte and extends them.
+	if postIdx >= 2 {
+		rows = mouseRowsUpTo(sessionMouseRows(anchorMs), ssts)
+		mev = formatMev(rows)
 	}
 
-	// mc = TOTAL mouse events, recalibrated to the VENDOR session that CLEARED: 0, 21, 24, 54 — an order
-	// of magnitude below what gofast was emitting (103/152/158/184, from RooLink's 100-138). A cleared
-	// sensor therefore does NOT need heavy mouse activity, and over-reporting it is its own tell.
-	//
-	// DERIVED from the clock, for the same reason ssts is. The cleared session's mc against its OWN ssts
-	// is 21/3337, 24/3714, 54/12943 — i.e. 6.29, 6.46 and 4.17 events per second. The count varies 2.6x
-	// across those posts; the RATE barely moves. mc is a hand moving at a human speed for however long the
-	// session has been alive, so it is that rate times the session's age, not a ramp over postIdx.
-	mc := 0
-	if postIdx >= 2 {
-		mc = int(mcPerSec * float64(ssts) / 1000)
-		if mc < M { // a total below its own sample is self-contradictory
-			mc = M + rng.Intn(4)
-		}
-	}
+	// mc = the row count. Every comparable vendor post has mc equal to its sampled rows (21/21, 24/24);
+	// the clock-rate model this replaces (S12 cont.6) could claim more events than the stream shows.
+	mc := len(rows)
 
 	// movement accumulators. These are CUMULATIVE SESSION totals, not per-post quantities: the cleared
 	// session goes 32 -> 230561 -> 244014, i.e. post 1 establishes the bulk and post 2 adds only ~13k
@@ -346,31 +311,14 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// as tovl (0.9-1.1x), not the 0.42 ratio that came from RooLink.
 	// mevl is the mouse-velocity accumulator. tovl is NOT derived from it here: it is a function of every
 	// velocity component and is computed once they are all known — see the derivation before it is written.
-	mevl, tstPct := 32, 100
+	//
+	// mevl is NOT a magnitude to model. It is exactly 32 + Σ(idx+type+t+x+y) over the rows (mouse.go) —
+	// exact on every comparable vendor post, fixture and live. The magnitudes that once looked like a
+	// movement rate were just ~20 row timestamps added up. Opens at 32 with no rows, like the idle posts.
+	mevl, tstPct := mevlOf(rows), 100
 	if postIdx >= 2 {
-		// The vendor's cleared posts carry mevl 1426240 / 1631287 / 3946617 against our 67720 / 178704 /
-		// 326852, and raising ours into that band made the clear strictly worse (Session 12) — for the
-		// same reason as ssts above: mevl is accumulated over the session's REAL duration, and a session
-		// that is four seconds old cannot have accumulated a minute's worth of movement. Scaling it up
-		// without the elapsed time to justify it just adds a second contradiction.
-		//
-		// So take the RATE from the fixture rather than the magnitude. Against its own ssts the cleared
-		// session accumulates 22.24, 23.18 and 35.39 units per ms — a 6.2x spread in mevl itself collapses
-		// to well under 2x once divided by the clock. mevl is that rate times the session's age, opening
-		// from the same 32 the vendor's idle posts carry.
-		//
-		// This DOES raise the fast path's magnitude, and deliberately so — the ssts fix above requires it.
-		// The old pair was 60-90k over a modelled ssts of ~1500ms, i.e. an implied 40-60 units/ms, ABOVE
-		// the vendor's band. Correcting ssts to the real ~6000ms while leaving mevl alone would have left
-		// 10-15/ms, just as far outside it on the other side. Only the two together are coherent: whatever
-		// the caller's pace, the session accumulates movement at a rate the fixture actually exhibits.
-		//
-		// So this is not the magnitude-copying that backfired in Session 12. That raised mevl toward the
-		// vendor's 1.4M while the session stayed four seconds old, adding a contradiction. Here the number
-		// only grows because the clock it is measured against grew.
-		mevl = 32 + int(mevlPerMs*float64(ssts))
-		// tst runs 0.9-1.1x tovl. Drawn HERE, next to the mevl draw it used to sit beside, so the rng
-		// stream keeps its order even though tst itself is computed further down.
+		// tst runs 0.9-1.1x tovl. Drawn HERE so the rng stream keeps its order even though tst itself is
+		// computed further down.
 		tstPct = 90 + rng.Intn(25)
 	}
 
@@ -434,16 +382,24 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// single request that no real browser can produce. Whatever the right value is, these two are it
 	// TWICE — so they are now assigned together and cannot drift apart again.
 	//
-	// The value follows today's live capture: both empty. GOFAST_INF=ffs still A/Bs the other reading
-	// (cont.32's clearing session had both POPULATED), but now sets both, so either mode is coherent.
+	// The VALUE is page-dependent, which is why the references disagreed. ffs is the page's form-field
+	// layout stream, so it exists when the page renders the login form:
+	//
+	//	bare /authenticate (2026-09-10 dump)      vendor inf = ffs = ""
+	//	full login URL     (2026-09-11 API run)   vendor inf = ffs = 0,-1,0,1,864,864,0;1,-1,0,0,2153,883,0;…
+	//
+	// The second is byte-identical to our canonical's baked stream with field 2 set to -1 — the canonical
+	// was captured on this very form. The app posts from the full login URL, so POPULATED is the default;
+	// an "empty" default (S12 cont.6) was right only for the bare page and was a regression for the real
+	// one. GOFAST_INF=empty selects the bare-page reading. Both modes keep inf === ffs.
 	//
 	// Layout width is read BEFORE the edit: ffsLayoutWidth derives the keyboard block's page width from
 	// ffs field 4, and reading it afterwards would silently fall back to a hardcoded default.
 	layoutW := ffsLayoutWidth(g)
 	if cur, ok := fieldValue(g, "ffs"); ok {
-		val := ""
-		if os.Getenv("GOFAST_INF") == "ffs" {
-			val = ffsSecondFieldToMinusOne(cur)
+		val := ffsSecondFieldToMinusOne(cur)
+		if os.Getenv("GOFAST_INF") == "empty" {
+			val = ""
 		}
 		g = replaceBetween(g, `"ffs":"`, `"`, val)
 		g = replaceBetween(g, `"inf":"`, `"`, val)
@@ -473,7 +429,7 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	g = strings.Replace(g, `"pte":0`, `"pte":`+strconv.Itoa(te), 1)
 	g = strings.Replace(g, `"dme":"0,192,-1,-1,-1,-1,-1,-1,-1,-1,-1;"`, `"dme":"0,`+strconv.Itoa(dmvl)+`,-1,-1,-1,-1,-1,-1,-1,-1,-1;"`, 1)
 	g = strings.Replace(g, `"doe":"0,192,-1,-1,-1;"`, `"doe":"0,`+strconv.Itoa(devl)+`,-1,-1,-1;"`, 1)
-	ajrVal := synthAjr(rng, postIdx, mc, ssts) // captured: dvc's phase-2 hash (w5) is this exact ajr string
+	ajrVal := synthAjr(rng, postIdx, rows) // captured: dvc's phase-2 hash (w5) is this exact ajr string
 	g = strings.Replace(g, `"ajr":"2026|384"`, `"ajr":"`+ajrVal+`"`, 1)
 	// ajt = "<a>,<postIdx>". Vendor's cleared session: 0,0 | 10,1 | 11,2 | 1,3 | 1,4. Second field is the
 	// post index; the first is 0 on the idle first post, ~10-11 on the next two, then 1. The old
@@ -934,7 +890,7 @@ func ajrHead(rng *rand.Rand, postIdx int) string {
 //
 // HONEST SCOPE: the SHAPE and the internal V/2, V/K and N-repeat relations are read directly off three
 // samples and are solid; what V actually measures is unknown, so its magnitude is modelled, not derived.
-func synthAjr(rng *rand.Rand, postIdx, mc, ssts int) string {
+func synthAjr(rng *rand.Rand, postIdx int, rows []mouseRow) string {
 	// Decomposed from the vendor session that CLEARED:
 	//
 	//	post V              K  N    tail
@@ -957,7 +913,9 @@ func synthAjr(rng *rand.Rand, postIdx, mc, ssts int) string {
 	// still unknown.
 	pairs := ajrHead(rng, postIdx)
 
-	if postIdx <= 1 {
+	// Idle whenever there is no mouse row to point at — both opening posts, and an active post that
+	// arrives before the session's first movement (a caller posting within ~1.5 s of page load).
+	if postIdx <= 1 || len(rows) == 0 {
 		// idle: N is -1, tail = [T0,1,col3,col4,col5]. Direct producer capture (wred solve, THIS delivery)
 		// plus the cleared fixture agree on the magnitudes:
 		//   [3,1,42,114,202] [2,1,31,103,213]  (fresh)   [4,1,37,212,288] [2,1,23,144,291]  (fixture)
@@ -966,28 +924,19 @@ func synthAjr(rng *rand.Rand, postIdx, mc, ssts int) string {
 		return pairs + fmt.Sprintf("|-1|%d,1,%d,%d,%d",
 			2+rng.Intn(3), 22+rng.Intn(22), 100+rng.Intn(120), 200+rng.Intn(95))
 	}
-	// active: tail = [N,1,COL3,COL4,COL5], with N repeated as tail[0].
+	// active: `N|<row N of this request's mev>`, verbatim.
 	//
-	// ★ N tracks mc from just below it. Fixture N/mc: 14/15, 21/24, 49/54; the fresh producer capture on
-	// this delivery gave N = 16,17,33 — well above the "single digit" I had assumed, and consistent with
-	// the mc-derived reading. So N = mc minus a few, not a fixed 3-9.
+	// The tail is not a set of magnitudes. On every comparable vendor post it is byte-identical to the
+	// mev row whose index it names — fixture 14,1,3241,325,103 and 21,1,3369,344,111; live 15,…/20,…
+	// (S12 cont.9). The "col3 tracks ssts / col4 ~325-515" readings that used to drive this were simply
+	// a mouse row's t, x and y. Drawing them independently produced a tail pointing at an index whose
+	// row said something else.
 	//
-	// ★ COL3 ≈ ssts (session ELAPSED TIME). Fixture col3 3241/3369/12581 tracks ssts 3337/3714/12943; the
-	// fresh capture's col3 ~70883/75066 matched its own inflated ssts. Keep col3 = ssts minus a few hundred.
-	//
-	// ★ COL4/COL5 magnitudes: fresh [344,111][340,109][372,107][514,92] AND fixture [325,103][344,111]
-	// [512,92] agree — col4 ~325-515, col5 ~92-111. My earlier 215-265 / 60-80 were both too low (from a
-	// mis-decoded fixture) and are corrected here.
-	n := mc - (1 + rng.Intn(4))
-	if n < 0 {
-		n = rng.Intn(4)
-	}
-	col3 := ssts - (80 + rng.Intn(320))
-	if col3 < 1 {
-		col3 = ssts
-	}
-	return pairs + fmt.Sprintf("|%d|%d,1,%d,%d,%d",
-		n, n, col3, 320+rng.Intn(200), 90+rng.Intn(22))
+	// WHICH row: the vendor's sit a little before the end (14 of 21, 21 of 24), so pick among the last
+	// few. That choice is modelled; the copy is exact.
+	back := 1 + rng.Intn(min(8, len(rows)))
+	r := rows[len(rows)-back]
+	return pairs + fmt.Sprintf("|%d|%s", r.idx, r.String())
 }
 
 // dvcAlphabet is the VM's device-token alphabet (decompiled from the login VM's _Xv function).
@@ -1304,28 +1253,6 @@ func omitTopLevelKeys(canon string, keys []string) string {
 		canon = canon[:start] + canon[end:]
 	}
 	return canon
-}
-
-// sessionRates draws the movement rates that mevl and mc accumulate at: units of mouse velocity per ms,
-// and mouse events per second.
-//
-// Both bands are MEASURED off the cleared vendor fixture's active posts, dividing each counter by that
-// post's own ssts rather than reading the counter directly (see TestVendorCounterRates):
-//
-//	mevl/ssts   22.24  23.18  35.39     per ms
-//	mc/ssts     6.29   6.46   4.17      per second
-//
-// Keyed on the session ANCHOR, not on the per-post rng, for a structural reason: mevl and mc are
-// cumulative session totals, so they must never decrease between posts. rate*ssts is monotone only while
-// the rate holds still — re-rolling it every post would let post 3 report less total movement than post
-// 2, which no accumulator can do. One draw per session also means two sessions still differ.
-//
-// Note the fixture's posts 4-7 are the SAME BYTES repeated (TestVendorLatePostsDiff), so the session is
-// five distinct posts and these three rate samples are all the independent evidence there is. The bands
-// are deliberately no wider than what those samples support.
-func sessionRates(anchorMs int64) (mevlPerMs, mcPerSec float64) {
-	r := rand.New(rand.NewSource(anchorMs))
-	return 22 + r.Float64()*13.5, 4.1 + r.Float64()*2.4
 }
 
 // truncateMev caps a mev stream at n entries, preserving each entry verbatim (the trailing ';' shape
