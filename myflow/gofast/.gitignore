@@ -17,6 +17,5 @@ script.txt
 body.txt
 
 # sensor value-experiment artifacts (large, machine-specific)
-myflow/gofast/sensor-values-*
-myflow/gofast/gofast.exe
-myflow/gofast/jsrun/debug-api/
+sensor-values-*
+jsrun/debug-api/
