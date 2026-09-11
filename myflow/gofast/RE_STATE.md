@@ -9986,3 +9986,32 @@ cleared. With the canonical correct, a group that now rescues the clear is the r
 much higher signal.
 
 Full suite green. Old canonical kept at scratchpad/login_canonical.OLD.json (and in git history).
+
+#### Session 12 cont.18 — ★ CONTROLLED BISECT: the fault set is `counters` + `ajr` ★
+
+With the canonical re-baselined (cont.17) the reverse bisect finally discriminates. First sweep
+(repeat 2, NO negative control) reported 8 groups "fixing" the clear — the exact drift signature
+gridfield.go warns about. Three follow-up accept runs refuted it: 3 posts (0/3), 3 posts with 25s gaps
+(0/3), 6 posts (0/3), vendor 3/3 throughout. So the sweep was noise and the omitted `control` arm was
+my error.
+
+Re-ran with `control` interleaved and repeat 3:
+
+    vendorbase  ~0,0,0~     positive control OK
+    control     ~-1,-1,-1~  NEGATIVE control OK — corrupted payloads fail, the endpoint discriminates
+    counters    ~0,0,0~     FIXES THE CLEAR
+    mouse       ~-1,-1,-1~  does NOT fix (the earlier "mouse fixes" was drift)
+    ajr         ~0,0,0~     FIXES THE CLEAR
+
+**Fault set = counters {mc,mevl,tovl,tst,ssts,delt,fct} + ajr {ajr,ajt}.** This independently
+reconfirms the pre-canonical Session 12 finding, now on a correct canonical and with both controls.
+
+Note `mouse` (mev) is CLEAN: the stream itself is accepted, so the cumulative-trajectory work is right.
+What is wrong are the COUNTERS derived from it and the ajr pair. Also note --dvc-sync re-derives dvc in
+every arm, and `mouse` still failed, so dvc's algorithm is not the sole fault.
+
+Separate real defect found in the 6-post run: our posts 3-5 are byte-identical in size (~5358) because
+the mouse stream caps at 24 rows and nothing else evolves — a frozen session is its own replay tell. The
+vendor's keep changing (5318/5396/6425/5042; the 6425 is its f3=16384 submit post).
+
+Field-level narrowing of ssts,delt,mevl,mc,tovl,tst,fct,ajr,ajt is running (fields.log).
