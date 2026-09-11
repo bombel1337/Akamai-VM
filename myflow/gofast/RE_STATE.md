@@ -10015,3 +10015,28 @@ the mouse stream caps at 24 rows and nothing else evolves — a frozen session i
 vendor's keep changing (5318/5396/6425/5042; the 6425 is its f3=16384 submit post).
 
 Field-level narrowing of ssts,delt,mevl,mc,tovl,tst,fct,ajr,ajt is running (fields.log).
+
+#### Session 12 cont.19 — field narrowing VOID: the channel died (vendorbase control failed)
+
+The ssts/delt/mevl/mc/tovl/tst/fct/ajr/ajt field sweep is VOID. Every interleaved `vendorbase` arm
+FAILED — akamai's own payloads stopped clearing — so no arm in that run tested anything. The tool
+flagged it correctly ("CONTROL VIOLATED ... verdicts near this are void").
+
+Cause is almost certainly IP reputation: this session posted on the order of 200+ sensor sessions to the
+live endpoint today. When the vendor arm cannot clear, the channel is the variable, not the payload.
+
+STANDING RESULT is still cont.18 (that run had vendorbase 3/3 AND corrupted-control 0/9):
+
+    fault set = counters {mc,mevl,tovl,tst,ssts,delt,fct} + ajr {ajr,ajt}
+    mouse (mev) is CLEAN
+
+**Operational rule this makes explicit:** interleave `control` AND `vendorbase` in every sweep and throw
+out any arm not bracketed by two passing controls. Also — stop live testing when vendorbase fails and let
+the IP rest; further runs in a bad window produce confident-looking nonsense (the cont.18 preamble sweep
+is the example).
+
+OFFLINE work available while the channel rests:
+  - narrow counters/ajr against the vendor fixture + harvest dumps rather than live (compare our values
+    field by field against the cleared references at comparable session ages);
+  - fix the frozen session: posts 3-5 are identical in size because mev caps at 24 rows and nothing else
+    evolves, while the vendor's posts keep changing and its post4 is the f3=16384 submit post.
