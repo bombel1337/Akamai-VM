@@ -9865,3 +9865,31 @@ then narrow. The device/UA block (din/sww/dsi — Mac-vs-Windows byte diffs) is 
 combination surface and the first subset to try, against the note that a Windows grid DID clear before.
 
 Uncommitted experiment artifacts `sensor-values-*.json/.log` (~30MB) and `gofast.exe` want a gitignore.
+
+#### Session 12 cont.14 — subset bisection: fault is in the DEVICE/STATIC half, behavioral half exonerated
+
+Subset bisection (carrier=ours, vendor values swapped INTO our failing payload, grid split in two):
+
+    behavioral half  counters+keyboard+mouse+ajr+streams+devmotion+perf+identity   ~-1,-1~  never clears
+    device/static    dsi+fwd+mstrest.pc+misc(fpt,wsl,s157,s158)+uaset(din,sww)+s1xx  ~-1,0~   FLAKY (cleared 1 of 2)
+    vendorbase controls  all ~0~
+
+So the mouse/counter/timing/ajr work (behavioral half) is NOT the blocker — swapping the vendor's
+behavioral values in does not rescue the clear. The fault is in the DEVICE/STATIC half, and it is flaky
+(right at the boundary), consistent with the device fingerprint.
+
+Offline value diff (our failing post2 vs vendor cleared post2) confirms the device-half differences are:
+uaset — din (she 1080/1107, ash 1040/1008 = screen dims), sww (s024 0/280, WebGL Mac/Windows) — plus the
+device-derived HASHES dsi.ico and fwd.ssh, fwd.fmz 1/2, mst.pc 2/0, fpt TZ -120/-180, s157/s158.
+
+Leading hypothesis: the device block and its derived hashes (dsi.ico, fwd.ssh) must describe ONE machine;
+our canonical may carry a device whose dependent hashes were captured elsewhere, or the per-session device
+substitution updates sww without recomputing the hashes. Prime suspects narrowed with a repeat-3 run:
+uaset alone / uaset+dsi+fwd / device-minus-uaset (devnarrow.log).
+
+CAVEAT (important): the harness posts OUR Windows grid through wred's MAC sandbox; the vendor's grid is
+native Mac, so it matches the sandbox by construction. All 5 gofast device profiles are Windows GPUs — no
+Mac profile exists. So the device-half fault MAY be a harness artifact (Windows grid vs Mac sandbox TLS/
+headers), not a real-deployment bug. RE_STATE line ~6458 already flags "a Windows grid cleared from this
+browser" as an assumption under suspicion. The clean real-deployment test is the user's own app (real
+Windows browser TLS + our Windows grid), or a Windows wred --sandbox-profile.
