@@ -30,11 +30,18 @@ func TestBrandsMatchSecChUaForChrome152(t *testing.T) {
 	if got := brandsHeader(g, "s047"); got != wantSecChUa152 {
 		t.Errorf("s047 renders to a header the client does not send:\n got  %s\n want %s", got, wantSecChUa152)
 	}
-	// s048 is the same low-entropy list; s065/s066 carry the full versions.
-	if got := brandsHeader(g, "s048"); got != wantSecChUa152 {
-		t.Errorf("s048 disagrees with s047:\n got  %s\n want %s", got, wantSecChUa152)
+	// s048/s062/s066 are the EVEN twins of these fields. The script generation captured in the current
+	// canonical no longer emits any even sww key (scriptgen.go), so they are checked only where a
+	// canonical still carries them — asserting on a field the script does not send would fail forever.
+	if _, ok := GetGridField(g, "s048"); ok {
+		if got := brandsHeader(g, "s048"); got != wantSecChUa152 {
+			t.Errorf("s048 disagrees with s047:\n got  %s\n want %s", got, wantSecChUa152)
+		}
 	}
 	for _, f := range []string{"s065", "s066"} {
+		if _, ok := GetGridField(g, f); !ok {
+			continue
+		}
 		got := brandsHeader(g, f)
 		if !strings.Contains(got, "152.0.7977.75") {
 			t.Errorf("%s does not carry the real Chrome 152 build: %s", f, got)
@@ -44,8 +51,13 @@ func TestBrandsMatchSecChUaForChrome152(t *testing.T) {
 		}
 	}
 	// uaFullVersion: a build that never shipped is the contradiction this exists to prevent.
-	if !strings.Contains(g, `"s061":"152.0.7977.75"`) || !strings.Contains(g, `"s062":"152.0.7977.75"`) {
-		t.Error("s061/s062 are not the real Chrome 152 build 152.0.7977.75")
+	for _, f := range []string{"s061", "s062"} {
+		if _, ok := GetGridField(g, f); !ok {
+			continue
+		}
+		if !strings.Contains(g, `"`+f+`":"152.0.7977.75"`) {
+			t.Errorf("%s is not the real Chrome 152 build 152.0.7977.75", f)
+		}
 	}
 	if strings.Contains(g, "152.0.7871.46") {
 		t.Error("the grid still contains 152.0.7871.46 — a build that never shipped")

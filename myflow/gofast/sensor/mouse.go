@@ -30,9 +30,13 @@ import (
 // mouseRow is one sampled move event: `idx,1,t,x,y`.
 type mouseRow struct{ idx, t, x, y int }
 
-// maxMouseRows caps the whole session's stream. The cleared vendor posts carried 21-24 rows; hyper's
-// cleared sensors carried ~100, which is the script's own sampling ceiling.
-const maxMouseRows = 100
+// maxMouseRows caps the whole session's stream.
+//
+// The cleared vendor session carries 21 rows at ssts=67507 and 24 at 67878 — the count does NOT keep
+// growing with the clock, because the script SAMPLES the pointer rather than logging every move. A 100
+// ceiling (hyper's figure) let a long session reveal five times the reference's stream: on a harness run
+// our active post came out 6734 bytes against the vendor's 5319, and the whole 1.4KB gap was mev.
+const maxMouseRows = 24
 
 // sessionMouseRows returns the session's full trajectory: bursts of movement between form fields,
 // separated by pauses (typing, reading). The first burst starts 1.5-3.0 s into the session — the

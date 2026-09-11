@@ -9944,3 +9944,45 @@ Delivery rotation is automatic (each warm solves the current script), so no 422s
 
 Wrote BRIDGE_API.md with the integration guide. This is the recommended product path; `gofast serve`
 (offline generator) remains under investigation.
+
+#### Session 12 cont.17 — canonical RE-BASELINED from a clearing payload; substitutions made key-based
+
+Acted on the cont.15 finding that (our grid + vendor prefix) clears: replaced the August canonical with a
+grid harvested from a wred session that CLEARED on the live login URL (delivery 6f4hxyV4..., key 7582516,
+cleared at post2), and made the generator canonical-agnostic so a re-baseline is safe and repeatable.
+
+**Key-based substitution.** ~35 fields were rewritten by matching the canonical's BAKED VALUE
+(`"tovl":384`, `"dme":"0,192,…"`, tmplUA/tmplSts/tmplTid/tmplVer/tmplHal/tmplFfl). Every one silently
+no-ops the moment the canonical changes — the sensor would keep the reference machine's values and read
+as a replay. All converted to `SetGridField` by KEY (verified: all 46 keys unique in the canonical).
+Also made canonical-agnostic:
+  - `applyLoginLocale` no longer assumes pl-PL and bails on it; it sets nal/s031/s032/s033/s034 by key
+    where present (the new canonical is en-US; s032/s034/s026 no longer exist at all).
+  - `akamaiDateLike` re-renders sww.s025 in the ZONE the canonical's own Date string carries (new one is
+    Europe/Tallinn) instead of hardcoding Poland's +0200. Writing a Polish date into a Tallinn grid would
+    have been a fresh self-contradiction, with sww.s029 stating the timezone a second time.
+  - `firstPostOmits` += the nine s1xx keys: the canonical now carries them and the vendor's REDUCED post0
+    does not (39 keys; ours was 48).
+  - uach_test only asserts the even UA-CH twins (s048/s062/s066) where they exist — the current script
+    emits no even sww key.
+
+**maxMouseRows 100 -> 24.** The cleared session carries 21 rows at ssts=67507 and 24 at 67878: the count
+does NOT grow with the clock, the script samples. The 100 ceiling (hyper's) let a long session emit five
+times the reference stream — a harness post2 of 6734 bytes against the vendor's 5319, the whole 1.4KB gap
+being mev.
+
+**LIVE RESULT: still does not clear.**
+
+    vendor ~0,0,0~   gofast ~-1,-1,-1~
+    sizes   ours 2774 / 4911 / 5380   vendor 2766 / 4899 / 5301   (post1 was byte-identical at 4919 pre-cap)
+
+So a vendor-derived canonical is necessary-looking but NOT sufficient. That is informative: the static
+device/environment half is now correct by construction, which means the remaining fault is in the ~35
+fields the generator SYNTHESIZES per post (counters, mev, ajr, kev/tcd, perf, dvc), not in the template.
+
+**NEXT — the reverse bisect is now worth re-running.** The cont.13 run (`--carrier ours`) was polluted:
+every static field was ALSO wrong, so no single synthesized group could rescue it and only `everything`
+cleared. With the canonical correct, a group that now rescues the clear is the real culprit. Same command,
+much higher signal.
+
+Full suite green. Old canonical kept at scratchpad/login_canonical.OLD.json (and in git history).

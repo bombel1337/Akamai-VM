@@ -81,6 +81,34 @@ func akamaiDate(ms int64) string {
 	return t.Format("Mon Jan 02 2006 15:04:05") + " GMT+0200 (czas środkowoeuropejski letni)"
 }
 
+// akamaiDateLike re-renders `ms` in the ZONE the canonical's own Date string carries, keeping its offset
+// and its zone name and replacing only the date and time.
+//
+// Date.toString() reports the device's timezone, and the grid states that timezone again in sww.s029.
+// Writing a Poland-formatted date into a canonical captured in Europe/Tallinn would make one request
+// claim two timezones — the same class of self-contradiction as the UA/UA-CH mismatch. Deriving the zone
+// from the template means a re-baseline onto any machine stays coherent with no tzdata dependency.
+//
+// Falls back to akamaiDate when the template is not a Date.toString() we recognise.
+func akamaiDateLike(template string, ms int64) string {
+	m := dateZoneRe.FindStringSubmatch(template)
+	if m == nil {
+		return akamaiDate(ms)
+	}
+	sign := 1
+	if m[1] == "-" {
+		sign = -1
+	}
+	hh, _ := strconv.Atoi(m[2])
+	mm, _ := strconv.Atoi(m[3])
+	offset := sign * (hh*3600 + mm*60)
+	t := time.UnixMilli(ms).In(time.FixedZone("", offset))
+	return t.Format("Mon Jan 02 2006 15:04:05") + " GMT" + m[1] + m[2] + m[3] + m[4]
+}
+
+// dateZoneRe matches the trailing " GMT+0200 (zone name)" of a Date.toString().
+var dateZoneRe = regexp.MustCompile(`GMT([+-])(\d{2})(\d{2})(.*)$`)
+
 // replaceBetween replaces the text between the first `pre` and the following `suf`.
 func replaceBetween(s, pre, suf, val string) string {
 	i := strings.Index(s, pre)
@@ -191,15 +219,20 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		}
 	}
 
-	// per-session identity
+	// per-session identity.
+	//
+	// Addressed BY KEY, not by the canonical's baked value. Value-anchored replaces silently do nothing
+	// the moment the canonical is re-captured — every field below would keep the reference machine's
+	// value and the sensor would look like a replay of someone else's session. Keys survive a
+	// re-baseline; values do not. (Every key set here is unique in the canonical.)
 	if section0 != "" {
-		g = strings.Replace(g, tmplVer, section0, 1)
+		g = SetGridField(g, "ver", strconv.Quote(section0))
 	}
 	if pageURL != "" {
-		g = replaceBetween(g, `"pur":"`, `","pev":`, pageURL)
+		g = SetGridField(g, "pur", strconv.Quote(pageURL))
 	}
 	if seg := fflToken(scriptURL); seg != "" {
-		g = strings.Replace(g, `"ffl":"`+tmplFfl+`"`, `"ffl":"`+seg+`"`, 1)
+		g = SetGridField(g, "ffl", strconv.Quote(seg))
 	}
 	g = normalizeUAVersion(g, ua)           // full browser-version normalization (UA + tail + userAgentData brand versions)
 	g = applyLoginLocale(g, acceptLanguage) // locale: nal/s031/s032 + languages (s033/s034) match Accept-Language
@@ -208,16 +241,22 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// vendor's output, so it is derived once from sessRng / anchorMs and never from the per-post rng.
 	// tid: ONE uuid for the whole session. The vendor script repeats the same uuid on every post; the
 	// "fresh per post" reading came from RooLink's output, not the script's.
-	g = strings.Replace(g, `"tid":"`+tmplTid+`"`, `"tid":"`+sc.Tid+`"`, 1)
+	g = SetGridField(g, "tid", strconv.Quote(sc.Tid))
 	// sts is the SESSION epoch, EXACTLY constant: the vendor script emits the identical value on all 8
 	// posts of the fixture. (An earlier reading allowed ±250ms of jitter because RooLink's posts varied
 	// by 441ms — that was RooLink's synthesis, not the script.) din.hal == sts/2 exactly, so it follows.
 	// The device-clock Date strings (sww.s025/s026) are inside `sww`, which the vendor also holds
 	// constant for the session, so they render from the anchor rather than each post's send time.
 	stsMs := anchorMs
-	g = strings.Replace(g, `"sts":`+tmplSts, `"sts":`+strconv.FormatInt(stsMs, 10), 1)
-	g = strings.ReplaceAll(g, tmplDate, akamaiDate(anchorMs))
-	g = strings.Replace(g, `"hal":`+tmplHal, `"hal":`+halfEpoch(stsMs), 1)
+	g = SetGridField(g, "sts", strconv.FormatInt(stsMs, 10))
+	g = SetGridField(g, "hal", halfEpoch(stsMs))
+	// The device-clock Date strings live in sww (s025, and s026 on canonicals old enough to carry the
+	// even keys). Set both by key; a canonical without s026 simply has nothing to set.
+	for _, k := range []string{"s025", "s026"} {
+		if cur, ok := GetGridField(g, k); ok {
+			g = SetGridField(g, k, strconv.Quote(akamaiDateLike(strings.Trim(cur, `"`), anchorMs)))
+		}
+	}
 
 	// ---- BEHAVIORAL BLOCK — fresh per POST, calibrated to hyper's WORKING same-session sensors (sensor/hyper.json).
 	// Every field evolves per POST and stays internally CONSISTENT (the checks hyper passes): mc==#mev, tovl≈mevl,
@@ -342,7 +381,7 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	fct := 1 // cleared: fct == 1 on ALL posts (gofast emitted 61-116)
 
 	if mev != "" {
-		g = strings.Replace(g, `"mev":""`, `"mev":"`+mev+`"`, 1)
+		g = SetGridField(g, "mev", strconv.Quote(mev))
 	}
 	// ffs / vev / inf, from the vendor's own output:
 	//   ffs — PRESENT and per-post from post 1 (~178 chars). Not empty.
@@ -423,14 +462,14 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		g = replaceBetween(g, `"tcd":`, `,"`, kb.Tcd)
 		kc, kevl, te = kb.Kc, kb.Kevl, kb.Te
 	}
-	g = strings.Replace(g, `"kc":0`, `"kc":`+strconv.Itoa(kc), 1)
-	g = strings.Replace(g, `"kevl":1`, `"kevl":`+strconv.Itoa(kevl), 1)
-	g = strings.Replace(g, `"te":0`, `"te":`+strconv.Itoa(te), 1)
-	g = strings.Replace(g, `"pte":0`, `"pte":`+strconv.Itoa(te), 1)
-	g = strings.Replace(g, `"dme":"0,192,-1,-1,-1,-1,-1,-1,-1,-1,-1;"`, `"dme":"0,`+strconv.Itoa(dmvl)+`,-1,-1,-1,-1,-1,-1,-1,-1,-1;"`, 1)
-	g = strings.Replace(g, `"doe":"0,192,-1,-1,-1;"`, `"doe":"0,`+strconv.Itoa(devl)+`,-1,-1,-1;"`, 1)
+	g = SetGridField(g, "kc", strconv.Itoa(kc))
+	g = SetGridField(g, "kevl", strconv.Itoa(kevl))
+	g = SetGridField(g, "te", strconv.Itoa(te))
+	g = SetGridField(g, "pte", strconv.Itoa(te))
+	g = SetGridField(g, "dme", strconv.Quote(fmt.Sprintf("0,%d,-1,-1,-1,-1,-1,-1,-1,-1,-1;", dmvl)))
+	g = SetGridField(g, "doe", strconv.Quote(fmt.Sprintf("0,%d,-1,-1,-1;", devl)))
 	ajrVal := synthAjr(rng, postIdx, rows) // captured: dvc's phase-2 hash (w5) is this exact ajr string
-	g = strings.Replace(g, `"ajr":"2026|384"`, `"ajr":"`+ajrVal+`"`, 1)
+	g = SetGridField(g, "ajr", strconv.Quote(ajrVal))
 	// ajt = "<a>,<postIdx>". Vendor's cleared session: 0,0 | 10,1 | 11,2 | 1,3 | 1,4. Second field is the
 	// post index; the first is 0 on the idle first post, ~10-11 on the next two, then 1. The old
 	// "rng(15),postIdx" scattered the first field over a range the vendor never uses.
@@ -441,11 +480,11 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	case 1, 2:
 		ajtA = 10 + rng.Intn(2)
 	}
-	g = strings.Replace(g, `"ajt":"10,2"`, `"ajt":"`+strconv.Itoa(ajtA)+`,`+strconv.Itoa(postIdx)+`"`, 1)
-	g = strings.Replace(g, `"mc":0`, `"mc":`+strconv.Itoa(mc), 1)
+	g = SetGridField(g, "ajt", strconv.Quote(fmt.Sprintf("%d,%d", ajtA, postIdx)))
+	g = SetGridField(g, "mc", strconv.Itoa(mc))
 	// ran = a fresh Math.random() each POST (hyper regenerates it: 0.388…/0.515…/0.919…). The template froze it,
 	// which is a replay tell (identical random across a session). Emit a new 12-digit 0.xxx per post.
-	g = strings.Replace(g, `"ran":"0.17541156687"`, `"ran":"0.`+strconv.Itoa(100000000000+rng.Intn(899999999999))+`"`, 1)
+	g = SetGridField(g, "ran", strconv.Quote("0."+strconv.Itoa(100000000000+rng.Intn(899999999999))))
 	// tovl is the TOTAL velocity, and it is not a free field: the server recomputes it from the very
 	// components this same grid posts.
 	//
@@ -463,14 +502,15 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// 572539 rather than staying at 77.
 	tovl := (kevl - 1) + (mevl - 32) + devl + dmvl // tevl and pevl hold their opening 32 / 0, contributing 0
 	tst := tovl * tstPct / 100
-	g = strings.Replace(g, `"mevl":32`, `"mevl":`+strconv.Itoa(mevl), 1)
-	g = strings.Replace(g, `"tovl":384`, `"tovl":`+strconv.Itoa(tovl), 1)
-	g = strings.Replace(g, `"tst":384`, `"tst":`+strconv.Itoa(tst), 1)
-	g = strings.Replace(g, `"dmvl":192`, `"dmvl":`+strconv.Itoa(dmvl), 1)
-	g = strings.Replace(g, `"devl":192`, `"devl":`+strconv.Itoa(devl), 1)
-	g = strings.Replace(g, `"ssts":23058`, `"ssts":`+strconv.Itoa(ssts), 1)
-	g = strings.Replace(g, `"delt":23057`, `"delt":`+strconv.Itoa(delt), 1)
-	g = strings.Replace(g, `"fct":1`, `"fct":`+strconv.Itoa(fct), 1)
+	for _, f := range []struct {
+		key string
+		val int
+	}{
+		{"mevl", mevl}, {"tovl", tovl}, {"tst", tst}, {"dmvl", dmvl},
+		{"devl", devl}, {"ssts", ssts}, {"delt", delt}, {"fct", fct},
+	} {
+		g = SetGridField(g, f.key, strconv.Itoa(f.val))
+	}
 	// dd2 / ww8: leave the canonical's captured values alone. They ARE session constants in the vendor's
 	// output (dd2=19118 on every post, ww8=3186 after the first) — the canonical's 19074/3179 are the
 	// same quantities from our own device. Forcing them to 0 was fitting RooLink, which zeroes them.
@@ -479,23 +519,31 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	if postIdx >= 2 {
 		pc = 2 + rng.Intn(3)
 	}
-	g = strings.Replace(g, `"pc":0`, `"pc":`+strconv.Itoa(pc), 1)
+	g = SetGridField(g, "pc", strconv.Itoa(pc))
 	// jsrf1/jsrf2 ranges narrowed to the cleared session's (jsrf1 56498-100119, jsrf2 52-96). The old
 	// bands (10k-99k, 15-98) reached well below anything observed and produced values like 13967/27.
-	g = strings.Replace(g, `"jsrf1":82841`, `"jsrf1":`+strconv.Itoa(50000+rng.Intn(50000)), 1)
-	g = strings.Replace(g, `"jsrf2":72`, `"jsrf2":`+strconv.Itoa(45+rng.Intn(55)), 1)
+	g = SetGridField(g, "jsrf1", strconv.Itoa(50000+rng.Intn(50000)))
+	g = SetGridField(g, "jsrf2", strconv.Itoa(45+rng.Intn(55)))
 	// per-session perf counters — FROZEN in the template but hyper varies them every post (ranges from hyper.json:
 	// s148/s150/s151/s153 are PER-SESSION perf figures, not per-post: the vendor emits one value for each
 	// on every post of the session. Drawn from sessRng so they vary between sessions and never within one.
-	g = strings.Replace(g, `"s148":"4588"`, `"s148":"`+strconv.Itoa(sc.S148)+`"`, 1)
-	g = strings.Replace(g, `"s150":"356"`, `"s150":"`+strconv.Itoa(sc.S150)+`"`, 1)
-	g = strings.Replace(g, `"s151":"5210"`, `"s151":"`+strconv.Itoa(sc.S151)+`"`, 1)
-	g = strings.Replace(g, `"s153":"729"`, `"s153":"`+strconv.Itoa(sc.S153)+`"`, 1)
+	for _, f := range []struct {
+		key string
+		val int
+	}{{"s148", sc.S148}, {"s150", sc.S150}, {"s151", sc.S151}, {"s153", sc.S153}} {
+		g = SetGridField(g, f.key, strconv.Quote(strconv.Itoa(f.val)))
+	}
 	// s127: the vendor emits "10.00" on every post — the canonical's value was right all along. The
 	// 3.49/3.34/3.95 that prompted randomising it is RooLink's, not the script's.
 	// wsl: heap figures, session-constant.
-	g = strings.Replace(g, `"wsl":"4395630592,43425484,33545940,`,
-		`"wsl":"4395630592,`+strconv.Itoa(sc.WslUsed)+`,`+strconv.Itoa(sc.WslTotal)+`,`, 1)
+	// wsl = "<heapLimit>,<used>,<total>,<rest…>". Rewrite fields 2 and 3 in place and keep the canonical's
+	// own limit and tail, instead of anchoring on the captured heap numbers.
+	if cur, ok := GetGridField(g, "wsl"); ok {
+		if f := strings.Split(strings.Trim(cur, `"`), ","); len(f) > 3 {
+			f[1], f[2] = strconv.Itoa(sc.WslUsed), strconv.Itoa(sc.WslTotal)
+			g = SetGridField(g, "wsl", strconv.Quote(strings.Join(f, ",")))
+		}
+	}
 	// dvc = "<prefix>,<n>,<perm>". The perm is per-delivery and ApplyScriptData has already rewritten it,
 	// so match on the FIELD rather than the canonical's baked literal — the old literal match silently
 	// stopped firing once the perm was substituted, freezing the prefix (caught by the conformance test).
@@ -555,15 +603,24 @@ func applyLoginLocale(g, acceptLanguage string) string {
 		return g
 	}
 	primary := primaryLocale(acceptLanguage)
-	if primary == "" || primary == "pl-PL" {
+	if primary == "" {
 		return g
 	}
+	// BY KEY, and with no assumption about what the canonical was captured in. This used to match the
+	// literal "pl-PL" and bail out when the caller asked for it — which meant a canonical captured on any
+	// other locale (the current one is en-US) kept ITS locale while the request advertised another, the
+	// exact header/grid contradiction this function exists to prevent.
 	arr := loginLangArray(acceptLanguage, primary)
-	g = strings.ReplaceAll(g, `"nal":"pl-PL"`, `"nal":"`+primary+`"`)
-	g = strings.ReplaceAll(g, `"s031":"pl-PL"`, `"s031":"`+primary+`"`)
-	g = strings.ReplaceAll(g, `"s032":"pl-PL"`, `"s032":"`+primary+`"`)
-	g = strings.ReplaceAll(g, `"s033":["pl-PL","pl","en-US","en"]`, `"s033":`+arr)
-	g = strings.ReplaceAll(g, `"s034":["pl-PL","pl","en-US","en"]`, `"s034":`+arr)
+	for _, k := range []string{"nal", "s031", "s032"} {
+		if _, ok := GetGridField(g, k); ok {
+			g = SetGridField(g, k, strconv.Quote(primary))
+		}
+	}
+	for _, k := range []string{"s033", "s034"} {
+		if _, ok := GetGridField(g, k); ok {
+			g = SetGridField(g, k, arr)
+		}
+	}
 	return g
 }
 
@@ -1194,6 +1251,9 @@ const emitSynthKeyboard = false
 var firstPostOmits = []string{
 	"dsi", "wsl", "hls", "s017", "s148", "s151", "s153",
 	"s003", "s002", "s150", "s157", "s158", "s127", "s162", "s163", "s173",
+	// The fields the current script added (scriptgen.go). The canonical now carries them, and the
+	// vendor's reduced opening post does NOT: its post0 is 39 keys, ours was 48 until these were listed.
+	"s166", "s170", "s171", "s172", "s177", "s180", "s181", "s183", "s184",
 }
 
 // omitTopLevelKeys removes the named top-level keys from a canonical grid, preserving the exact bytes
