@@ -9893,3 +9893,37 @@ Mac profile exists. So the device-half fault MAY be a harness artifact (Windows 
 headers), not a real-deployment bug. RE_STATE line ~6458 already flags "a Windows grid cleared from this
 browser" as an assumption under suspicion. The clean real-deployment test is the user's own app (real
 Windows browser TLS + our Windows grid), or a Windows wred --sandbox-profile.
+
+#### Session 12 cont.15 — transport-platform hypothesis REFUTED; fault is distributed grid content
+
+Added `--fingerprint` to vendor accept and a `TestWredResolvedFingerprint` probe. wred's `fingerprint`
+is a valid akamai open-config key; `info` echoes the resolved transport. Verified chrome_141:windows
+DOES change the JA3 (resolved fingerprint = "chrome_141:windows"), though the builtin profile keeps a
+Mac user_agent unless overridden.
+
+Ran `vendor accept --only vendor,gofast --posts 3 --repeat 3 --fingerprint chrome_141:windows`:
+
+    vendor ~0,0,0~   gofast ~-1,-1,-1~     (IDENTICAL to the no-fingerprint run; vendor lengths byte-for-byte same)
+
+Predictions of the transport-coherence theory:
+  - vendor Mac grid over Windows JA3 → should FAIL. It CLEARED 3/3.
+  - gofast Windows grid over Windows JA3 → should CLEAR. It FAILED 3/3.
+Neither held. **Transport platform is NOT the gate** — akamai accepts a Mac grid over a Windows JA3 here.
+The device-half "flaky clear" (cont.14) was channel noise, as the repeat-3 narrowing confirmed (all
+device subsets 0/3). The knob is kept (it works, useful later); the hypothesis is dead.
+
+STANDING PICTURE, distilled from every bisect this session:
+  - carrier=vendor: every group of OUR values (incl. everything, prefix) into the vendor grid → clears.
+  - carrier=ours: only `everything` (all vendor values) into our grid → clears; every proper subset fails.
+  - real gofast (our grid + our prefix) → fails; vendorbase (vendor grid + vendor prefix) → clears.
+So three of the four grid×prefix corners clear; only (our grid + OUR prefix) together fails. The fault is
+NOT localizable to any field group — it needs (nearly) the whole grid correct at once. That is the
+signature of a cumulative RISK SCORE (many small per-field penalties summing past a threshold), or an
+interaction between our grid and our prefix (meta/f3) that no single-side bisect arm ever combined.
+
+NEXT (untested corner): carrier=vendor with grid `everything` AND `prefix` applied in ONE arm — our grid
+plus our prefix on the vendor's session. If that alone fails while each half clears, the fault is the
+grid×prefix interaction (prime suspect: meta, whose field F is ~185 for us vs ~2181 for the vendor and
+may be derived from grid content). Needs a small bisect change to combine a grid union with the prefix
+override in one arm. Otherwise the fault is a broad score and the pragmatic path is to have `gofast serve`
+delegate generation to wred (which produces clearing payloads) rather than the stale canonical.

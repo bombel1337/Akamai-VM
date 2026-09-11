@@ -243,6 +243,7 @@ func reportStaticVsTruth(script string, truth sensor.ScriptData) bool {
 // This POSTS. It mutates the session's cookies at the target.
 func vendorAccept(args []string) error {
 	page, ua, dumpPath, profile := "", "", "", ""
+	fingerprint := "" // wred transport TLS fingerprint as profile[:platform], e.g. chrome_141:windows
 	postsOverride := 0    // 0 = match the vendor script's own post count for this session
 	repeat := 1           // passes per arm, each in its own fresh session
 	mangle := ""          // "din" | "dvc": deliberately corrupt ONE delivery constant to test if it is enforced
@@ -276,6 +277,16 @@ func vendorAccept(args []string) error {
 		case "--ua":
 			i++
 			ua = args[i]
+		case "--fingerprint":
+			// wred's transport TLS fingerprint. It DEFAULTS to the sandbox profile's UA — a Mac — so a
+			// gofast arm posts our Windows grid over a Mac JA3, which akamai cross-checks against the grid's
+			// claimed platform. Set this to a Windows client (e.g. chrome_141:windows) to make the transport
+			// match our Windows grid; format is profile[:platform] per wred's describe.json.
+			i++
+			if i >= len(args) {
+				return fmt.Errorf("--fingerprint needs a client, e.g. chrome_141:windows")
+			}
+			fingerprint = strings.TrimSpace(args[i])
 		case "--only":
 			i++
 			arms = map[string]bool{}
@@ -366,7 +377,7 @@ func vendorAccept(args []string) error {
 		}
 	}
 	if page == "" {
-		return fmt.Errorf("usage: gofast vendor accept --page <url> [--only vendor,gofast,control] [--posts N] [--repeat N] [--gap-ms N (gofast only)] [--clock real|legacy] [--api-url <HTTP /sensor endpoint>] [--constants vendor|static] [--mangle din|dvc] [--dump path] [--sandbox-profile <id>]")
+		return fmt.Errorf("usage: gofast vendor accept --page <url> [--only vendor,gofast,control] [--posts N] [--repeat N] [--gap-ms N (gofast only)] [--clock real|legacy] [--api-url <HTTP /sensor endpoint>] [--constants vendor|static] [--mangle din|dvc] [--dump path] [--sandbox-profile <id>] [--fingerprint chrome_141:windows]")
 	}
 	if apiURL != "" && (clockMode != "real" || constants != "vendor" || mangle != "") {
 		return fmt.Errorf("--api-url uses the API's real clock and delivery recovery; incompatible with --clock legacy, --constants static, or --mangle")
@@ -409,6 +420,9 @@ func vendorAccept(args []string) error {
 			// re-randomise the very thing the profile was named to pin. Naming a profile means wanting
 			// that machine.
 			cfg["random_machine"] = false
+		}
+		if fingerprint != "" {
+			cfg["fingerprint"] = fingerprint
 		}
 		session, err = w.Open("akamai", cfg)
 		if err != nil {
