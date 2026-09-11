@@ -9927,3 +9927,20 @@ grid×prefix interaction (prime suspect: meta, whose field F is ~185 for us vs ~
 may be derived from grid content). Needs a small bisect change to combine a grid union with the prefix
 override in one arm. Otherwise the fault is a broad score and the pragmatic path is to have `gofast serve`
 delegate generation to wred (which produces clearing payloads) rather than the stale canonical.
+
+#### Session 12 cont.16 — WORKING API confirmed: `gofast bridge` clears `_abck ~0~` end-to-end (re-verified)
+
+The user's goal is a working API now. The offline generator has a distributed grid-content fault
+(cont.13-15) not yet cracked, but `gofast bridge` (bridge.go, shipped Session 13 cont.8) already IS the
+working product and was RE-VERIFIED live on 2026-09-11 against the full login URL:
+
+    POST /warm {url}     -> cleared:true, _abck ...~0~...   (wred solves + posts the vendor's own sensor)
+    POST /request {...}  -> status 200, 53KB page body       (protected fetch through the cleared session)
+
+It warms a wred session (Akamai's own script clears it from this machine/IP) and relays the caller's
+requests through that jar+transport. A sensor cannot be handed to a foreign client (it is bound to its
+session's bm_sz/section0/jar/TLS), so the flow travels through the session: warm once, then /request.
+Delivery rotation is automatic (each warm solves the current script), so no 422s.
+
+Wrote BRIDGE_API.md with the integration guide. This is the recommended product path; `gofast serve`
+(offline generator) remains under investigation.
