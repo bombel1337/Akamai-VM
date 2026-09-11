@@ -151,6 +151,14 @@ func ExtractStatic(script string) ExtractedScriptData {
 		}
 		res.Notes = append(res.Notes, note)
 	default:
+		// Well-formedness only — a repeat or a letter outside the vocabulary means the token was misread.
+		// The LENGTH is not checked: a delivery uses the subset of checks it contains, and the cleared
+		// vendor fixture emits only ten letters. A short token that is genuinely a missed check cannot be
+		// told apart from a legitimately short one without the script or a reference sensor.
+		if err := validDvcPerm(dvc); err != nil {
+			res.Notes = append(res.Notes, "static: dvc rejected: "+err.Error())
+			break
+		}
 		res.Data.Dvc, res.Confidence.Dvc = dvc, true
 	}
 	return res
@@ -188,7 +196,7 @@ func (e ExtractedScriptData) Merge(other ScriptData) ExtractedScriptData {
 	if !e.Confidence.Din && len(other.Din) == dinFieldCount {
 		e.Data.Din, e.Confidence.Din = other.Din, true
 	}
-	if !e.Confidence.Dvc && other.Dvc != "" {
+	if !e.Confidence.Dvc && other.Dvc != "" && validDvcPerm(other.Dvc) == nil {
 		e.Data.Dvc, e.Confidence.Dvc = other.Dvc, true
 	}
 	return e

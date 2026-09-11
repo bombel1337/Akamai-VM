@@ -218,8 +218,40 @@ try {
   try { global.__procAccess = {}; global.process = new Proxy({}, { get(t, p) { const k = String(p); global.__procAccess[k] = (global.__procAccess[k] || 0) + 1; return undefined; }, has() { return false; } }); } catch (e) {}
   // VM DUMP HOOK: expose the VM instance via its byte-reader so we can dump the matched opcode table.
   // The byte-reader is `function(){return this[BYTES][this[PTR][K]++]}` — inject __VM capture into it.
-  SRC = SRC.replace(/return this\[([A-Za-z0-9_$]+)\]\[this\[([A-Za-z0-9_$]+)\]\[([A-Za-z0-9_$.]+)\]\+\+\]/,
-    'return (globalThis.__VM=this,this[$1][this[$2][$3]++])');
+  //
+  // OPT-IN (AKRUN_VM_DUMP=1), because it REWRITES THE SCRIPT and that is not free: akamai's per-family
+  // string decoders are seeded by a self-hash of the script source (RE_STATE: B() = 122783220 -
+  // murmur3(self_source, 875960)). Change one byte of SRC and every decoded string comes out wrong, so a
+  // decoded method name resolves to nothing and the script dies with `X[...] is not a function` before
+  // bmak is ever built — no telemetry, no V3SENSORS, no shuffle pairs. A debugging aid must not corrupt
+  // the run it is observing.
+  // _P, not `process` — the real process object was replaced by a logging Proxy a few lines above, so
+  // reading process.env here would always come back undefined.
+  if (_P.env.AKRUN_VM_DUMP === '1') {
+    SRC = SRC.replace(/return this\[([A-Za-z0-9_$]+)\]\[this\[([A-Za-z0-9_$]+)\]\[([A-Za-z0-9_$.]+)\]\+\+\]/,
+      'return (globalThis.__VM=this,this[$1][this[$2][$3]++])');
+  }
+  // SHA-256 TAP (AKRUN_SHA_TAP=1). The script carries its own SHA-256 — findable by the K table, which
+  // sits in the source as plain hex — as `var <fn>=function(<arg>){var <k>=[0x428a2f98,…]`. Tapping its
+  // ARGUMENT is how to learn what `ajr` hashes: that field is base64(sha256hex) of something the server
+  // can independently verify, and it matches no field in the grid (RE_STATE Session 12 cont.2).
+  //
+  // Same caveat as the VM dump above — this REWRITES THE SCRIPT, so it may break the source-hash-seeded
+  // decoders. Whether it does depends on which function's source the hash covers, which is why it is
+  // opt-in and why the caller must check evalErr/V3SENSORS before trusting a run made with it.
+  if (_P.env.AKRUN_SHA_TAP === '1') {
+    const before = SRC.length;
+    SRC = SRC.replace(/var ([A-Za-z0-9_$]+)=function\(([A-Za-z0-9_$]+)\)\{var ([A-Za-z0-9_$]+)=\[0x428a2f98,/,
+      'var $1=function($2){try{globalThis.__SHA&&globalThis.__SHA($2)}catch(e){};var $3=[0x428a2f98,');
+    _P.stderr.write('SHA TAP: ' + (SRC.length !== before ? 'installed' : 'PATTERN NOT FOUND') + '\n');
+    global.__SHAIN = [];
+    global.__SHA = v => {
+      try {
+        if (!global.__SHAIN.length) _P.stderr.write('SHA TAP: first call, arg type ' + typeof v + '\n');
+        global.__SHAIN.push(typeof v === 'string' ? v : JSON.stringify(v));
+      } catch (e) { _P.stderr.write('SHA TAP: capture threw ' + e.message + '\n'); }
+    };
+  }
   global.__SRC = SRC;
   (0, eval)(globalThis.__SRC);
 } catch (e) { evalErr = (e && e.stack) ? e.stack.split('\n').slice(0, 3).join(' | ') : String(e); }
@@ -324,6 +356,15 @@ try {
   // V3SENSORS (back-compat, seed extraction): dedup + LENGTH-sorted; order doesn't matter for the brute.
   const v3all = [...new Set(POSTS.map(extractSD).filter(s => typeof s === 'string' && s.indexOf('3;0;1;') === 0))].sort((a, b) => b.length - a.length);
   _P.stdout.write('V3SENSORS=' + JSON.stringify(v3all.slice(0, 6)) + '\n');
+  // SHA-256 preimages captured by the tap, newest last. Written to a file rather than stdout because
+  // there are thousands and they are long; the stdout line just says how many.
+  if (global.__SHAIN && global.__SHAIN.length) {
+    const p = require('path').join(__dirname, '_sha_inputs.json');
+    try {
+      require('fs').writeFileSync(p, JSON.stringify(global.__SHAIN));
+      _P.stdout.write('SHAINPUTS=' + global.__SHAIN.length + ' -> ' + p + '\n');
+    } catch (e) { _P.stdout.write('SHAINPUTS=' + global.__SHAIN.length + ' (write failed: ' + e.message + ')\n'); }
+  }
   // V3POSTS (generator): the real sensors in POST/TIME order (dedup preserving first occurrence), each with its
   // field3 state flag (the `3;0;1;<field3>;` token: 0 on page-load posts, 32768 on the clearing/submit post).
   const seen = new Set(), v3posts = [];

@@ -15,6 +15,10 @@
 //	gofast serve        # HTTP API: POST /sensor with an input.json body -> sensor_data string
 //	gofast checkstatic <capture.json>   # score the static din/dvc/key/ver against a delivery's real
 //	                    # constants, recovered from one real sensor body. No wred, no browser, no network.
+//	gofast validate --har <f> [--script <f>] [--ascii-fold]   # score a sensor's internal consistency
+//	                    # against akamai-v3.fxnatic.dev: 13 named checks over the decoded grid. An
+//	                    # ORACLE, not acceptance — it never talks to Akamai, and the session that
+//	                    # cleared scores 11/13. Use it to find generator bugs, not to predict a clear.
 //
 // See WORKFLOW.md for the full roadmap. Deobfuscation covers phase 2; generate/
 // selftest cover phases 5 & 7 (the cipher is solved; an *accepted* sensor still
@@ -80,6 +84,8 @@ func main() {
 		err = runParse(os.Args[2:])
 	case "checkstatic":
 		err = runCheckStatic(os.Args[2:])
+	case "validate":
+		err = runValidate(os.Args[2:])
 	case "vendor":
 		err = runVendor(os.Args[2:])
 	case "bridge":

@@ -36,6 +36,44 @@ type ScriptData struct {
 // dinFieldCount is the number of device fields in the din block.
 const dinFieldCount = 23
 
+// dvcLetters is the dvc operand VOCABULARY — the twelve letters pipeline.dvcLetterOf can emit, one per
+// operand in akamai's fixed check pairs.
+//
+// It is NOT a per-delivery requirement, and a token is not required to use all twelve. The cleared
+// vendor fixture (sensor/vendor/ — akamai's own script, _abck ~0~) carries `d+b+f+i+c+a+e+g+h+k+` on
+// every one of its eight posts: ten letters, no `j`, no `l`. A delivery uses the subset of checks it
+// contains, so the LENGTH carries no information about correctness and must not be validated.
+//
+// This is worth stating because the opposite looks compelling: 11 of the 15 deliveries in this repo's
+// cache carry 8-11 letters, and one produced a live dvc mismatch (`e+i+l+g+d+h+j+a+b+f+k+` against an
+// expected `c+e+i+l+g+d+h+j+a+b+f+k+`). That delivery really was missing a check — but the fix is to
+// extract every check the SCRIPT contains, which no length rule can police. Only the script, a reference
+// sensor, or the validator can settle it.
+const dvcLetters = "abcdefghijkl"
+
+// validDvcPerm reports whether a dvc token is well-formed: a repeat-free selection from the vocabulary.
+// It deliberately says nothing about length — see dvcLetters.
+func validDvcPerm(tok string) error {
+	seen := map[rune]bool{}
+	for _, r := range tok {
+		if r == '+' {
+			continue // only a delimiter
+		}
+		if !strings.ContainsRune(dvcLetters, r) {
+			return fmt.Errorf("scriptdata: dvc %q has unknown letter %q (vocabulary is %q)",
+				tok, string(r), dvcLetters)
+		}
+		if seen[r] {
+			return fmt.Errorf("scriptdata: dvc %q repeats %q (not a permutation)", tok, string(r))
+		}
+		seen[r] = true
+	}
+	if len(seen) == 0 {
+		return fmt.Errorf("scriptdata: dvc %q holds no letters", tok)
+	}
+	return nil
+}
+
 // dinBaseOrder is the delivery-INDEPENDENT base ordering of the 23 din device fields. A delivery's
 // ScriptData.Din permutes into it:
 //
@@ -75,6 +113,9 @@ func (s ScriptData) Valid() error {
 	}
 	if s.Dvc == "" {
 		return fmt.Errorf("scriptdata: dvc is empty")
+	}
+	if err := validDvcPerm(s.Dvc); err != nil {
+		return err
 	}
 	// The transpose seed is NOT bounded by the LCG's 23-bit mask. transpose() consumes the raw seed for
 	// the first extraction and only masks from the first advance() onward, so a seed above 2^23 is

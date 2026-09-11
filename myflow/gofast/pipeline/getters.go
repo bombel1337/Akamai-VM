@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"math"
+	"sort"
 
 	"github.com/t14raptor/go-fast/ast"
 	"github.com/t14raptor/go-fast/parser"
@@ -55,6 +56,39 @@ var checkPairs = [][2]float64{
 	{2, 1.81},
 	{1.67, 1.43},
 	{1.73, 2.11},
+}
+
+// operandOperator maps each check's PASS operand to the operator it is applied with.
+//
+// Measured across eight deliveries (operandop_test.go): all twelve operands appear, and NO operand is
+// ever seen with two different operators. Like checkPairs, this is a property of akamai's check design
+// rather than of any one delivery — only the operand's STORAGE varies.
+//
+// It exists so an unresolved check can be offered the operands that fit its operator instead of all
+// twelve, which keeps the candidate search small enough that an accidental Aq landing stays implausible.
+var operandOperator = map[float64]byte{
+	17: '+', 2222: '+',
+	555: '-', 999: '-',
+	111: '*', 123: '*', 333: '*', 5: '*', 77: '*',
+	2: '/', 1.67: '/', 1.73: '/',
+}
+
+// candidateOperands returns the PASS operands a check using op can carry, lowest first for determinism.
+//
+// This is the general form of the fractional-divisor fallback: a check whose arms are BOTH unresolvable
+// getter calls used to be dropped outright unless it was a division, and a dropped check corrupts both
+// constants — it is missing from dvc's letter trace and from the accumulator din is read off. Offering
+// the operator's operands and letting the Aq landing decide is the same self-verifying mechanism the
+// divisions already used, not a guess.
+func candidateOperands(op byte) []float64 {
+	var out []float64
+	for v, o := range operandOperator {
+		if o == op {
+			out = append(out, v)
+		}
+	}
+	sort.Float64s(out)
+	return out
 }
 
 // CorrectArms fixes a mis-resolved arm using its partner.

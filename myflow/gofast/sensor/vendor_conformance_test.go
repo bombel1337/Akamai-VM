@@ -203,9 +203,17 @@ func TestVendorShape(t *testing.T) {
 	if got, want := oursTop(ours[0]), len(firstGrid); got != want {
 		t.Errorf("our first post has %d top-level keys, vendor's reduced first post has %d", got, want)
 	}
+	// The fixture is August's script generation; the one being served now emits nine more top-level
+	// fields (scriptgen.go), so a full post is legitimately the fixture's count plus those. Still an
+	// exact equality — any other key appearing or going missing fails.
+	wantFull := len(fullGrid)
+	if os.Getenv("GOFAST_S1XX") != "off" {
+		wantFull += len(currentGenFields)
+	}
 	for i := 1; i < len(ours); i++ {
-		if got, want := oursTop(ours[i]), len(fullGrid); got != want {
-			t.Errorf("our post %d has %d top-level keys, vendor's full post has %d", i, got, want)
+		if got := oursTop(ours[i]); got != wantFull {
+			t.Errorf("our post %d has %d top-level keys, want %d (vendor fixture %d + %d added since)",
+				i, got, wantFull, len(fullGrid), wantFull-len(fullGrid))
 		}
 	}
 }

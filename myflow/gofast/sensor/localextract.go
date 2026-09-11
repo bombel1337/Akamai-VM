@@ -21,13 +21,20 @@ import (
 //	ver — CORRECT. akrun's sensors carry the delivery's real section0.
 //	key — CORRECT. Recovered from akamai's OWN shuffle pair (pre->post full-permutation match), the
 //	      same reliable path ExtractSeed uses. Content-independent, no reference sensor needed.
-//	din — WRONG (identity). akrun's canonical emits the din block in dinBaseOrder, i.e. unpermuted,
-//	      while a real browser (and RooLink) emits the delivery's permutation. The permuting step does
-//	      not run under the Node mock.
-//	dvc — NEARLY right: one character differs (observed `d+j+g+i^b+…` vs `d+j+g+i+b+…`). A genuine
-//	      content difference, not a decode artifact ('^' and '+' are 50 apart in the cipher alphabet).
+//	din — WRONG (identity). akrun's canonical emits the din block in dinBaseOrder, i.e. unpermuted
+//	      ([0 1 2 … 22]), while a real browser (and RooLink) emits the delivery's permutation. The
+//	      permuting step does not run under the Node mock. Re-measured 2026-09-09: still identity on
+//	      3 of 4 fixtures, so this remains unusable.
+//	dvc — CORRECT. Re-measured 2026-09-09 against four captures carrying their real constants
+//	      (akrundin_test.go): 4/4 byte-exact, ver and key likewise 4/4.
 //
-// So this extractor is authoritative for ver+key and NOT yet for din+dvc. ExtractedScriptData reports
+//	      It was previously recorded here as "nearly right: one character differs" (`d+j+g+i^b+…` vs
+//	      `d+j+g+i+b+…`). That was not a content difference — akrun REWROTE the script before eval for
+//	      its VM-dump hook, and akamai's per-family string decoders are seeded by a self-hash of the
+//	      source, so every decoded string came out subtly wrong. With the rewrite made opt-in
+//	      (AKRUN_VM_DUMP=1) the discrepancy is gone.
+//
+// So this extractor is authoritative for ver, key and dvc, and NOT for din. ExtractedScriptData reports
 // per-field confidence rather than silently returning values that look plausible but are wrong.
 
 // ExtractConfidence records, per field, whether the local extraction is trustworthy.
@@ -169,7 +176,15 @@ func ExtractScriptDataLocal(script, bmsz, ua, abck string) (ExtractedScriptData,
 	if v, ok := dvcPermFromCanonical(res.Canonical); ok {
 		norm := normalizeDvcPerm(v)
 		res.Data.Dvc = norm
-		res.Confidence.Dvc = norm != ""
+		// A REAL payload's dvc is ground truth for its delivery, whatever its length. Only reject a token
+		// that is malformed — repeated letters, or letters outside the vocabulary — which means we misread
+		// it rather than that the delivery is short.
+		if err := validDvcPerm(norm); err != nil {
+			res.Confidence.Dvc = false
+			res.Notes = append(res.Notes, "dvc read from the reference sensor is unusable: "+err.Error())
+		} else {
+			res.Confidence.Dvc = true
+		}
 		if norm != v {
 			res.Notes = append(res.Notes, fmt.Sprintf(
 				"dvc separator normalised: %q -> %q (same letter permutation; the Node mock emits a stray "+

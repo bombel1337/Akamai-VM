@@ -1,6 +1,8 @@
 package sensor
 
 import (
+	"encoding/base64"
+	"fmt"
 	"math/rand"
 	"strings"
 	"testing"
@@ -38,23 +40,41 @@ func TestAjrShapeAcrossSeeds(t *testing.T) {
 	}
 }
 
-// ajrViolates checks the vendor's invariants: "1,V,2,V/2,K,V/K|N|N,..." with exact divisions and
-// tail[0]==N. Returns "" when the shape is valid.
+// ajrViolates checks the vendor's invariants for `<head>|N|tail`. Returns "" when the shape is valid.
+//
+// Part 1 has TWO accepted forms, because the script changed. Current deliveries emit a per-post SHA-256
+// as base64 of its 64-char hex text; older ones emitted index/value pairs `1,V,2,V/2,K,V/K` with exact
+// divisions. Both are checked so the GOFAST_AJR=numeric escape hatch stays covered.
+//
+// Parts 2 and 3 did not change: N, then a tail whose first element repeats N when N >= 0.
 func ajrViolates(ajr, mc string) string {
 	parts := strings.Split(ajr, "|")
 	if len(parts) != 3 {
 		return "not 3 pipe-parts"
 	}
-	pf := strings.Split(parts[0], ",")
-	if len(pf) != 6 {
-		return "pairs not 6 fields"
-	}
-	V := atoiOr(pf[1], -1)
-	v2 := atoiOr(pf[3], -1)
-	K := atoiOr(pf[4], -1)
-	vk := atoiOr(pf[5], -1)
-	if K == 0 || V/2 != v2 || V/K != vk {
-		return "V/2 or V/K not exact"
+	if pf := strings.Split(parts[0], ","); len(pf) == 6 {
+		// legacy pair form
+		V := atoiOr(pf[1], -1)
+		v2 := atoiOr(pf[3], -1)
+		K := atoiOr(pf[4], -1)
+		vk := atoiOr(pf[5], -1)
+		if K == 0 || V/2 != v2 || V/K != vk {
+			return "V/2 or V/K not exact"
+		}
+	} else {
+		// current digest form: base64 of a 64-char lowercase hex string
+		raw, err := base64.StdEncoding.DecodeString(parts[0])
+		if err != nil {
+			return "head is neither 6 pair-fields nor base64"
+		}
+		if len(raw) != 64 {
+			return fmt.Sprintf("head decodes to %d chars, want a 64-char hex digest", len(raw))
+		}
+		for _, c := range string(raw) {
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return "head decodes to non-hex"
+			}
+		}
 	}
 	// tail[0] == N only when N >= 0. On idle posts N is -1 and the tail opens with a small count
 	// instead (vendor: "…|-1|4,1,37,…"), so the equality does not apply there.

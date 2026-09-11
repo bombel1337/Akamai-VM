@@ -147,16 +147,17 @@ func TestCalibration(t *testing.T) {
 		if ajrN != 3 {
 			t.Errorf("post%d ajr has %d fields, want 3", post, ajrN)
 		}
-		// vev / ffs / inf, MEASURED against a live session that cleared (`vendor accept --dump` +
-		// `vendor fielddiff --groups streams --all`, cont.32). That measurement overturns the previous
-		// reading recorded here: the vendor sends ffs on the OPENING post as well, and `inf` carries the
-		// byte-identical string on every post. inf == ffs, always, and neither is ever empty.
+		// inf and ffs are ONE value written into two fields — that is the part every reference agrees on,
+		// and it is what gets asserted here.
+		//
+		// The VALUE is what moved. cont.32 read a live clearing session with both populated and this test
+		// required ffs to be non-empty; a live dump on 2026-09-10 shows the vendor sending both EMPTY on
+		// every post of a session that cleared. Asserting either value pins the generator to one capture,
+		// so assert the invariant and let GOFAST_INF pick the reading (see TestInfEqualsFfs).
 		ffs, inf := fmt.Sprint(g["ffs"]), fmt.Sprint(g["inf"])
-		if ffs == "" {
-			t.Errorf("post%d ffs is empty; the vendor sends the layout stream on every post", post)
-		}
 		if inf != ffs {
-			t.Errorf("post%d inf != ffs\n  inf=%q\n  ffs=%q", post, trunc(inf, 60), trunc(ffs, 60))
+			t.Errorf("post%d inf and ffs disagree; the script writes one value into both\n  inf=%q\n  ffs=%q",
+				post, trunc(inf, 60), trunc(ffs, 60))
 		}
 		if post == 0 {
 			if vevN != 0 {

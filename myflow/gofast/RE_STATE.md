@@ -9513,3 +9513,274 @@ extraction sequential again.
 **Also settled:** `jsrun/_unresolved_script.js` — the delivery `serve` saved when a real request 422'd —
 is byte-identical to `probe8b.json`, which now resolves all four constants. The last live failure is
 covered by cont.136.
+
+### Session 12 — the clear localised by live bisect: `counters` + `ajr`, and `ajr` changed FORMAT
+
+The sensor cleared nothing for a whole session of grid-diffing. Four hypotheses (f3/meta shape, a dvc
+length rule, `inf`, UA-CH brand coherence) were each falsified — three by the stored vendor fixture, the
+fourth by a live run after the fix demonstrably reached the wire. The method was the problem: every one
+was "our grid differs from a cleared grid here, so that is the cause", and two sessions on two devices
+differ legitimately in dozens of places.
+
+`vendor bisect --carrier ours` settled it by measurement instead. Substituting the vendor's values into
+OUR failing grid, one group at a time:
+
+- all 14 grid groups individually: **none** rescue the clear
+- both halves (7+7): neither rescues
+- `f3`, `meta` (the plaintext prefix, excluded from the sweep by design): neither rescues
+- `everything`: **CLEARS** — so the fault is real, in the grid, and DISTRIBUTED
+- `vendorbase` control: vendor payloads clear `~0~` from the same browser and IP, so the negatives are
+  not a burnt channel
+
+Leave-one-out over `everything` then named the set exactly:
+
+    essential: counters, ajr, identity        innocent: keyboard mouse streams devmotion perf device sww
+    counters+ajr+identity  -> CLEARED         (11 fields of ~120)
+    counters+ajr --dvc-sync -> CLEARED        (8 fields; dvc re-derived by OUR code on 6/6 posts)
+
+**`identity` was never independently wrong.** `synthDvcPrefix` hashes tovl/delt/ajr/ajt, so `dvc` inherits
+any error in the other two — which is exactly why no single group could rescue anything, and why four
+rounds of inspection found nothing. Our dvc port is correct: the server accepted a prefix we computed.
+`tid`/`ran` are innocent.
+
+**The remaining defect is eight fields: `mc mevl tovl tst ssts delt ajr ajt`.**
+
+`vendor fielddiff` (offline, from `vendor accept --dump`) gives the numbers:
+
+    ssts/delt  ours 1364 / 2810 / 4006 / 4952      vendor 3205 / 67744 / 68052 / 77711
+    mevl       ours 67720 / 178704 / 326852        vendor 1426240 / 1631287 / 3946617
+
+Our synthesized session models ~5 seconds of dwell; a real one runs to ~68-78 s and 20x the accumulated
+velocity. `ssts = 1500 + (postIdx-1)*(900+rng)` is an order of magnitude short.
+
+**`ajr` CHANGED FORMAT and gofast still emits the old one.** synthAjr renders `1,V,2,V/2,3,V/3|N|tail`,
+read off deliveries from August. The current script emits a per-post SHA-256:
+
+    vendor  post0  base64("e0850a77…64 hex")|-1|5,1,68,106,103
+    ours    post0  1,6928638,2,3464319,3,2309546|-1|4,1,29,137,294
+
+Parts 2 and 3 keep the shape we already model (N, then a tail whose first element repeats N; tail[2]
+tracks the session clock — 67535/67628/67743/77719 against ssts 67744/68052/77711/77720). Only part 1
+changed. Six posts give six DISTINCT digests, so it is not a static hash of scriptUrl, endpoint or
+section0 (all three tested and ruled out) — it covers something per-post, most likely the ajax requests
+the page has issued, which gofast does not track at all.
+
+**Process note.** The stored fixture (2026-08-19) correctly demolished three hypotheses and then MISLED on
+the fourth: it carries the old numeric `ajr`, so gofast matching it looked right while hyper's base64 form
+looked like a vendor quirk. Hyper agreed with the live script. When the script has moved, live sandbox
+output outranks the fixture — re-capture before trusting it on format questions.
+
+**Also this session:** akrun rewrote the script before eval for its VM-dump hook, which broke the
+source-hash-seeded string decoders and made every decoded string wrong — that is why deliveries died with
+`X[...] is not a function` before bmak existed, and why akrun's dvc was recorded as "one character off".
+Now opt-in (`AKRUN_VM_DUMP=1`); with it off, akrun's ver/key/dvc are exact 4/4 against captures. `serve`
+gained a three-tier constant recovery (static -> akrun for ver/key/dvc -> wred sandbox for din, solving
+with post:false so it costs no _abck), which ends the every-few-hours 422 on delivery rotation.
+
+#### Session 12 cont. — two attempted fixes REGRESSED, and single-arm results are noisy
+
+Acting on the bisect's `counters`+`ajr` finding, two changes were made and tested live. Both failed, and
+the failures are worth more than the changes.
+
+**1. Raising the counters to the vendor's magnitudes made it WORSE.** ssts was moved from 7/1364/2810 to
+the vendor's observed 27/3205/67744 band, and mevl from ~68K to ~1.4M. An accept run that had cleared on
+post 2 then failed on all six posts.
+
+The reason: **the vendor's 67744 is not a constant, it is real elapsed time.** wred's sandbox genuinely
+sat on the page for 68 s driving behaviour, so its accumulators are large. A caller that posts
+immediately has a session the server knows is four seconds old — claiming a minute's worth of dwell and
+movement is a contradiction, not a fix. Both values are reverted, with the reasoning in the code.
+
+This is the trap in a substitution bisect: it proves a group MATTERS, not that its values are PORTABLE.
+`counters` breaks the clear because the vendor's numbers arrive as a coherent set with the timing that
+produced them. The real fix is to DERIVE ssts from the caller's true session age, not to model it.
+
+**2. A fabricated `ajr` digest does not work either — so the digest is verified.** Emitting a well-formed
+base64(sha256hex) over our own bytes did not clear. Substituting the vendor's REAL ajr does. Therefore
+akamai checks the digest's VALUE, not just its shape, and `ajr` cannot be synthesized until what it hashes
+is recovered from the script. Default reverted to the legacy pair form (equally wrong on a current
+delivery, but it is what everything else is calibrated against, and a fake digest that looks right is
+worse than an obviously old format); `GOFAST_AJR=sha` selects the digest form for experiments.
+
+**3. THE ACCEPT CLEAR WAS NOT REPRODUCIBLE.** One `vendor accept --only gofast` run cleared on post 2. Two
+later runs of the IDENTICAL configuration (counters reverted, `GOFAST_AJR=numeric`) both failed on all six
+posts. That single clear was used to argue "the defect is not in the grid" — retracted.
+
+Consequence for method: `vendor bisect` defaults to `--repeat 1`, and a single arm can flip. The Session 12
+sweep's negatives are consistent with every baseline and with live runs, and four separate arms cleared
+plus `vendorbase` twice, so the fault-set conclusion stands — but the key arms (`everything`,
+`counters+ajr+identity`, `counters+ajr --dvc-sync`) should be re-run with `--repeat 3 --controls 3` before
+any further work is built on them.
+
+#### Session 12 cont.2 — what `ajr` actually is, and why it cannot be synthesized
+
+The digest was hunted offline against six REAL vendor digests from one session (accept dump):
+
+- not sha256 or md5 of ANY single field in that post's own grid (all ~120 flattened fields tried)
+- not chained from the previous post's digest, ajr, or ajr head
+- not a hash of the canonical grid, the grid minus ajr, or the wire payload
+
+Combined with the live result that a FABRICATED digest does not clear while the vendor's real one does,
+the shape of the answer is forced:
+
+**`ajr` describes the client's AJAX REQUESTS, and the server can recompute it because it SAW them.**
+
+That is what makes it verifiable at all — a hash over purely client-side state could not be checked. The
+supporting structure fits: part 2 is a request COUNT (-1, -1, 10, 15, 20, 0 across the session, +5 per
+active post), and the tail's third column tracks ssts, i.e. when those requests happened.
+
+**Consequence: this is not a field to synthesize.** It is a description of behaviour the server observes
+independently, so it can only be right if the client's REAL request sequence matches what the sensor
+claims. A browser loading this login page issues on the order of 10-20 XHRs; a request-based client that
+posts three sensors issues three. No value written into the grid can reconcile that — the mismatch is
+between what we assert and what the server watched happen, and only one side is ours to change.
+
+This is the same wall RE_STATE reached in phase 6 by another route, and it is why the reliable product
+has always been a harvester rather than an offline synthesizer. It also explains, in retrospect, why the
+whole-grid substitution cleared: the vendor's ajr was generated by a browser whose real ajax traffic the
+server had just observed in that same session.
+
+**Not yet ruled out:** that the digest covers only a SUBSET of requests (e.g. the sensor POSTs alone), in
+which case a request-based client could reproduce it. Testing that needs the script's ajax-record format —
+hook the in-script SHA-256 (`vx`) under akrun and capture its preimage. Note akrun MOCKS
+crypto.subtle.digest (akrun.js:177, returns a zero ArrayBuffer), so the hash is pure JS and the hook has
+to target the script's own routine, not the WebCrypto surface.
+
+#### Session 12 cont.3 — the SHA tap: akrun is the wrong vehicle for `ajr`
+
+The script's own SHA-256 is easy to LOCATE: its K table sits in the source as plain hex, so
+`var <fn>=function(<arg>){var <k>=[0x428a2f98,…` finds it by pattern (this delivery: `ZA(Fd)`, decl at
+offset 60378, called as `Aj7(ZA(...))` — i.e. hash then encode, matching base64(sha256hex)).
+
+A tap was added to akrun behind `AKRUN_SHA_TAP=1` (same opt-in discipline as the VM dump, since it also
+rewrites SRC). Two useful results:
+
+1. **The rewrite is SAFE here.** evalErr stayed null, bmak was built, sensors were produced. So the
+   source self-hash that the VM-dump rewrite broke does NOT cover this function — the decoders survive.
+2. **The tap never fires, because akrun never reaches the hashing path.** Its own post-2 sensor is 1517
+   bytes against ~5800 for a real one, and its `ajr` comes out as `btoa("419")` — a short NUMBER — where
+   a real browser emits `btoa("<64 hex>")`.
+
+That last point is the finding: **`ajr` part 1 is `btoa(value)` where value is a SHA-256 hex in a real
+browser and degrades to a small number under akrun's mocked environment.** akrun mocks
+crypto.subtle.digest to a zero ArrayBuffer (akrun.js:177), and its whole run is degraded, so it cannot be
+used to capture this preimage no matter where the tap is placed.
+
+**Next vehicle: wred, not akrun.** wred drives a real browser and produces the genuine base64(sha256hex),
+and `gofast vendor eval --page <url> <expr>` evaluates expressions in that live page. The plan is to wrap
+the SHA function in the live scope (locate it by the K-table pattern above), trigger a sensor build, and
+read back the captured argument. That is a session's work and has not been attempted.
+
+**Still unknown and worth stating plainly:** whether the preimage is reproducible by a request-based
+client at all. cont.2 argues the server verifies it because it observed the ajax traffic itself, in which
+case knowing the preimage FORMAT does not help unless our real request sequence matches a browser's.
+
+#### Session 12 cont.4 — RETRACTION: `ajr` is NOT ajax-derived, and the "digest is verified" test was void
+
+cont.2 argued that `ajr`'s digest covers the client's ajax requests, and that the server verifies it
+because it observed the same traffic. **That is wrong.** Direct measurement with `gofast vendor eval`
+against a LIVE page — three successive `bmak.get_telemetry()` calls with NO intervening requests:
+
+    a  fc72c98a6c2916c1bbf9f39fce094f5785bb6f1d656971520b660b2e8a760fe3 |-1| 2,1,66,190,1
+    b  12e2c8df501501b2bb531e941a737ffa7a2a491e849c5c5841e3b6132291bc35 |-1| 3,1,30,198,1
+    c  b027feeb60b70f0d34ece10aead660113cf06408da4c6477c7b26068394 75de4 |-1| 1,1,41,290,1
+
+Three calls, zero new ajax, three DIFFERENT digests. So it is computed from per-call internal state
+(timers/counters/random), not from request history — and therefore the server almost certainly cannot
+recompute it. It is an opaque blob whose SHAPE is what has to be right.
+
+**The evidence for "the digest is verified" was also void.** It rested on one live arm where a fabricated
+base64 digest failed — but in that same run the numeric CONTROL failed too. Both arms failed, so the test
+discriminated nothing. Retracted.
+
+**Consequence: emitting base64(random 64-hex) is the better default after all.** Current deliveries emit
+that form; gofast emitting the legacy `1,V,2,V/2,3,V/3` is a definite mismatch, while a well-formed
+opaque digest matches what the script produces and is plausibly unverifiable. Default flipped to the
+digest form; GOFAST_AJR=numeric keeps the legacy shape for an older delivery.
+
+**Method note, the third time today:** an arm whose CONTROL also fails proves nothing. `vendor accept
+--only gofast` currently fails on every configuration, so it cannot be used to test single-field changes —
+only `vendor bisect` (which substitutes into a carrier that DOES clear) can discriminate, and only with
+`--repeat` to survive single-arm noise.
+
+Also captured for later: the live page's telemetry prefix here is `3;1;2;0;<seed>;<sec0>;…` — version
+"3;1;2", not the "3;0;1" gofast emits. Worth checking whether that is page-dependent or a version bump.
+
+#### Session 12 cont.5 — the `3;1;2` prefix is a manual-call artifact, not a version bump
+
+cont.4 flagged that a live `bmak.get_telemetry()` returned a sensor prefixed `3;1;2;0;…` where gofast
+emits `3;0;1;…`. Checked against the payloads the script actually POSTS (both accept dumps, vendor arm):
+
+    vendor post0..5:  3;0;1;2048 / 3;0;1;0 / 3;0;1;0 / 3;0;1;0 / 3;0;1;16384 / 3;0;1;0
+
+All `3;0;1`. **gofast's prefix is right**; `3;1;2` is what a manually invoked get_telemetry() produces —
+a different reason code for an API-triggered build, not a wire-format change. Nothing to do.
+
+**Caveat this creates for cont.4:** the three-calls-no-ajax measurement was taken on that manual
+(`3;1;2`) path, so strictly it shows the MANUAL builder derives its digest from per-call state. The
+conclusion still looks right for posted sensors — the six posted vendor payloads in the accept dump also
+carry six distinct base64 digests, and the FORM is identical on both paths — but the "no ajax between
+calls" control has only been run on the manual path. To close it properly, capture two posted sensors
+with no ajax between them.
+
+#### Session 12 cont.6 — the script's field set moved under us; structure now matches exactly, still ~-1~
+
+**Clock-derived counters first.** `ssts`, `mc` and `mevl` were ramped from `postIdx`, so they could only
+be right for one posting pace. All three are now rates over the real session age (`sendMs - anchorMs`):
+
+    vendor (own ssts)   mevl/ssts 22.24 23.18 35.39 /ms     mc/ssts 6.29 6.46 4.17 /s
+
+The counters vary 6.2x / 2.6x across posts; the RATES barely move. `sessionRates(anchorMs)` draws one rate
+per session (per-post draws would let a cumulative total go backwards). Tests: `elapsed_test.go`.
+Note this raises the fast-path magnitude on purpose — the old 60-90k over a modelled 1500ms implied 40-60
+/ms, above the band; fixing ssts alone would have left 10-15/ms, below it.
+
+**Fixture caveat found on the way:** posts 4-7 of `sensor/vendor/` are the SAME BYTES four times
+(`TestVendorLatePostsDiff`). The session is five distinct posts; any statistic over all eight weights
+post 4 fourfold.
+
+**Clear rate is not stable across a day.** gofast went ~3/9 to 0/3 during this session with no change to
+the tested configuration; the vendor held 3/3 throughout. Not IP ordering either — the vendor still
+cleared 3/3 when run AFTER a block of gofast failures. Consequence: **every gofast arm needs a baseline
+arm in the same run**; comparing to an earlier run's number is meaningless.
+
+**The main finding — version drift.** `vendor accept --dump` + `vendor fielddiff --struct` (note:
+`--struct`, not `--all`) on one session, same delivery:
+
+    post2   ours 120 fields / 4791 B     vendor 129 fields / 3878 B
+      sww   ours 54 keys 2190 B   vendor 28 keys 1104 B   (+1086 — the whole gap)
+      keys ONLY in vendor: s166 s170 s171 s172 s177 s180 s181 s183 s184
+
+The vendor's sww is `s024 swrt wrt` + every ODD key s025..s073 — no even keys, no `ext`. Our canonical and
+the August fixture both carry all 54 and neither has the nine new fields, so the SCRIPT changed after
+2026-08-19. Key order is otherwise identical for all 52 shared keys — a drift, not a device difference.
+(Field names are built dynamically; grepping the script source for `s170` finds nothing.)
+
+Fixed in `sensor/scriptgen.go`: trim the legacy sww keys, insert the nine fields in the vendor's order.
+Hatches `GOFAST_SWW=legacy`, `GOFAST_S1XX=off`. **The nine VALUES are copied from a Mac-profile vendor
+payload** — the set is measured, the values are not understood. s177 (`s2:discrete|…|s5:2048,1024`) and
+s170 look like device measurements; s183 opens with a hash. First suspects if they turn out to hurt.
+
+**inf/ffs invariant.** The GOFAST_INF experiment emptied `inf` but left `ffs` at 180 chars. Live vendor:
+`inf === ffs` on every post (both empty). cont.32: `inf === ffs` (both populated). The references disagree
+on the value and agree on the invariant — and we broke it. Now assigned together; GOFAST_INF=ffs sets
+both. `ffsLayoutWidth` is read BEFORE the blanking (it feeds the keyboard block's page width).
+
+**Opening post:** dme `""`, doe `""`, per `"8"`, ww8 `0` — same "sweep has not run yet" rule as sww.
+
+**Result:**
+
+    field count   post0 93 = 93      post1 129 = 129      post2 129 = 129
+    bytes         1792 vs 1800       3920 vs 3943         4387 vs 4362      (was +233 / +893 / +913)
+
+    vendor ~0,0~   gofast ~-1,-1~        (and 0/3 in each of: full fix, sww-only, fields-only, baseline)
+
+**Structure is not the gate.** Field set, key order and payload size now match the vendor within device-
+legitimate bytes, and it does not clear. What is left is VALUES — and the remaining big differences are
+all timing/behaviour: the vendor's sandbox dwells ~67 s (vev 67060, ajr tail 67764) and posts FOUR
+payloads; ours are ~6 s and three. Four tests were pinned to the August field set / cont.32's ffs value
+and were updated to the invariant or to "fixture + the nine known-new keys", keeping them exact.
+
+**Next:** `vendor bisect --carrier ours` is only usable again once a baseline clears sometimes (it
+refuses a carrier that never clears). With gofast at 0/N, carrier=vendor is the direction that can still
+discriminate: substitute our value groups into the vendor's cleared grid and see which one breaks it.

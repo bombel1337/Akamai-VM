@@ -3,6 +3,7 @@ package sensor
 import (
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"math/rand"
 	"os"
 	"regexp"
@@ -142,6 +143,25 @@ func normalizeUAVersion(g, ua string) string {
 			fullVerRe := regexp.MustCompile(`("s06[12]":")` + curMaj + `(?:\.\d+)*"`)
 			g = fullVerRe.ReplaceAllString(g, `${1}`+full+`"`)
 		}
+
+		// REBUILD the brand lists rather than patching versions inside them.
+		//
+		// The version rewrite above cannot fix the GREASE brand: its version is a fixed token ("8", "24",
+		// "99"), not the Chrome major, so the regex never matches it — and its NAME and its POSITION in
+		// the list are not versions at all. All three change per Chrome release, so a grid captured on one
+		// build keeps announcing that build's GREASE brand no matter what UA it is normalised to.
+		//
+		// That is not cosmetic. The same data goes out as Sec-CH-UA on the request, so the sensor claimed
+		// `Not;A=Brand v8` (Chrome 150's) while the client sent `Not?A_Brand v24` (Chrome 152's) — two
+		// different browsers in one request, which is what akamai's UA ↔ UA-CH cross-check is for.
+		if brands, ok := brandsJSON(tgtMaj, false); ok {
+			g = setGridArray(g, "s047", brands)
+			g = setGridArray(g, "s048", brands)
+		}
+		if brandsFull, ok := brandsJSON(tgtMaj, true); ok {
+			g = setGridArray(g, "s065", brandsFull)
+			g = setGridArray(g, "s066", brandsFull)
+		}
 	}
 
 	// sww.s059/s060 are platformVersion; the captured canonical left s059 empty while s060 was set. Real
@@ -157,23 +177,90 @@ func normalizeUAVersion(g, ua string) string {
 var chromeMajorRe = regexp.MustCompile(`Chrome/(\d+)`)
 
 // chromeMajor returns the Chrome major version of a UA, or "" if absent.
-// chromeBuilds maps a Chrome major to a real shipped build ("<build>.<patch>") for the uaFullVersion
-// fields (sww.s061/s062). The UA itself carries only "<major>.0.0.0", so the build cannot be derived
-// from it — but emitting a build that never shipped for that major is an avoidable contradiction.
+// chromeUACH holds the per-major userAgentData facts the UA string does NOT carry: the real build behind
+// "<major>.0.0.0", and the GREASE brand — its name, its version, and its POSITION in the brand list.
 //
-// 151 is from the cleared session (it carried 7922.138 and 7922.77 across posts); 150 is the build the
-// login canonical was captured on. Unknown majors fall back to a major-only rewrite. Override with
-// GOFAST_CHROME_BUILD when pinning a specific browser build.
-var chromeBuilds = map[string]string{
-	"150": "7871.46",
-	"151": "7922.138",
+// All three vary per Chrome release and none is derivable. Getting them wrong is not cosmetic: the same
+// data is sent as Sec-CH-UA on the request, so a mismatch means the sensor and the headers describe two
+// different browsers — a state no real Chrome can be in, and one akamai cross-checks (RE_STATE cont.35,
+// which cost two days of silent ~-1~ while every other value in the grid was already right).
+//
+// Measured, not guessed:
+//
+//	150 — the login canonical's own capture: Not;A=Brand v8, GREASE first.
+//	151 — the cleared vendor fixture (sensor/vendor/): Not=A?Brand v99, GREASE first, then Chrome,
+//	      then Chromium; s061 "151.0.7922.138".
+//	152 — the Sec-CH-UA the client actually sends (failed.har): Chromium, Not?A_Brand v24, Google
+//	      Chrome. Build 7977.75, seen on two independent Chrome 152 sessions (a browser capture carried
+//	      152.0.7977.78, so the 7977 line is right).
+//
+// GOFAST_CHROME_BUILD overrides the build half for a major that is listed. A major that is NOT listed
+// cannot be served safely — see KnownChromeUACH, which lets the request path refuse instead of shipping
+// a browser that never existed.
+var chromeUACH = map[string]struct {
+	Build  string
+	Brands []brandEntry
+}{
+	"150": {"7871.46", []brandEntry{{"Not;A=Brand", "8"}, {"Chromium", ""}, {"Google Chrome", ""}}},
+	"151": {"7922.138", []brandEntry{{"Not=A?Brand", "99"}, {"Google Chrome", ""}, {"Chromium", ""}}},
+	"152": {"7977.75", []brandEntry{{"Chromium", ""}, {"Not?A_Brand", "24"}, {"Google Chrome", ""}}},
+}
+
+// KnownChromeUACH reports whether the UA's Chrome major has a UA-CH profile. Callers that can refuse
+// should refuse: without one, the grid keeps the template's GREASE brand and a build that never shipped.
+func KnownChromeUACH(ua string) bool {
+	maj := chromeMajor(ua)
+	if maj == "" {
+		return false
+	}
+	_, ok := chromeUACH[maj]
+	return ok
 }
 
 func chromeBuildFor(major string) string {
 	if v := os.Getenv("GOFAST_CHROME_BUILD"); v != "" {
 		return v
 	}
-	return chromeBuilds[major]
+	return chromeUACH[major].Build
+}
+
+// brandsJSON renders a major's brand list. full=false gives the brands[] form ("152"), full=true the
+// fullVersionList form ("152.0.7977.75"), with the GREASE brand padded to "<ver>.0.0.0" as Chrome does.
+func brandsJSON(major string, full bool) (string, bool) {
+	e, ok := chromeUACH[major]
+	if !ok {
+		return "", false
+	}
+	build := chromeBuildFor(major)
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, br := range e.Brands {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		ver := br.Version
+		switch {
+		case ver == "" && full:
+			ver = major + ".0." + build
+		case ver == "":
+			ver = major
+		case full:
+			ver += ".0.0.0"
+		}
+		fmt.Fprintf(&b, `{"brand":%q,"version":%q}`, br.Brand, ver)
+	}
+	b.WriteByte(']')
+	return b.String(), true
+}
+
+// setGridArray replaces the JSON array stored at `key` — used for the sww brand lists, which are nested
+// and so out of reach of SetGridField.
+func setGridArray(g, key, val string) string {
+	open, closing, ok := findJSONArray(g, key)
+	if !ok {
+		return g
+	}
+	return g[:open] + val + g[closing+1:]
 }
 
 func chromeMajor(ua string) string {

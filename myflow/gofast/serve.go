@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gofast/sensor"
@@ -101,6 +102,110 @@ func jsrunDirServe() string {
 		return v
 	}
 	return "jsrun"
+}
+
+// debugDumpDir is where /sensor records each exchange. GOFAST_DEBUG_DIR relocates it;
+// GOFAST_DEBUG_DUMP=0 turns it off.
+func debugDumpDir() string {
+	if v := os.Getenv("GOFAST_DEBUG_DIR"); v != "" {
+		return v
+	}
+	return filepath.Join(jsrunDirServe(), "debug")
+}
+
+// postCounter numbers the posts within a session. A request with no Context is a session's first post,
+// so the count restarts there — which makes the dumped filenames line up with the login flow's post
+// indices instead of growing forever.
+var postCounter struct {
+	sync.Mutex
+	n int
+}
+
+func nextPostIndex(ctx string) int {
+	postCounter.Lock()
+	defer postCounter.Unlock()
+	if ctx == "" {
+		postCounter.n = 0
+	} else {
+		postCounter.n++
+	}
+	return postCounter.n
+}
+
+// dumpExchange records one /sensor call: the delivery script, the request that asked for a sensor, and
+// the sensor that came back.
+//
+// The point is to make a failure debuggable AFTER the fact. akamai re-randomises the delivery per fetch,
+// so the exact script a bad sensor was built from is unreproducible the moment the caller retries — and
+// without it neither `gofast validate` nor the pipeline diagnostics can say anything. The script is
+// written only when it CHANGES (they are ~600 KB and a login flow posts three times against the same
+// one), and the printed command line is the one that scores what was just generated.
+//
+// Best-effort throughout: a dump that cannot be written is never a reason to fail a request.
+func dumpExchange(req *sensorRequest, sensorData, ctxOut string, postIdx int, genErr error) {
+	if os.Getenv("GOFAST_DEBUG_DUMP") == "0" {
+		return
+	}
+	dir := debugDumpDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "gofast serve: debug dump disabled (%v)\n", err)
+		return
+	}
+
+	scriptPath := filepath.Join(dir, "script.js")
+	if req.Script != "" {
+		if old, err := os.ReadFile(scriptPath); err != nil || string(old) != req.Script {
+			_ = os.WriteFile(scriptPath, []byte(req.Script), 0o644)
+		}
+	}
+
+	// the request, with the script replaced by its length — the body is kept in script.js
+	meta := *req
+	meta.Script = fmt.Sprintf("<%d bytes, see script.js>", len(req.Script))
+	if b, err := json.MarshalIndent(struct {
+		sensorRequest
+		PostIndex int    `json:"_postIndex"`
+		At        string `json:"_at"`
+		Error     string `json:"_error,omitempty"`
+	}{meta, postIdx, time.Now().Format(time.RFC3339), errString(genErr)}, "", "  "); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("post%d_input.json", postIdx)), b, 0o644)
+	}
+
+	if genErr != nil {
+		fmt.Fprintf(os.Stderr, "gofast serve: debug: post%d input saved -> %s (generate failed)\n", postIdx, dir)
+		return
+	}
+
+	sensorPath := filepath.Join(dir, fmt.Sprintf("post%d_sensor.txt", postIdx))
+	_ = os.WriteFile(sensorPath, []byte(sensorData), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("post%d_context.txt", postIdx)), []byte(ctxOut), 0o644)
+
+	fmt.Fprintf(os.Stderr, "gofast serve: debug: post%d saved (%d-byte sensor) — score it with:\n"+
+		"    go run . validate --script %s --sensor %s --ascii-fold\n",
+		postIdx, len(sensorData), scriptPath, sensorPath)
+}
+
+// diffNames returns the entries of before that are no longer in after — i.e. what a recovery step
+// actually supplied, so the log names the fields rather than the tier.
+func diffNames(before, after []string) []string {
+	still := make(map[string]bool, len(after))
+	for _, a := range after {
+		still[a] = true
+	}
+	var got []string
+	for _, b := range before {
+		if !still[b] {
+			got = append(got, b)
+		}
+	}
+	return got
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 // runServe starts an HTTP API: POST /sensor with an input.json body returns a v3
@@ -235,6 +340,19 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 				"with (or set GOFAST_CHROME_UA as a fallback for callers that send none).")
 		return
 	}
+	// Same reason, one step further: knowing the major is not enough. The UA string does not carry the
+	// build behind "<major>.0.0.0", nor the GREASE brand's name, version and position — and all of those
+	// ride in the grid as navigator.userAgentData AND on the request as Sec-CH-UA. Without a profile for
+	// this major the grid keeps the canonical's, so the sensor describes one browser and the request
+	// announces another. Refuse: that mismatch is silent, and it burns the session, proxy and account.
+	if !sensor.KnownChromeUACH(ua) {
+		httpError(w, http.StatusBadRequest, fmt.Sprintf(
+			"no UA-CH profile for this browser (%q): the sensor would ship another Chrome's GREASE brand "+
+				"and a build that never existed for this major, which akamai cross-checks against the "+
+				"Sec-CH-UA you send. Add the major to sensor.chromeUACH (build + GREASE brand name, "+
+				"version and list position, all readable from one real browser's Sec-CH-UA header).", ua))
+		return
+	}
 
 	in := sensor.SensorInput{
 		ScriptUrl:      req.ScriptUrl,
@@ -306,6 +424,97 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 					sdSrc = "static+cache-by-section0"
 				}
 			}
+			// AUTOMATIC RECOVERY. Static extraction is delivery-shaped: akamai re-randomises the script, so
+			// every few hours a fresh delivery arrives whose string tables the crack cannot fully decode,
+			// and `ver`/`key` go missing. That used to be a hard 422 only a human could clear.
+			//
+			// The two extractors fail in COMPLEMENTARY places, which is what makes this work. Static reads
+			// din/dvc by replaying the integrity checks and is authoritative for them. The local (akrun)
+			// extractor runs the delivery's own code, so it is authoritative for `ver` — read straight out
+			// of a built sensor's prefix — and for `key`, recovered from akamai's own shuffle pair; but its
+			// din comes out unpermuted and its dvc differs by a character, so it must NOT supply those.
+			// Merge only fills fields the static pass left unconfident, so the split is enforced by
+			// construction rather than by comment (staticextract.go: Merge never overwrites a confident
+			// field).
+			//
+			// Gated on what is actually missing: a delivery that resolved statically never pays for a Node
+			// spawn. GOFAST_NO_AKRUN=1 disables the fallback for callers that want the pure-Go path only.
+			if missing := st.MissingConstants(); len(missing) > 0 && os.Getenv("GOFAST_NO_AKRUN") != "1" {
+				fmt.Fprintf(os.Stderr, "gofast serve: static extraction missing %v — recovering by running the delivery\n", missing)
+				if loc, lerr := sensor.ExtractScriptDataLocal(req.Script, req.Bmsz, ua, req.Abck); lerr != nil {
+					st.Notes = append(st.Notes, "dynamic: "+lerr.Error())
+				} else {
+					// ver, key and dvc — but NEVER din. akrun's din comes out unpermuted ([0 1 2 … 22])
+					// because the permuting step does not run under the Node mock, and Merge fills any
+					// unconfident field, so handing it loc.Data whole would let that through on a
+					// delivery whose static din also failed. A wrong ordering is a silently dead sensor.
+					// Leaving Din zero here means Merge cannot take it: it requires a full-width din.
+					//
+					// dvc IS taken: measured byte-exact on 4/4 captures carrying their real constants
+					// (sensor/akrundin_test.go). Its former "one character differs" reputation was an
+					// artifact of akrun rewriting the script before eval, which broke the source-hash
+					// seeded string decoders; that rewrite is now opt-in.
+					usable := sensor.ScriptData{}
+					var took []string
+					if !st.Confidence.Ver && loc.Confidence.Ver {
+						usable.Ver = loc.Data.Ver
+						took = append(took, "ver")
+					}
+					if !st.Confidence.Key && loc.Confidence.Key {
+						usable.Key = loc.Data.Key
+						took = append(took, "key")
+					}
+					if !st.Confidence.Dvc && loc.Confidence.Dvc {
+						usable.Dvc = loc.Data.Dvc
+						took = append(took, "dvc")
+					}
+					st = st.Merge(usable)
+					if len(took) > 0 {
+						sdSrc = "static+akrun"
+						sec0 = st.Data.Ver
+						fmt.Fprintf(os.Stderr, "gofast serve: recovered %v by running the delivery (section0=%s key=%d)\n",
+							took, st.Data.Ver, st.Data.Key)
+					}
+					st.Notes = append(st.Notes, loc.Notes...)
+				}
+			}
+
+			// THIRD TIER: the sandbox. Only `din` should ever reach here — static computes it by replaying
+			// the integrity checks and akrun cannot supply it at all (its canonical emits the block
+			// unpermuted, so what it returns is the script's base order, not this delivery's).
+			//
+			// A real browser does run the permuting step, so having akamai's own script build a sensor is
+			// the remaining source, and it is authoritative by construction. It solves with post:false, so
+			// recovering the constant costs no _abck and burns no session — and the result is cached
+			// against the script below, so a delivery pays for the sandbox once, not once per request.
+			//
+			// Last because it is by far the most expensive (a browser launch and a 3-round solve) and needs
+			// the wred binary, which not every deploy has. GOFAST_NO_WRED=1 skips it.
+			if missing := st.MissingConstants(); len(missing) > 0 && os.Getenv("GOFAST_NO_WRED") != "1" {
+				fmt.Fprintf(os.Stderr, "gofast serve: still missing %v — solving the page in the sandbox\n", missing)
+				if wsd, werr := sensor.ExtractDeliveryViaWred(req.PageUrl, ua); werr != nil {
+					st.Notes = append(st.Notes, "wred: "+werr.Error())
+				} else if wsd.Ver != "" && sec0 != "" && wsd.Ver != sec0 {
+					// The sandbox fetched its own copy of the script and akamai rotated the delivery in
+					// between. Its din belongs to a DIFFERENT delivery, and another delivery's ordering is
+					// exactly the structurally-dead sensor this whole path exists to avoid.
+					st.Notes = append(st.Notes, fmt.Sprintf(
+						"wred: solved a different delivery (%s, wanted %s) — akamai rotated mid-request; retry",
+						wsd.Ver, sec0))
+				} else {
+					before := st.MissingConstants()
+					st = st.Merge(wsd)
+					if got := st.MissingConstants(); len(got) < len(before) {
+						sdSrc = "static+akrun+wred"
+						if sec0 == "" {
+							sec0 = st.Data.Ver
+						}
+						fmt.Fprintf(os.Stderr, "gofast serve: recovered %v from the sandbox (section0=%s)\n",
+							diffNames(before, got), st.Data.Ver)
+					}
+				}
+			}
+
 			if missing := st.MissingConstants(); len(missing) > 0 {
 				// REFUSE. Serving a grid with another delivery's din/dvc ordering is structurally wrong
 				// however good the field values are: akamai cannot inverse-transpose it, so the sensor is
@@ -410,7 +619,9 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	postIdx := nextPostIndex(req.Context)
 	sd, ctxOut, err := sensor.GenerateSession(in, req.Context)
+	dumpExchange(&req, sd, ctxOut, postIdx, err)
 	if err != nil {
 		httpError(w, http.StatusUnprocessableEntity, "generate: "+err.Error())
 		return

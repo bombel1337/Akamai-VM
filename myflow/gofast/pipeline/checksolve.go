@@ -405,8 +405,24 @@ func SolveChecks(raw string) (*CheckSolve, error) {
 				arms = []float64{pv}
 			}
 		}
-		if len(arms) == 0 && c.Op == '/' {
-			arms = append(arms, fracs...)
+		if len(arms) == 0 {
+			// Neither arm resolved — both operands are getter calls. Offer the operands this OPERATOR can
+			// carry and let the Aq landing settle it, exactly as the divisions already did.
+			//
+			// Dropping the check instead (what this did for every non-division) is silently destructive: the
+			// check is then missing from dvc's letter trace AND from the accumulator din is read off, so the
+			// delivery either resolves to a short dvc the server rejects, or fails to land at all. Measured
+			// on this repo's own cache, 11 of 15 deliveries carried short tokens; one produced a live dvc
+			// mismatch missing `c` (operand 123, a `*` check), and a 596 KB delivery lost `77` and `5` —
+			// both `*` — which put its accumulator ~110x off every Aq key.
+			//
+			// Divisions keep their existing candidate list, which also carries fractional entries scanned
+			// out of the delivery's own tables, so a divisor outside the known three stays solvable.
+			if c.Op == '/' {
+				arms = append(arms, fracs...)
+			} else {
+				arms = append(arms, candidateOperands(c.Op)...)
+			}
 		}
 		if len(arms) == 0 {
 			continue
