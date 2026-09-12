@@ -369,9 +369,42 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// use the values. Consuming sessRng only when postIdx > 0 desynchronises the stream and every later
 	// session-constant draw (s148/s150/s151/s153, wsl) lands on a different value for post 0 — which is
 	// exactly the class violation this rng exists to prevent.
+	// Prefer the canonical's OWN dme/doe durations over the drawn pair.
+	//
+	// Same defect as the ffs rewrite: the canonical is a session that CLEARED, and it carries
+	// dme "0,270,…" / doe "0,271,…" — but drawSessionConstants draws dmvl from 45..74 and overwrote them.
+	// That band was fitted to one capture and cannot produce 270/271 at all, which is what the machine and
+	// browser the caller claims actually sent. Across cleared references the pair runs 48/49, 51/51, 54/55
+	// and 270/271, so NO narrow band is right and re-fitting to the newest capture would just repeat the
+	// mistake in the other direction. The canonical's value is genuine by construction, so use it and keep
+	// the draw only as a fallback for a canonical that lacks the fields.
+	//
+	// sc.Dmvl/sc.Devl are still drawn UNCONDITIONALLY in drawSessionConstants; this only chooses which
+	// value to use. Removing those draws would shift the sessRng stream and silently change
+	// s148/s150/s151/s153 and wsl — the class violation the comment above guards against.
+	//
+	// Read here, before the dme/doe writes further down, for the same reason ffsLayoutWidth is.
+	canonEventDur := func(name string) (int, bool) {
+		v, ok := fieldValue(g, name)
+		if !ok || v == "" {
+			return 0, false
+		}
+		f := strings.Split(strings.SplitN(v, ";", 2)[0], ",")
+		if len(f) < 2 {
+			return 0, false
+		}
+		n := atoiOr(f[1], 0)
+		return n, n > 0
+	}
 	dmvl, devl := 0, 0
 	if postIdx > 0 {
 		dmvl, devl = sc.Dmvl, sc.Devl
+		if n, ok := canonEventDur("dme"); ok {
+			dmvl = n
+		}
+		if n, ok := canonEventDur("doe"); ok {
+			devl = n
+		}
 	}
 
 	delt := ssts // cleared: delt == ssts exactly on the interaction posts

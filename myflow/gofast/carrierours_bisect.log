@@ -1,0 +1,96 @@
+aligning our UA to the live browser's Chrome major: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36
+note: platform differs (live "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36" vs our grid's Windows), versions agree.
+  Observed NON-fatal: a Windows grid cleared from this browser. Left alone deliberately —
+  adopting the live UA would put "Macintosh" on a grid whose navigator.platform, OS fields
+  and Direct3D11 WebGL renderer all say Windows.
+
+baseline: OUR payloads untouched (delivery elNBh5hKiJeiWVi5nyvtNXinvRW1oCZQBTZxbAxAYpg=)
+  => _abck ~-1~  did not clear
+
+group vendorbase CONTROL: vendor payloads untouched (MUST clear)
+  => _abck ~0~  CLEARED
+
+group counters   substituted [mc mevl tovl tst ssts delt]
+  => _abck ~-1~  did not clear
+
+group keyboard   substituted []
+  => _abck ~0~  CLEARED
+
+group mouse      substituted [mev]
+  => _abck ~0~  CLEARED
+
+group vendorbase CONTROL: vendor payloads untouched (MUST clear)
+  => _abck ~0~  CLEARED
+
+group ajr        substituted [ajr ajt]
+  => _abck ~-1~  did not clear
+
+group streams    substituted [ffs inf vev]
+  => _abck ~0~  CLEARED
+
+group devmotion  substituted [dme doe dmvl devl]
+  => _abck ~0~  CLEARED
+
+group vendorbase CONTROL: vendor payloads untouched (MUST clear)
+  => _abck ~0~  CLEARED
+
+group perf       substituted [s148 s150 s151 s153 jsrf1 jsrf2]
+  => _abck ~0~  CLEARED
+
+group identity   substituted [tid ran dvc]
+  => _abck ~-1~  did not clear
+
+group device     substituted [din]
+  => _abck ~0~  CLEARED
+
+group vendorbase CONTROL: vendor payloads untouched (MUST clear)
+  => _abck ~0~  CLEARED
+
+group sww        substituted [sww]
+  => _abck ~0~  CLEARED
+
+group dsi        substituted [dsi]
+  => _abck ~-1~  did not clear
+
+group fwd        substituted [fwd]
+  => _abck ~-1~  did not clear
+
+group vendorbase CONTROL: vendor payloads untouched (MUST clear)
+  => _abck ~0~  CLEARED
+
+group mstrest    substituted [pc]
+  => _abck ~0~  CLEARED
+
+group misc       substituted [fpt wsl s017 s158]
+  => _abck ~-1~  did not clear
+
+group s1xx       substituted [s170 s171 s177 s180 s183 s184]
+  => _abck ~-1~  did not clear
+
+group vendorbase CONTROL: vendor payloads untouched (MUST clear)
+  => _abck ~0~  CLEARED
+
+
+=== BISECT (OUR failing grid as carrier, one group of the VENDOR's values swapped in) ===
+  group       _abck      verdict
+  vendorbase  ~0~        control OK — the vendor's payloads cleared, the channel is good
+  counters    ~-1~       still fails (the fault is not in this group)
+  keyboard    ~0~        FIXES THE CLEAR  <-- our values are wrong here
+  mouse       ~0~        FIXES THE CLEAR  <-- our values are wrong here
+  vendorbase  ~0~        control OK — the vendor's payloads cleared, the channel is good
+  ajr         ~-1~       still fails (the fault is not in this group)
+  streams     ~0~        FIXES THE CLEAR  <-- our values are wrong here
+  devmotion   ~0~        FIXES THE CLEAR  <-- our values are wrong here
+  vendorbase  ~0~        control OK — the vendor's payloads cleared, the channel is good
+  perf        ~0~        FIXES THE CLEAR  <-- our values are wrong here
+  identity    ~-1~       still fails (the fault is not in this group)
+  device      ~0~        FIXES THE CLEAR  <-- our values are wrong here
+  vendorbase  ~0~        control OK — the vendor's payloads cleared, the channel is good
+  sww         ~0~        FIXES THE CLEAR  <-- our values are wrong here
+  dsi         ~-1~       still fails (the fault is not in this group)
+  fwd         ~-1~       still fails (the fault is not in this group)
+  vendorbase  ~0~        control OK — the vendor's payloads cleared, the channel is good
+  mstrest     ~0~        FIXES THE CLEAR  <-- our values are wrong here
+  misc        ~-1~       still fails (the fault is not in this group)
+  s1xx        ~-1~       still fails (the fault is not in this group)
+  vendorbase  ~0~        control OK — the vendor's payloads cleared, the channel is good

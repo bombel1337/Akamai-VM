@@ -119,7 +119,30 @@ func TestPreflightCallerSession(t *testing.T) {
 			}
 		}
 
-		// 5. ajr's head must commit to its own tail, on every post
+		// 5. devmotion durations must be the canonical's own, not a drawn band. The generator used to
+		// overwrite dme/doe from dmvl drawn over 45..74 — a band fitted to a single capture, which cannot
+		// produce the 270/271 that the cleared Windows session (and therefore the canonical) carries.
+		// devmotion was a FIXES-3/3 group in the last admissible sweep.
+		if post > 0 {
+			for _, k := range []string{"dme", "doe"} {
+				got, okG := GetGridField(grid, k)
+				want, okW := GetGridField(loginCanonRaw, k)
+				// Fail on a MISSING field too. `okG && okW && got != want` passes silently when either
+				// lookup breaks, which is how a check ends up proving nothing — and logging the value is
+				// what makes the pass readable as evidence rather than taken on trust.
+				if !okG || !okW {
+					fail("post%d: %s lookup failed (grid=%v canonical=%v)", post, k, okG, okW)
+					continue
+				}
+				if got != want {
+					fail("post%d: %s = %s, want the canonical's %s", post, k, got, want)
+					continue
+				}
+				t.Logf("post%d: %s = %s (the canonical's own duration)", post, k, got)
+			}
+		}
+
+		// 6. ajr's head must commit to its own tail, on every post
 		ajr := ""
 		if v, ok := GetGridField(grid, "ajr"); !ok {
 			fail("post%d: no ajr in the grid", post)
