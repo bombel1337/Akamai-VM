@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -219,17 +221,53 @@ func runServe(args []string) error {
 	if v := os.Getenv("GOFAST_ADDR"); v != "" {
 		addr = v
 	}
+	source := os.Getenv("GOFAST_SOURCE") // "" = offline generator, "wred" = akamai's own script
 	for i := 0; i < len(args); i++ {
-		if args[i] == "--addr" && i+1 < len(args) {
+		switch {
+		case args[i] == "--addr" && i+1 < len(args):
 			addr = args[i+1]
 			i++
+		case args[i] == "--source" && i+1 < len(args):
+			source = strings.TrimSpace(args[i+1])
+			i++
 		}
+	}
+
+	// SOURCE=wred: build each sensor with akamai's own script in the sandbox, keyed to the caller's
+	// session (sensor/wredsensor.go). The contract on /sensor does not change — the caller still gets a
+	// sensorData string to post itself — but the grid is produced by the real script rather than
+	// synthesised, which is what the offline generator cannot yet get past the edge.
+	if source == "wred" {
+		src, err := sensor.NewWredSource()
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		wredSource = src
+		stop := make(chan struct{})
+		defer close(stop)
+		go func() {
+			t := time.NewTicker(2 * time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+					if n := src.Reap(10 * time.Minute); n > 0 {
+						fmt.Fprintf(os.Stderr, "gofast serve: reaped %d idle sandbox session(s)\n", n)
+					}
+				}
+			}
+		}()
+		fmt.Fprintln(os.Stderr, "gofast serve: SOURCE=wred — sensors are built by akamai's own script in the sandbox")
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", handleHealth)
 	mux.HandleFunc("/sensor", handleSensor)
 	mux.HandleFunc("/diff", handleDiff)
+	mux.HandleFunc("/release", handleRelease)
 
 	srv := &http.Server{
 		Addr:        addr,
@@ -652,6 +690,32 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// SOURCE=wred: akamai's own script builds the sensor for the caller's session. Same response shape,
+	// so a caller does not change; `context` here just names the sandbox session to keep using.
+	if wredSource != nil {
+		key := req.Context
+		if key == "" {
+			key = newWredSessionKey()
+		}
+		build, werr := wredSource.Build(key, req.PageUrl, ua, sensor.CookieHeader(req.Bmsz, req.Abck))
+		if werr != nil {
+			httpError(w, http.StatusBadGateway, werr.Error())
+			return
+		}
+		dumpExchange(&req, build.SensorData, key, build.PostIndex, nil)
+		resp := map[string]string{
+			"sensorData": build.SensorData,
+			"context":    key,
+			"userAgent":  ua,
+			"endpoint":   build.Endpoint,
+			"cookies":    build.Cookies,
+		}
+		w.Header().Set("content-type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(resp)
+		return
+	}
+
 	postIdx := nextPostIndex(req.Context)
 	sd, ctxOut, err := sensor.GenerateSession(in, req.Context)
 	dumpExchange(&req, sd, ctxOut, postIdx, err)
@@ -671,6 +735,35 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("content-type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// wredSource is non-nil when serve runs with --source wred. A sandbox realm is expensive, so the
+// sessions it holds are shared across a caller's posts and reaped when idle.
+var wredSource *sensor.WredSource
+
+// newWredSessionKey names one caller login flow. It only has to be unique to this process — it is
+// handed back as `context` and returned on the next post.
+func newWredSessionKey() string {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("s%d", time.Now().UnixNano())
+	}
+	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+
+// handleRelease closes the sandbox session behind a context once the caller's flow is done. Optional —
+// idle sessions are reaped anyway — but releasing promptly frees a realm.
+func handleRelease(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Context string `json:"context"`
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	_ = json.Unmarshal(body, &req)
+	if wredSource != nil && req.Context != "" {
+		wredSource.Release(req.Context)
+	}
+	w.Header().Set("content-type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]bool{"released": true})
 }
 
 // handleDiff takes a real captured sensor_data and returns a field-by-field diff against

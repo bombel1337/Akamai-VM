@@ -71,3 +71,59 @@ gofast bridge --addr 127.0.0.1:8090
   warm session is a single round trip.
 - **A cleared warm is necessary but a site can still demand more** (a `sec_cpt` proof-of-work or a pixel
   challenge); wred answers those automatically where it can.
+
+---
+
+# gofast serve --source wred — the sensor API
+
+Returns a **sensorData string your app posts itself**, but builds it with Akamai's own script in the
+wred sandbox instead of synthesising the grid. Use this if you want a sensor rather than the relay above.
+
+## Why it can return a sensor
+
+A sensor is keyed to the session's `bm_sz` (its cipher seed comes from that cookie). Measured:
+
+    session A, natural                          cipherSeed=3158595
+    session B, A's bm_sz seeded BEFORE the load  cipherSeed=3158595   <- identical
+
+Two measured facts make it work: a cookie seeded **before** the navigation survives it, and the script
+reads `bm_sz` at **load time** (seeding after the load changes nothing). So we seed your cookies, load
+the page, and every payload the script builds belongs to your session.
+
+## Run it
+
+```
+cd C:\Users\przyg\Desktop\GitHub\Akamai-VM\myflow\gofast
+.\gofast.exe serve --source wred --addr 127.0.0.1:8081
+```
+
+(needs wred; 8080 is Apache on this machine)
+
+## Flow — same contract as before
+
+```
+POST /sensor
+{"pageUrl": "<full login URL>", "bmsz": "<bm_sz value>", "abck": "<_abck value>",
+ "userAgent": "<your client's UA>"}
+->
+{"sensorData": "<post this>", "context": "<echo back next call>",
+ "endpoint": "<where the script says to post>", "cookies": "<jar>", "userAgent": "..."}
+```
+
+Send `context` back on posts 2 and 3 so they come from the same sandbox session; each call returns a
+DISTINCT payload (the page clock is advanced, and the build retries with a bigger advance if the script
+would have produced the same bytes).
+
+When the flow is done:
+
+```
+POST /release {"context": "<id>"}
+```
+
+Optional — idle sessions are reaped after 10 minutes — but releasing frees a sandbox realm sooner.
+
+## Cost
+
+The FIRST call of a session runs a sandbox solve (tens of seconds); later calls are about a second. So
+warm once per login and reuse the context. `GOFAST_WRED_FINGERPRINT` sets the sandbox transport if you
+need it to match your client.

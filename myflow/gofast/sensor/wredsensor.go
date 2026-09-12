@@ -1,0 +1,246 @@
+package sensor
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+// wredsensor.go builds the sensor with AKAMAI'S OWN SCRIPT, keyed to the CALLER's session.
+//
+// WHY THIS EXISTS. The offline generator synthesises the grid from a captured canonical, and after a
+// long effort it still does not clear (RE_STATE cont.13-20): the fault is spread across the ~35 fields
+// it synthesises and the bisect harness cannot localise it. The vendor's own script, run in the wred
+// sandbox, clears from this machine every time. So run that instead.
+//
+// WHY IT CAN RETURN A SENSOR (unlike `gofast bridge`, which must relay). A sensor is keyed to the
+// session's bm_sz — its cipher seed comes from that cookie. Measured (TestWredBuildsForAnInjectedSession):
+//
+//	session A, natural  : bm_sz=9E0AEC89…  cipherSeed=3158595
+//	session B, A's bm_sz pre-seeded before load : cipherSeed=3158595   <- identical
+//
+// Two things make that work, both measured rather than assumed:
+//   - a cookie seeded BEFORE the navigation survives it (the origin does not overwrite bm_sz), and
+//   - the script reads bm_sz at LOAD time, so seeding after `solve` is too late (an injection there
+//     changed nothing).
+//
+// So: seed the caller's cookies, load the page, and every payload the script builds belongs to the
+// caller's session and is postable by the caller's own client.
+//
+// COST. The first call per session runs a sandbox solve (tens of seconds). Later calls are `payload`
+// on the open session (about a second), which is why the session is held for the whole login flow.
+
+// wredBuildTimeout bounds one `payload` call; wredSolveTimeout (wredextract.go) bounds the load.
+const wredBuildTimeout = 90 * time.Second
+
+// WredSource holds one wred client and the sandbox sessions opened against it, keyed by the session id
+// we hand back to the caller in its context.
+type WredSource struct {
+	mu       sync.Mutex
+	w        *Wred
+	sessions map[string]*wredSession
+}
+
+type wredSession struct {
+	id          string // wred's session id
+	endpoint    string // collection endpoint the script named
+	posts       int
+	lastPayload string // to detect a rebuild that produced the same bytes
+	lastUsed    time.Time
+}
+
+// NewWredSource starts the sandbox client. The caller closes it.
+func NewWredSource() (*WredSource, error) {
+	w, err := OpenWred()
+	if err != nil {
+		return nil, fmt.Errorf("wred source: %w", err)
+	}
+	return &WredSource{w: w, sessions: map[string]*wredSession{}}, nil
+}
+
+func (s *WredSource) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, sess := range s.sessions {
+		_, _ = s.w.Call("close", map[string]any{}, sess.id, 20*time.Second)
+		delete(s.sessions, id)
+	}
+	s.w.Close()
+}
+
+// WredBuild is one sensor built for the caller's session.
+type WredBuild struct {
+	SensorData string
+	Endpoint   string
+	Session    string
+	Cookies    string
+	PostIndex  int
+}
+
+// Build returns the next sensor for `sessionKey`. The first call for a key opens a sandbox session,
+// seeds `cookieHeader` (the caller's own bm_sz/_abck) and loads `pageURL`; later calls build another
+// payload from that same session, advancing the page clock so it is not a repeat.
+func (s *WredSource) Build(sessionKey, pageURL, ua, cookieHeader string) (WredBuild, error) {
+	if pageURL == "" {
+		return WredBuild{}, fmt.Errorf("wred source: no page url")
+	}
+	s.mu.Lock()
+	sess, open := s.sessions[sessionKey]
+	s.mu.Unlock()
+
+	if !open {
+		var err error
+		sess, err = s.start(pageURL, ua, cookieHeader)
+		if err != nil {
+			return WredBuild{}, err
+		}
+		s.mu.Lock()
+		s.sessions[sessionKey] = sess
+		s.mu.Unlock()
+	}
+
+	// Advance the page clock before rebuilding, or the script reports the same telemetry and we hand the
+	// caller a byte-identical repeat — the replay tell this whole exercise exists to avoid.
+	//
+	// The nudge needed is not a fixed number: a 2200ms advance reproduced the previous payload exactly
+	// while 2900 did not, because the script only has something new to say once its own timers have
+	// moved. So compare against the last payload and escalate until it actually differs, rather than
+	// trusting one magic constant.
+	var out struct {
+		Payload  string `json:"payload"`
+		Endpoint string `json:"endpoint"`
+	}
+	nudge := 0
+	if sess.posts > 0 {
+		nudge = 2500
+	}
+	for attempt := 0; ; attempt++ {
+		params := map[string]any{}
+		if nudge > 0 {
+			params["nudge_ms"] = nudge
+		}
+		raw, err := s.w.Call("payload", params, sess.id, wredBuildTimeout)
+		if err != nil {
+			return WredBuild{}, fmt.Errorf("wred source: payload: %w (%s)", err, s.w.Stderr(6))
+		}
+		out.Payload, out.Endpoint = "", ""
+		if jerr := json.Unmarshal(raw, &out); jerr != nil {
+			return WredBuild{}, fmt.Errorf("wred source: unreadable payload reply: %w", jerr)
+		}
+		if out.Payload == "" {
+			return WredBuild{}, fmt.Errorf("wred source: the sandbox built no payload")
+		}
+		if out.Payload != sess.lastPayload || attempt >= 4 {
+			if out.Payload == sess.lastPayload {
+				return WredBuild{}, fmt.Errorf("wred source: the sandbox kept rebuilding an identical payload")
+			}
+			break
+		}
+		nudge += 2500
+	}
+	sess.lastPayload = out.Payload
+	if out.Endpoint != "" {
+		sess.endpoint = out.Endpoint
+	}
+	build := WredBuild{
+		SensorData: out.Payload,
+		Endpoint:   sess.endpoint,
+		Session:    sessionKey,
+		Cookies:    s.jar(sess.id),
+		PostIndex:  sess.posts,
+	}
+	sess.posts++
+	sess.lastUsed = time.Now()
+	return build, nil
+}
+
+// start opens a sandbox session, seeds the caller's cookies BEFORE navigating, and loads the page
+// without posting — the caller posts what we return, from its own client.
+func (s *WredSource) start(pageURL, ua, cookieHeader string) (*wredSession, error) {
+	cfg := map[string]any{
+		"page_url": pageURL, "keep_payloads": true, "rounds": 1,
+		"behaviour": true, "typed": "user@example.com", "live_xhr": false,
+	}
+	if ua != "" {
+		cfg["user_agent"] = ua
+	}
+	if fp := os.Getenv("GOFAST_WRED_FINGERPRINT"); fp != "" {
+		cfg["fingerprint"] = fp
+	}
+	id, err := s.w.Open("akamai", cfg)
+	if err != nil {
+		return nil, fmt.Errorf("wred source: open: %w", err)
+	}
+	// BEFORE the navigation — the script reads bm_sz at load time, so seeding after `solve` is too late.
+	if cookieHeader != "" {
+		if _, cerr := s.w.Call("cookies", map[string]any{"set": cookieHeader}, id, 30*time.Second); cerr != nil {
+			_, _ = s.w.Call("close", map[string]any{}, id, 20*time.Second)
+			return nil, fmt.Errorf("wred source: seeding the caller's cookies: %w", cerr)
+		}
+	}
+	// post:false — the caller posts. Building here must not consume the session it is building for.
+	if _, serr := s.w.Call("solve", map[string]any{"url": pageURL, "rounds": 1, "post": false}, id, wredSolveTimeout); serr != nil {
+		_, _ = s.w.Call("close", map[string]any{}, id, 20*time.Second)
+		return nil, fmt.Errorf("wred source: solve: %w (%s)", serr, s.w.Stderr(6))
+	}
+	return &wredSession{id: id, lastUsed: time.Now()}, nil
+}
+
+// Release closes one sandbox session. Callers should release when their login flow finishes; Reap
+// handles the ones that never say so.
+func (s *WredSource) Release(sessionKey string) {
+	s.mu.Lock()
+	sess, ok := s.sessions[sessionKey]
+	delete(s.sessions, sessionKey)
+	s.mu.Unlock()
+	if ok {
+		_, _ = s.w.Call("close", map[string]any{}, sess.id, 20*time.Second)
+	}
+}
+
+// Reap closes sandbox sessions idle longer than ttl. A sandbox realm is expensive, and a caller that
+// abandons a login flow would otherwise hold one forever.
+func (s *WredSource) Reap(ttl time.Duration) int {
+	s.mu.Lock()
+	var stale []*wredSession
+	for key, sess := range s.sessions {
+		if time.Since(sess.lastUsed) > ttl {
+			stale = append(stale, sess)
+			delete(s.sessions, key)
+		}
+	}
+	s.mu.Unlock()
+	for _, sess := range stale {
+		_, _ = s.w.Call("close", map[string]any{}, sess.id, 20*time.Second)
+	}
+	return len(stale)
+}
+
+func (s *WredSource) jar(id string) string {
+	raw, err := s.w.Call("cookies", map[string]any{}, id, 30*time.Second)
+	if err != nil {
+		return ""
+	}
+	var c struct {
+		Header string `json:"header"`
+	}
+	if json.Unmarshal(raw, &c) != nil {
+		return ""
+	}
+	return c.Header
+}
+
+// CookieHeader builds the Cookie header to seed from the caller's bm_sz and _abck.
+func CookieHeader(bmsz, abck string) string {
+	var parts []string
+	if bmsz != "" {
+		parts = append(parts, "bm_sz="+strings.TrimPrefix(bmsz, "bm_sz="))
+	}
+	if abck != "" {
+		parts = append(parts, "_abck="+strings.TrimPrefix(abck, "_abck="))
+	}
+	return strings.Join(parts, "; ")
+}
