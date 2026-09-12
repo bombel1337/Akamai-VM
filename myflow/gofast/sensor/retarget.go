@@ -26,11 +26,22 @@ import (
 //go:embed device_windows.json
 var deviceWindowsRaw string
 
-// deviceFields are the sww members that identify the machine: user agent, platform, OS, the
-// userAgentData brand lists, and the two WebGL vendor/renderer pairs.
+// deviceFields are the sww members that describe the MACHINE: its user agent, platform and OS, the
+// userAgentData brand lists, the two WebGL vendor/renderer pairs — and its ENVIRONMENT: timezone,
+// language, languages, memory and cores.
+//
+// The environment belongs here because it is part of the same claim. The sandbox's profile reports
+// Europe/Tallinn and en-US, so a caller sending `Accept-Language: pl-PL` posted a grid whose
+// navigator.language said en-US, and whose timezone said Estonia while its own Date string rendered a
+// Polish zone — the grid contradicting both the request and itself. The capture is a real Polish
+// Windows machine (Europe/Warsaw, pl-PL), so taking the whole environment from it keeps one story.
+//
+// s025/s026 (the Date strings) are deliberately NOT spliced: they must stay the CURRENT session's time,
+// and the sandbox already renders them in the host's zone, which is the capture's zone.
 var deviceFields = []string{
 	"s041", "s043", "s045", "s047", "s049", "s051", "s053", "s055", "s057",
 	"s059", "s061", "s063", "s065", "s067", "s069", "s071", "s073",
+	"s027", "s029", "s031", "s033", "s035", "s037",
 }
 
 // RetargetDeviceToPlatform rewrites the grid's device block to the given platform when it does not
@@ -43,21 +54,24 @@ var deviceFields = []string{
 // from the platform to the version — the grid would claim 150 while the request header says 152.
 // normalizeUAVersion brings the UA string, the brand lists, the GREASE brand and the full build into
 // line with the caller's major.
-func RetargetDeviceToPlatform(canon, platform, ua string) (string, error) {
-	// Already this platform? Then there is nothing to splice — but the VERSION still has to be brought to
-	// the caller's, so fall through to normalizeUAVersion rather than returning here. Returning early was
-	// a real defect: a grid that was already Windows kept the capture's Chrome 150 against a Chrome 152
-	// caller, which is the same contradiction one field over.
-	alreadyRight := DevicePlatformOf(canon) == platform
-	if !alreadyRight {
-		var err error
-		canon, err = spliceDevice(canon, platform)
-		if err != nil {
-			return canon, err
-		}
+// acceptLanguage is the header the caller will send: after the splice the grid claims the capture's
+// locale, which is only right while the caller speaks the same language. Reconciling it here means the
+// grid's navigator.language agrees with the request's Accept-Language whatever the caller sends.
+func RetargetDeviceToPlatform(canon, platform, ua, acceptLanguage string) (string, error) {
+	// ALWAYS splice, even when the grid already claims this platform. Skipping on a platform match twice
+	// left a contradiction behind: first the capture's Chrome 150 against a Chrome 152 caller, then a grid
+	// that was Windows but still carried the sandbox's Europe/Tallinn timezone while its own Date string
+	// rendered a Polish zone. The splice is idempotent — writing the same values again costs nothing — so
+	// there is no reason to make correctness depend on what the grid happened to say already.
+	canon, err := spliceDevice(canon, platform)
+	if err != nil {
+		return canon, err
 	}
 	if ua != "" {
 		canon = normalizeUAVersion(canon, ua)
+	}
+	if acceptLanguage != "" {
+		canon = applyLoginLocale(canon, acceptLanguage)
 	}
 	return canon, nil
 }
@@ -127,7 +141,7 @@ func spliceDevice(canon, platform string) (string, error) {
 //
 // Returns the payload unchanged, and an error, when it cannot be decoded or the platform is one we hold
 // no capture of — a caller is better served by a coherent foreign sensor than a half-rewritten one.
-func RetargetPayloadToPlatform(payload string, transposeSeed int, platform, ua string) (string, error) {
+func RetargetPayloadToPlatform(payload string, transposeSeed int, platform, ua, acceptLanguage string) (string, error) {
 	r := DecodeV3(payload)
 	if !r.OK {
 		return payload, fmt.Errorf("retarget: decode: %s", r.Reason)
@@ -136,7 +150,7 @@ func RetargetPayloadToPlatform(payload string, transposeSeed int, platform, ua s
 	if !json.Valid([]byte(canon)) {
 		return payload, fmt.Errorf("retarget: transpose seed %d does not decode this payload", transposeSeed)
 	}
-	out, err := RetargetDeviceToPlatform(canon, platform, ua)
+	out, err := RetargetDeviceToPlatform(canon, platform, ua, acceptLanguage)
 	if err != nil {
 		return payload, err
 	}
