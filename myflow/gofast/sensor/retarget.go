@@ -38,7 +38,32 @@ var deviceFields = []string{
 // caller keeps a coherent (if foreign) sensor rather than a spliced-together one.
 //
 // `canon` is the decoded pre-transpose grid; the result is the same grid with the device swapped.
-func RetargetDeviceToPlatform(canon, platform string) (string, error) {
+// `ua` is the caller's user agent: the spliced capture carries ITS OWN browser version (the Windows
+// capture is Chrome 150), and leaving that against a caller on Chrome 152 just moves the contradiction
+// from the platform to the version — the grid would claim 150 while the request header says 152.
+// normalizeUAVersion brings the UA string, the brand lists, the GREASE brand and the full build into
+// line with the caller's major.
+func RetargetDeviceToPlatform(canon, platform, ua string) (string, error) {
+	// Already this platform? Then there is nothing to splice — but the VERSION still has to be brought to
+	// the caller's, so fall through to normalizeUAVersion rather than returning here. Returning early was
+	// a real defect: a grid that was already Windows kept the capture's Chrome 150 against a Chrome 152
+	// caller, which is the same contradiction one field over.
+	alreadyRight := DevicePlatformOf(canon) == platform
+	if !alreadyRight {
+		var err error
+		canon, err = spliceDevice(canon, platform)
+		if err != nil {
+			return canon, err
+		}
+	}
+	if ua != "" {
+		canon = normalizeUAVersion(canon, ua)
+	}
+	return canon, nil
+}
+
+// spliceDevice copies the machine-identifying fields of a real capture of `platform` into the grid.
+func spliceDevice(canon, platform string) (string, error) {
 	var source string
 	switch platform {
 	case "Windows":
@@ -46,10 +71,6 @@ func RetargetDeviceToPlatform(canon, platform string) (string, error) {
 	default:
 		return canon, fmt.Errorf("no device capture for %s", platform)
 	}
-	if cur, ok := GetGridField(canon, "s045"); ok && strings.Contains(cur, "Win") && platform == "Windows" {
-		return canon, nil // already this platform
-	}
-
 	var src map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(source), &src); err != nil {
 		return canon, fmt.Errorf("device source: %w", err)
@@ -106,7 +127,7 @@ func RetargetDeviceToPlatform(canon, platform string) (string, error) {
 //
 // Returns the payload unchanged, and an error, when it cannot be decoded or the platform is one we hold
 // no capture of — a caller is better served by a coherent foreign sensor than a half-rewritten one.
-func RetargetPayloadToPlatform(payload string, transposeSeed int, platform string) (string, error) {
+func RetargetPayloadToPlatform(payload string, transposeSeed int, platform, ua string) (string, error) {
 	r := DecodeV3(payload)
 	if !r.OK {
 		return payload, fmt.Errorf("retarget: decode: %s", r.Reason)
@@ -115,10 +136,7 @@ func RetargetPayloadToPlatform(payload string, transposeSeed int, platform strin
 	if !json.Valid([]byte(canon)) {
 		return payload, fmt.Errorf("retarget: transpose seed %d does not decode this payload", transposeSeed)
 	}
-	if DevicePlatformOf(canon) == platform {
-		return payload, nil
-	}
-	out, err := RetargetDeviceToPlatform(canon, platform)
+	out, err := RetargetDeviceToPlatform(canon, platform, ua)
 	if err != nil {
 		return payload, err
 	}

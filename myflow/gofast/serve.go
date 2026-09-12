@@ -725,7 +725,7 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		respUA := ua
 		want := sensor.UAPlatformHint(ua)
 		if ua != "" && build.TransposeSeed > 0 && want != "unknown" {
-			out, rerr := sensor.RetargetPayloadToPlatform(build.SensorData, build.TransposeSeed, want)
+			out, rerr := sensor.RetargetPayloadToPlatform(build.SensorData, build.TransposeSeed, want, ua)
 			if rerr != nil {
 				// Not fatal, but the caller must know which identity to post behind, so fall back to
 				// advertising the sandbox's rather than silently shipping a mismatched pair.

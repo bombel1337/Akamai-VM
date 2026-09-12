@@ -39,7 +39,7 @@ func TestRetargetSwapsOnlyTheDevice(t *testing.T) {
 	}
 	t.Logf("before: platform=%s", DevicePlatformOf(canonBefore))
 
-	out, err := RetargetPayloadToPlatform(payload, seed, "Windows")
+	out, err := RetargetPayloadToPlatform(payload, seed, "Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36")
 	if err != nil {
 		t.Fatalf("retarget: %v", err)
 	}
@@ -95,4 +95,21 @@ func TestRetargetSwapsOnlyTheDevice(t *testing.T) {
 	if ua, _ := GetGridField(canonAfter, "s041"); !strings.Contains(ua, "Windows") {
 		t.Errorf("s041 is not a Windows UA: %.60s", ua)
 	}
+	// The device capture is Chrome 150. After retargeting for a Chrome 152 caller the grid must say 152
+	// everywhere, or the contradiction has simply moved from the platform to the browser version.
+	if ua, _ := GetGridField(canonAfter, "s041"); !strings.Contains(ua, "Chrome/152") {
+		t.Errorf("s041 did not follow the caller's Chrome major: %.70s", ua)
+	}
+	if brands, _ := GetGridField(canonAfter, "s047"); strings.Contains(brands, `"150"`) {
+		t.Errorf("s047 still carries the capture's Chrome 150 brands: %.90s", brands)
+	}
+	if brands, _ := GetGridField(canonAfter, "s047"); !strings.Contains(brands, `"152"`) {
+		t.Errorf("s047 does not carry the caller's Chrome 152: %.90s", brands)
+	}
+	t.Logf("brands after: %.96s", mustField(canonAfter, "s047"))
+}
+
+func mustField(canon, name string) string {
+	v, _ := GetGridField(canon, name)
+	return v
 }
