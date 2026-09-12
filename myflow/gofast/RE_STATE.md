@@ -10369,3 +10369,37 @@ not currently recover.
 
 Neither is a quick edit. What is certain and unchanged: the edge verifies the ajr digest (cont.26), so
 the generator cannot clear until this is recovered, and no value may be guessed.
+
+#### Session 12 cont.30 — ajr digest: per-build, not a surface hash, not grid content
+
+Two more hypotheses killed, both with controlled tests.
+
+**It is not a browser-surface or performance-entries hash.** Built four payloads back to back in one
+realm, advancing only the page clock — no navigation, no live XHR, and `performance.getEntries()` was 0
+before AND after (`sensor/ajrvary_test.go`):
+
+    build 0: N=0    digest=d4d4ca47…
+    build 1: N=16   digest=aeba47c1…
+    build 2: N=8    digest=74bbcf77…
+    build 3: N=3    digest=ea80b523…
+
+Four distinct digests from unchanged inputs. Sites 1 and 2 hash property NAMES (constant per browser)
+and site 3's entries were empty, so none of the three sha256 call sites as read produces this.
+
+**It is not a hash of the telemetry itself.** Against six genuine grids, tested sha256 of: the grid
+before the ajr key, the grid with ajr blanked, with the ajr pair removed, from ajr onward, the whole
+grid, the ajr tail (N|…), mev, the mst block, sts, and mev+sts. ZERO matches
+(`scratchpad/ajrgrid.js`). Combined with cont.25 (no plain field or simple concatenation matched), the
+input is neither the payload nor any obvious part of the session state.
+
+**Where the telemetry program actually lives.** A scan for large array literals finds the grid builders
+are `PT(ID,[ … ])` blocks at offsets 214383, 236482, 257820, 346662 and the bmak object at 370977, plus
+the string tables CF/ms/lP. The VM instruction stream is embedded as JS EXPRESSION ARRAYS — long runs of
+`bl(xM), Z2, [ml], bl(sd)` — not as base64, which is precisely why `VMProgramsFromScript` recovers only
+the two small check programs.
+
+**Realistic assessment.** Recovering the ajr input means decoding those expression arrays (which needs
+the constant identifiers Z2/EC/bf/… resolved to numbers first), then disassembling the region that emits
+kA[117] and following its input. That is a multi-session reverse-engineering task, not a fix that lands
+in one sitting. Nothing about cont.26 changes: the edge verifies this digest, so the offline generator
+cannot clear until it is recovered, and no value may be guessed.
