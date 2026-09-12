@@ -515,9 +515,12 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// output (dd2=19118 on every post, ww8=3186 after the first) — the canonical's 19074/3179 are the
 	// same quantities from our own device. Forcing them to 0 was fitting RooLink, which zeroes them.
 	// pc (pointer/click count): cleared session had 0, 0, 3 — no clicks until the submit post.
+	// pc is the pointer/click count, and it stays 0 longer than we assumed: the genuine session carries
+	// 0, 0, 0, 1, 3, 0 — still zero on post 2, with the first click only on post 3. We were emitting 2-4
+	// from post 2, i.e. claiming clicks before the visitor had made any.
 	pc := 0
-	if postIdx >= 2 {
-		pc = 2 + rng.Intn(3)
+	if postIdx >= 3 {
+		pc = 1 + rng.Intn(3)
 	}
 	g = SetGridField(g, "pc", strconv.Itoa(pc))
 	// jsrf1/jsrf2 ranges narrowed to the cleared session's (jsrf1 56498-100119, jsrf2 52-96). The old
@@ -580,6 +583,9 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		g = replaceBetween(g, `"dme":"`, `"`, "")
 		g = replaceBetween(g, `"doe":"`, `"`, "")
 		g = replaceBetween(g, `"per":"`, `"`, "8")
+		// fwd.fmz is empty on the opening post too — the genuine session carries "" there and "2" on
+		// every post after. We were emitting "2" from the start.
+		g = SetGridField(g, "fmz", `""`)
 		g = SetGridField(g, "ww8", "0")
 	} else {
 		// Bring the field SET up to the script generation currently being served — see scriptgen.go. Only
@@ -1089,10 +1095,16 @@ type sessionConstants struct {
 }
 
 func drawSessionConstants(sessRng *rand.Rand) sessionConstants {
+	dmvl := 45 + sessRng.Intn(30)
 	return sessionConstants{
 		Tid:       newTID(sessRng),
-		Dmvl:      45 + sessRng.Intn(30),
-		Devl:      45 + sessRng.Intn(32),
+		// dmvl and devl are the DeviceMotion / DeviceOrientation collection durations, and they are
+		// drawn TOGETHER because the script collects both over the same window: the genuine session
+		// carries 49 and 48 on every post, and the August fixture 51/51 — always within a point or two.
+		// Drawing them independently produced pairs like 45 and 63, which claims the two listeners ran
+		// for visibly different times on a device that fires them from the same sensor.
+		Dmvl:      dmvl,
+		Devl:      dmvl + sessRng.Intn(3) - 1,
 		S148:      3000 + sessRng.Intn(2000),
 		S150:      300 + sessRng.Intn(5700),
 		S151:      400 + sessRng.Intn(5600),

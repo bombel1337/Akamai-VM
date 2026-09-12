@@ -10137,3 +10137,38 @@ than anything used earlier today. A genuine wred payload for a delivery is now k
 plain Go client (cont.21), so it can be diffed field-by-field against our own grid for the same delivery,
 and candidate fixes can be tested by posting from Go with proper controls — no dependence on the bisect
 harness, whose every field-level verdict this session turned out to be a dvc-sync artifact.
+
+#### Session 12 cont.23 — a proper harness for the offline generator, and three real defects from it
+
+The bisect harness is retired (every field verdict it gave this session was a dvc-sync artifact,
+cont.20). Replaced by two tools that do not lie:
+
+**`TestOfflineVsGenuine` (live, three arms, each its own fresh session, all posted by ORDINARY Go
+net/http — no TLS impersonation, which cont.21 showed is unnecessary):**
+
+    genuine  the sandbox's own payloads     MUST clear   (positive control)
+    ours     our generator, same delivery   under test
+    corrupt  ours, body mangled             MUST fail    (negative control)
+
+A run where the positive control fails, or the negative one clears, is void and says so.
+
+**`TestDiffOursAgainstGenuine` (offline, free):** generates ours against a saved genuine session's
+delivery/seed/anchor and diffs field by field, separating session-scoped fields from real differences.
+No channel cost, so it can be run as often as wanted; the live A/B only confirms.
+
+**Three defects it found immediately, all confirmed against every post of a genuine session:**
+
+    fwd.fmz   post0 genuine ""    ours "2"      -> now "" on the opening post
+    dme/doe   genuine 49/48 (and fixture 51/51) ours 45/63 -> now drawn as a PAIR (54/53)
+    pc        genuine 0,0,0,1,3,0 ours 2-4 from post2 -> now 0 until post3
+
+dme/doe were drawn independently, claiming two listeners on the same sensor ran for visibly different
+times. pc claimed clicks two posts before the genuine session has any.
+
+**Live result after the fixes: still ~-1~** (genuine cleared, corrupt failed — a valid run). Sizes are
+now 2767/4906/5347 against the genuine 2769/4905/5304.
+
+Remaining differences the offline diff still reports, as the worklist: the `ajr` digest (ours is a random
+sha; the preimage is unknown), s148/s150/s151/s153 (session-constant in both, but our bands are off —
+s151 2460 vs 7757), and mev/mevl/delt, which track session age and differ because the harness gives ours
+a different clock than the sandbox's warped one.

@@ -185,3 +185,6 @@ func DevicePlatformOf(canon string) string {
 
 // fmtSscan is a tiny helper so tests can parse an env int without importing fmt twice.
 func fmtSscan(s string, out *int) (int, error) { return fmt.Sscan(s, out) }
+
+// fmtSscan64 parses an int64 out of a grid field for the A/B harness.
+func fmtSscan64(s string, out *int64) (int, error) { return fmt.Sscan(s, out) }
