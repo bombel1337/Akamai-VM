@@ -10224,3 +10224,36 @@ drawn once and used derives from it.
 
 Also checked and dismissed: js-vms (the other repo) is generic VM teaching material — 566 lines, no
 akamai references at all.
+
+#### Session 12 cont.26 — ★ THE `ajr` DIGEST IS VERIFIED BY THE EDGE. It is the remaining blocker. ★
+
+Three arms, one plain Go client, each its own fresh session (`ajrchecked_test.go`):
+
+    genuine                                   _abck ~0~   CLEARED
+    re-encoded, NOTHING changed (3/3 byte-identical)  ~0~   CLEARED   <- round trip is innocent
+    ONLY the ajr digest replaced with another well-formed sha256   ~-1~   FAILED
+
+Everything else was byte-identical in the third arm: same prefix, f3, meta, cipher seed, transpose, and
+every other grid field. The round-trip control is what makes it conclusive — without it the failure could
+have been the decode/re-encode, which is the uncontrolled-arm mistake that made every bisect verdict
+earlier today worthless.
+
+**So the edge recomputes the ajr digest, and gofast emits a RANDOM one (ajrHead: base64 of a sha256 over
+random bytes). No offline sensor can clear until its preimage is known.** That single field is now the
+identified blocker; nothing else on the diff worklist can matter while it is wrong.
+
+What is known about it:
+  - form: `base64( hex( sha256(X) ) )` — confirmed against captures and fxnatic/abck-tools (MN_S/ATS);
+  - it changes every post within a session, so X carries per-post state;
+  - X is NOT any plain field or simple concatenation: sha256 of sts, ssts, tid, key1, key2, key1+key2,
+    sts+key1, sts+key2, bm_sz, section0, "sts,ssts", mev and ajt were all tested against six genuine
+    digests, none matched (cont.25).
+
+Probing the live realm (`ajrprobe_test.go`) shows `bmak` = {firstLoad, form_submit, get_telemetry,
+listFunctions, applyFunc, startTs}, and bmak.startTs == the grid's sts. `listFunctions` is present as a
+key but is not callable. A tap wrapping every reachable function that returns a 64-char hex caught
+NOTHING, because the hashing runs inside the VM interpreter rather than as a named JS function — so the
+preimage has to come from the VM, which is what this repo's decompiler is for.
+
+**NEXT:** trace the sha256 call inside the VM to recover X. That is the whole remaining task for the
+offline generator; every other difference is cosmetic beside it.
