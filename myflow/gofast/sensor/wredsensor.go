@@ -220,6 +220,15 @@ func (s *WredSource) start(pageURL, ua, cookieHeader string) (*wredSession, erro
 	if fp := os.Getenv("GOFAST_WRED_FINGERPRINT"); fp != "" {
 		cfg["fingerprint"] = fp
 	}
+	// A captured profile is the ONLY way to change the machine the sensor describes. The device cannot be
+	// rewritten afterwards (the grid attests it through hashes only the script can produce), so a caller
+	// whose user agent is fixed needs the sandbox to have been that machine while the script ran.
+	// Capture one with `wre sandbox capture` and name it here.
+	if p := WredProfile(); p != "" {
+		cfg["profile"] = p
+		// random_machine defaults true and would re-randomise the very machine the profile pins.
+		cfg["random_machine"] = false
+	}
 	id, err := s.w.Open("akamai", cfg)
 	if err != nil {
 		return nil, fmt.Errorf("wred source: open: %w", err)
@@ -336,6 +345,20 @@ func (s *WredSource) jar(id string) string {
 		return ""
 	}
 	return c.Header
+}
+
+// wredProfile is the captured sandbox profile to mount, if any.
+var wredProfile string
+
+// SetWredProfile pins the sandbox profile for every session this source opens.
+func SetWredProfile(id string) { wredProfile = strings.TrimSpace(id) }
+
+// WredProfile reports the pinned profile, falling back to GOFAST_WRED_PROFILE.
+func WredProfile() string {
+	if wredProfile != "" {
+		return wredProfile
+	}
+	return strings.TrimSpace(os.Getenv("GOFAST_WRED_PROFILE"))
 }
 
 // CookieHeader builds the Cookie header to seed from the caller's bm_sz and _abck.

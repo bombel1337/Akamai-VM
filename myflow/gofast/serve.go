@@ -233,6 +233,12 @@ func runServe(args []string) error {
 			}
 			addr = args[i+1]
 			i++
+		case "--wred-profile":
+			if i+1 >= len(args) {
+				return fmt.Errorf("--wred-profile needs a sandbox profile id (see `wre sandbox list`)")
+			}
+			sensor.SetWredProfile(args[i+1])
+			i++
 		case "--source":
 			if i+1 >= len(args) {
 				return fmt.Errorf("--source needs a value (wred, or omit it for the offline generator)")
@@ -240,7 +246,7 @@ func runServe(args []string) error {
 			source = strings.TrimSpace(args[i+1])
 			i++
 		default:
-			return fmt.Errorf("gofast serve: unknown flag %q (want --addr <host:port> [--source wred])", args[i])
+			return fmt.Errorf("gofast serve: unknown flag %q (want --addr <host:port> [--source wred] [--wred-profile <id>])", args[i])
 		}
 	}
 	if source != "" && source != "wred" {
@@ -722,9 +728,22 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		// whose flow is fixed to one user agent cannot change it to suit us, and posting a Mac grid behind
 		// a Windows UA is the contradiction akamai cross-checks. Swap the device half for a real capture
 		// of the caller's platform; everything the script measured is left exactly as it built it.
+		// RETARGETING IS OFF BY DEFAULT because it BREAKS THE CLEAR. Measured with one client, one
+		// session, one delivery, changing only the splice (sensor/posttransport_test.go):
+		//
+		//	without the splice   _abck ~-1~ ~-1~ ~0~   CLEARED
+		//	with the splice      _abck ~-1~ ~-1~ ~-1~  failed
+		//
+		// The grid attests its own device through values the script derived from it (dsi.ico, fwd.ssh and
+		// the integrity fields). Rewriting the device leaves those describing a machine that is no longer
+		// in the grid, and the edge recomputes them. A genuine sensor cannot be re-pointed at another
+		// machine after the fact; the machine has to be right when the script runs — which means giving
+		// the sandbox a captured profile of that machine (--wred-profile).
+		//
+		// GOFAST_RETARGET=1 re-enables it for experiments only.
 		respUA := ua
 		want := sensor.UAPlatformHint(ua)
-		if ua != "" && build.TransposeSeed > 0 && want != "unknown" {
+		if os.Getenv("GOFAST_RETARGET") == "1" && ua != "" && build.TransposeSeed > 0 && want != "unknown" {
 			out, rerr := sensor.RetargetPayloadToPlatform(build.SensorData, build.TransposeSeed, want, ua, req.AcceptLanguage)
 			if rerr != nil {
 				// Not fatal, but the caller must know which identity to post behind, so fall back to
@@ -737,16 +756,16 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 				build.SensorData = out
 			}
 		} else if build.UserAgent != "" {
-			// No delivery constant, so the device cannot be retargeted and the sensor still describes the
-			// sandbox. Say so loudly: a session whose posts describe two different machines is worse than
-			// one that consistently describes the wrong one, and that is exactly what happened when the
-			// caller sent `script` on its first post only.
-			if ua != "" && want != sensor.UAPlatformHint(build.UserAgent) {
+			// The sensor describes the SANDBOX's machine and must be posted as that machine. Say so once
+			// per session rather than letting the caller discover it from a ~-1~.
+			if build.PostIndex == 0 && ua != "" && want != sensor.UAPlatformHint(build.UserAgent) {
 				fmt.Fprintf(os.Stderr,
-					"gofast serve: WARNING: post%d could not be retargeted to %s (no delivery constant for "+
-						"this session) — it describes %s. Send `script` on the first request so the "+
-						"delivery resolves, or every post after it will disagree with post 0.\n",
-					build.PostIndex, want, sensor.UAPlatformHint(build.UserAgent))
+					"gofast serve: this sensor describes %s (the sandbox's profile), not the %s you asked for.\n"+
+						"  POST it with the userAgent this API returns. The device CANNOT be rewritten\n"+
+						"  afterwards — the grid attests it through hashes only the script can produce, and\n"+
+						"  doing so measurably stops it clearing. To get %s sensors, capture a %s profile\n"+
+						"  (`wre sandbox capture`) and start serve with --wred-profile <id>.\n",
+					sensor.UAPlatformHint(build.UserAgent), want, want, want)
 			}
 			respUA = build.UserAgent
 		}

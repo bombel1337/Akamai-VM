@@ -10080,3 +10080,36 @@ close to clearing.** Further bisect runs are not worth the channel. The two path
 a cleared session are (a) `gofast bridge` (works today, but relays instead of returning a sensor), and
 (b) having wred BUILD the sensor against the caller's own cookies/UA so the grid is genuine by
 construction and still postable by the caller — untested, and the next thing worth building.
+
+#### Session 12 cont.21 — ★ THE DEVICE CANNOT BE RETARGETED. wred sensors clear from a plain Go client. ★
+
+Two controlled arms, ONE client, one session, one delivery, differing only in the device splice
+(`sensor/posttransport_test.go`, posting with Go's net/http — no TLS impersonation):
+
+    no splice   _abck ~-1~ ~-1~ ~0~   CLEARED
+    splice      _abck ~-1~ ~-1~ ~-1~  failed
+
+**Two findings, both decisive.**
+
+1. **The transport is NOT the gate.** A wred-built sensor, posted by ordinary Go net/http with the
+   sandbox's cookies and UA, CLEARS. No JA3 impersonation needed. That also independently re-confirms
+   cont.15's refutation of the transport hypothesis, from the other direction.
+
+2. **A genuine grid's device cannot be rewritten afterwards.** The grid attests its own machine through
+   values the script DERIVED from it (dsi.ico, fwd.ssh, the integrity fields); rewriting s041/s045/s047/
+   s069/din.ua leaves those describing a machine no longer in the grid, and the edge recomputes them.
+   The retarget added in cont.17-20 — which chased the caller's fixed Windows UA through platform, then
+   version, then locale/timezone, each a real contradiction — was itself the reason nothing cleared.
+
+**Consequence for the product.** A caller whose user agent is FIXED cannot be served a genuine sensor
+describing a different machine. The machine has to be right WHILE THE SCRIPT RUNS. So:
+  - `--wred-profile <id>` added: mount a captured profile (`wre sandbox capture`) so the sandbox IS the
+    caller's machine. The `wre` CLI is not in D:/wre-bin (only the wred.exe sidecar), so capturing needs
+    the full web-re-toolkit.
+  - retargeting is now OFF by default (GOFAST_RETARGET=1 for experiments) and serve says once per
+    session which machine the sensor describes.
+  - Without a matching profile the honest options are: post as the sandbox's machine, or use the bridge.
+
+Method note: this was found by changing ONE variable with everything else pinned, after many rounds of
+single-field fixes that each removed a real contradiction and never moved the outcome. The field-by-field
+loop should have been cut short by an arm like this much earlier.
