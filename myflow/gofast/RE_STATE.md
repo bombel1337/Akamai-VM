@@ -10113,3 +10113,27 @@ describing a different machine. The machine has to be right WHILE THE SCRIPT RUN
 Method note: this was found by changing ONE variable with everything else pinned, after many rounds of
 single-field fixes that each removed a real contradiction and never moved the outcome. The field-by-field
 loop should have been cut short by an arm like this much earlier.
+
+#### Session 12 cont.22 — a fixed non-Mac UA cannot be served from this machine's wred bundle
+
+Measured (`wreduaoverride_test.go`): wred's `user_agent` config does NOT reach the grid. A session opened
+with a Windows UA still produced s041=Macintosh, s045=MacIntel, s057=macOS, WebGL Apple M3 Pro. The
+built-in profile decides what the script reports, and `random_machine` is documented as putting each
+session "on a different Mac", so the built-in family is Macs only.
+
+With cont.21 (the device cannot be rewritten after the fact) that closes the box:
+
+  - the sandbox can only produce MAC grids on this machine,
+  - a Mac grid must be posted as a Mac, and
+  - the caller's user agent is FIXED to Windows.
+
+So `--source wred` cannot serve this caller here. Not a bug to fix — a capability that is missing:
+`D:/wre-bin` holds only the wred.exe sidecar, and profiles come from `wre sandbox capture` in the full
+web-re-toolkit. With the `wre` CLI, capturing the caller's own Windows machine makes the sandbox that
+machine, the grid genuine, and the splice unnecessary — that is the clean fix and it needs no new RE.
+
+**What this leaves for the offline generator, which DOES emit Windows natively:** a far better oracle
+than anything used earlier today. A genuine wred payload for a delivery is now known to CLEAR from a
+plain Go client (cont.21), so it can be diffed field-by-field against our own grid for the same delivery,
+and candidate fixes can be tested by posting from Go with proper controls — no dependence on the bisect
+harness, whose every field-level verdict this session turned out to be a dvc-sync artifact.
