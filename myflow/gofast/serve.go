@@ -711,7 +711,7 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		if key == "" {
 			key = newWredSessionKey()
 		}
-		build, werr := wredSource.Build(key, req.PageUrl, ua, sensor.CookieHeader(req.Bmsz, req.Abck))
+		build, werr := wredSource.Build(key, req.PageUrl, ua, sensor.CookieHeader(req.Bmsz, req.Abck), in.ScriptData.Key)
 		if werr != nil {
 			httpError(w, http.StatusBadGateway, werr.Error())
 			return
@@ -724,8 +724,8 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		// of the caller's platform; everything the script measured is left exactly as it built it.
 		respUA := ua
 		want := sensor.UAPlatformHint(ua)
-		if ua != "" && in.ScriptData.Key > 0 && want != "unknown" {
-			out, rerr := sensor.RetargetPayloadToPlatform(build.SensorData, in.ScriptData.Key, want)
+		if ua != "" && build.TransposeSeed > 0 && want != "unknown" {
+			out, rerr := sensor.RetargetPayloadToPlatform(build.SensorData, build.TransposeSeed, want)
 			if rerr != nil {
 				// Not fatal, but the caller must know which identity to post behind, so fall back to
 				// advertising the sandbox's rather than silently shipping a mismatched pair.
@@ -737,6 +737,17 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 				build.SensorData = out
 			}
 		} else if build.UserAgent != "" {
+			// No delivery constant, so the device cannot be retargeted and the sensor still describes the
+			// sandbox. Say so loudly: a session whose posts describe two different machines is worse than
+			// one that consistently describes the wrong one, and that is exactly what happened when the
+			// caller sent `script` on its first post only.
+			if ua != "" && want != sensor.UAPlatformHint(build.UserAgent) {
+				fmt.Fprintf(os.Stderr,
+					"gofast serve: WARNING: post%d could not be retargeted to %s (no delivery constant for "+
+						"this session) — it describes %s. Send `script` on the first request so the "+
+						"delivery resolves, or every post after it will disagree with post 0.\n",
+					build.PostIndex, want, sensor.UAPlatformHint(build.UserAgent))
+			}
 			respUA = build.UserAgent
 		}
 		dumpExchange(&req, build.SensorData, key, build.PostIndex, nil)

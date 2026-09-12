@@ -33,7 +33,7 @@ func TestWredSourceBuildsASessionOfSensors(t *testing.T) {
 	for post := 0; post < 3; post++ {
 		// No caller cookies on this run: the sandbox's own navigation supplies bm_sz, which is the same
 		// code path a caller's seeded cookie takes (TestWredBuildsForAnInjectedSession covers seeding).
-		b, berr := src.Build(key, page, "", "")
+		b, berr := src.Build(key, page, "", "", 0)
 		if berr != nil {
 			t.Fatalf("post%d: %v", post, berr)
 		}

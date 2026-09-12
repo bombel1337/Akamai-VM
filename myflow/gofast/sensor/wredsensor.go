@@ -45,12 +45,17 @@ type WredSource struct {
 }
 
 type wredSession struct {
-	id          string // wred's session id
-	endpoint    string // collection endpoint the script named
-	userAgent   string // the UA the sandbox's profile ACTUALLY carries — see Build
-	posts       int
-	lastPayload string // to detect a rebuild that produced the same bytes
-	lastUsed    time.Time
+	id        string // wred's session id
+	endpoint  string // collection endpoint the script named
+	userAgent string // the UA the sandbox's profile ACTUALLY carries — see Build
+	// transposeSeed is the delivery's baked constant, needed to decode and re-encode a payload when the
+	// device is retargeted. The caller sends `script` only on its FIRST post, so serve can resolve the
+	// delivery only then; remembering it here keeps posts 2 and 3 retargetable. Without this they went
+	// out with the sandbox's Mac device while post 0 was Windows — one session claiming two machines.
+	transposeSeed int
+	posts         int
+	lastPayload   string // to detect a rebuild that produced the same bytes
+	lastUsed      time.Time
 }
 
 // NewWredSource starts the sandbox client. The caller closes it.
@@ -79,6 +84,9 @@ type WredBuild struct {
 	Session    string
 	Cookies    string
 	PostIndex  int
+	// TransposeSeed is the delivery constant this session is pinned to, carried across posts so a
+	// caller that sends `script` only on its first request can still have later posts retargeted.
+	TransposeSeed int
 	// UserAgent is the identity the SENSOR DESCRIBES, which the caller must send on the POST.
 	//
 	// The sandbox's profile wins over the `user_agent` config: a session opened with a Windows UA still
@@ -92,7 +100,9 @@ type WredBuild struct {
 // Build returns the next sensor for `sessionKey`. The first call for a key opens a sandbox session,
 // seeds `cookieHeader` (the caller's own bm_sz/_abck) and loads `pageURL`; later calls build another
 // payload from that same session, advancing the page clock so it is not a repeat.
-func (s *WredSource) Build(sessionKey, pageURL, ua, cookieHeader string) (WredBuild, error) {
+// transposeSeed is the delivery constant when the caller supplied a script this request, or 0; the
+// session remembers the first non-zero one it is given.
+func (s *WredSource) Build(sessionKey, pageURL, ua, cookieHeader string, transposeSeed int) (WredBuild, error) {
 	if pageURL == "" {
 		return WredBuild{}, fmt.Errorf("wred source: no page url")
 	}
@@ -109,6 +119,9 @@ func (s *WredSource) Build(sessionKey, pageURL, ua, cookieHeader string) (WredBu
 		s.mu.Lock()
 		s.sessions[sessionKey] = sess
 		s.mu.Unlock()
+	}
+	if transposeSeed > 0 {
+		sess.transposeSeed = transposeSeed
 	}
 
 	// Advance the page clock before rebuilding, or the script reports the same telemetry and we hand the
@@ -159,8 +172,9 @@ func (s *WredSource) Build(sessionKey, pageURL, ua, cookieHeader string) (WredBu
 		Endpoint:   sess.endpoint,
 		Session:    sessionKey,
 		Cookies:    s.jar(sess.id),
-		PostIndex:  sess.posts,
-		UserAgent:  sess.userAgent,
+		PostIndex:     sess.posts,
+		UserAgent:     sess.userAgent,
+		TransposeSeed: sess.transposeSeed,
 	}
 	sess.posts++
 	sess.lastUsed = time.Now()
