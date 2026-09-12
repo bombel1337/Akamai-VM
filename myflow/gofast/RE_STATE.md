@@ -10203,3 +10203,24 @@ Other things in that repo worth recording:
 
 **Live A/B after the fix: still ~-1~** (genuine cleared, corrupt failed — valid run). Sizes 2770/4908/5349
 against the genuine 2771/4900/5306.
+
+#### Session 12 cont.25 — bm_sz key2 is NOT used by the sensor; wsl recalibrated; ajr preimage still unknown
+
+**bm_sz's second key: closed.** abck-tools reads the last two tilde fields as key1/key2. Measured on a
+live session (`bmszkey2_test.go`): key1 == our cipher seed == the wire prefix's field 4 (so our bmszSeed
+is right), and **key2 appears nowhere** — not as the transpose key, not in the decoded grid, not in the
+prefix. It is not needed to build a sensor. A live capture with cookies is now saved by that test
+(GOFAST_SAVE_SESSION) so hypotheses like this cost no further solves.
+
+**ajr digest preimage: still unknown.** With the form confirmed (abck-tools MN_S/ATS = sha256+hex, and
+the head is base64 of the 64-char hex), tried sha256 of sts, ssts, tid, key1, key2, key1+key2, sts+key1,
+sts+key2, bm_sz, section0, "sts,ssts", mev and ajt against six genuine digests: NONE matched. So it is
+not a plain field or a simple concatenation of the obvious ones.
+
+**wsl recalibrated.** Observed (used, total): 22373896/13162918 genuine, 43425484/33545940 on the Windows
+capture — total ~13-34M with used ABOVE it by 8-12M. Our bands (used 40-140M, total 30-75M) could not
+produce either sample and drew the two independently, so the gap between them was arbitrary. Now total is
+drawn once and used derives from it.
+
+Also checked and dismissed: js-vms (the other repo) is generic VM teaching material — 566 lines, no
+akamai references at all.

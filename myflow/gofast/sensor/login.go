@@ -1099,6 +1099,7 @@ type sessionConstants struct {
 
 func drawSessionConstants(sessRng *rand.Rand) sessionConstants {
 	dmvl := 45 + sessRng.Intn(30)
+	wslTotal := 12000000 + sessRng.Intn(23000000)
 	return sessionConstants{
 		Tid:       newTID(sessRng),
 		// dmvl and devl are the DeviceMotion / DeviceOrientation collection durations, and they are
@@ -1112,8 +1113,13 @@ func drawSessionConstants(sessRng *rand.Rand) sessionConstants {
 		S150:      300 + sessRng.Intn(5700),
 		S151:      400 + sessRng.Intn(5600),
 		S153:      500 + sessRng.Intn(499),
-		WslUsed:   40000000 + sessRng.Intn(100000000),
-		WslTotal:  30000000 + sessRng.Intn(45000000),
+		// Heap figures, recalibrated to what real sessions carry. Observed pairs (used, total):
+		// 22373896/13162918 on a genuine wred session and 43425484/33545940 on the Windows capture —
+		// so total runs ~13-34M and used sits ABOVE it by roughly 9-10M in both. The old bands (used
+		// 40-140M, total 30-75M) could not produce either sample, and drew the two independently so the
+		// gap between them was arbitrary.
+		WslUsed:   wslTotal + 8000000 + sessRng.Intn(4000000),
+		WslTotal:  wslTotal,
 		FieldHash: sessionFieldHash(sessRng),
 		VevMs:     1800 + sessRng.Intn(900),
 		MetaB:     4 + sessRng.Intn(4),
