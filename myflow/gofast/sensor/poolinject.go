@@ -193,6 +193,12 @@ var chromeMajorRe = regexp.MustCompile(`Chrome/(\d+)`)
 //	152 — the Sec-CH-UA the client actually sends (failed.har): Chromium, Not?A_Brand v24, Google
 //	      Chrome. Build 7977.75, seen on two independent Chrome 152 sessions (a browser capture carried
 //	      152.0.7977.78, so the 7977 line is right).
+//	153 — the ghostwire harvest that produced the current login canonical: a real Chrome on the repo
+//	      owner's own Windows machine, navigator.webdriver false, _abck observed at ~0~. Read straight
+//	      off that session's userAgentData (sww.s047/s065, s061 "153.0.8010.36") — GREASE is
+//	      "Not_A Brand" v8 and sits SECOND, between Google Chrome and Chromium. A GTM beacon in the same
+//	      capture independently reported uafvl "Google Chrome;153.0.8010.36|Not_A Brand;8.0.0.0|
+//	      Chromium;153.0.8010.36", which agrees on all three.
 //
 // GOFAST_CHROME_BUILD overrides the build half for a major that is listed. A major that is NOT listed
 // cannot be served safely — see KnownChromeUACH, which lets the request path refuse instead of shipping
@@ -204,6 +210,7 @@ var chromeUACH = map[string]struct {
 	"150": {"7871.46", []brandEntry{{"Not;A=Brand", "8"}, {"Chromium", ""}, {"Google Chrome", ""}}},
 	"151": {"7922.138", []brandEntry{{"Not=A?Brand", "99"}, {"Google Chrome", ""}, {"Chromium", ""}}},
 	"152": {"7977.75", []brandEntry{{"Chromium", ""}, {"Not?A_Brand", "24"}, {"Google Chrome", ""}}},
+	"153": {"8010.36", []brandEntry{{"Google Chrome", ""}, {"Not_A Brand", "8"}, {"Chromium", ""}}},
 }
 
 // KnownChromeUACH reports whether the UA's Chrome major has a UA-CH profile. Callers that can refuse

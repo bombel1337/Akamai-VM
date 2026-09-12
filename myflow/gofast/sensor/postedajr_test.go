@@ -1,0 +1,100 @@
+package sensor
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestPostedAjrCommitsToItsTail checks the ajr rule on the bytes gofast ACTUALLY POSTED.
+//
+// The unit test proves synthAjr is correct in isolation, which is not the same claim: between synthAjr
+// and the wire the grid passes through dvc sync, the script-generation adaptation, field substitution
+// and the transpose, any of which could rewrite or drop the field. This decodes the sensors saved under
+// jsrun/debug/ and re-derives the commitment from the transposed-back grid, so a pass means the payload
+// the edge received carried a self-consistent ajr.
+//
+//	go test ./sensor -run TestPostedAjrCommitsToItsTail -v -count=1
+func TestPostedAjrCommitsToItsTail(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join("..", "jsrun", "debug", "post*_sensor.txt"))
+	if err != nil || len(paths) == 0 {
+		t.Skip("no saved debug sensors — run the serve flow first")
+	}
+	var payloads []string
+	for _, p := range paths {
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			continue
+		}
+		s := strings.TrimSpace(string(b))
+		if strings.HasPrefix(s, "3;0;1;") {
+			payloads = append(payloads, s)
+		}
+	}
+	// The debug directory accumulates across serve runs, so the files can span two deliveries. Keep the
+	// largest single-delivery group: mixing them is a property of the scratch directory, not a defect in
+	// the payloads, and must not be reported as one.
+	payloads, paths = sameDeliveryGroup(payloads, paths)
+	if len(payloads) == 0 {
+		t.Skip("no v3 sensors among the saved debug files")
+	}
+	sd, _, derr := DeliveryFromPayloads(payloads)
+	if derr != nil {
+		t.Fatalf("delivery from payloads: %v", derr)
+	}
+	t.Logf("delivery: transpose key=%d", sd.Key)
+
+	for i, pl := range payloads {
+		d := DecodeV3(pl)
+		if !d.OK {
+			t.Errorf("%s: decode failed", filepath.Base(paths[i]))
+			continue
+		}
+		g := InvTransposeGrid(d.Plain, sd.Key)
+		v, ok := GetGridField(g, "ajr")
+		if !ok {
+			t.Logf("%s: no ajr field (omitted on this post)", filepath.Base(paths[i]))
+			continue
+		}
+		ajr := strings.Trim(v, `"`)
+		emitted, recomputed, shaped := ajrRecompute(ajr)
+		if !shaped {
+			t.Errorf("%s: ajr is not in <b64 digest>|N|tail shape: %q", filepath.Base(paths[i]), ajr)
+			continue
+		}
+		if emitted != recomputed {
+			t.Errorf("%s: POSTED ajr head does not commit to its tail\n  emitted    %s\n  recomputed %s\n  field %s",
+				filepath.Base(paths[i]), emitted, recomputed, ajr)
+			continue
+		}
+		t.Logf("%s: ajr OK  %s", filepath.Base(paths[i]), ajr)
+	}
+}
+
+// sameDeliveryGroup keeps the largest set of payloads sharing one section0 (wire field 5), with their
+// file paths. jsrun/debug accumulates across serve runs, so a mixed directory is normal there.
+func sameDeliveryGroup(payloads, paths []string) ([]string, []string) {
+	idx := map[string][]int{}
+	for i, p := range payloads {
+		f := strings.Split(p, ";")
+		if len(f) < 6 {
+			continue
+		}
+		idx[f[5]] = append(idx[f[5]], i)
+	}
+	var best []int
+	for _, v := range idx {
+		if len(v) > len(best) {
+			best = v
+		}
+	}
+	var op, oq []string
+	for _, i := range best {
+		op = append(op, payloads[i])
+		if i < len(paths) {
+			oq = append(oq, paths[i])
+		}
+	}
+	return op, oq
+}

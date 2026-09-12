@@ -10479,3 +10479,57 @@ narrower than the script's on three of four columns), and picks the active row u
 
 **Status.** ajr was the single identified blocker (cont.26). It is no longer guessed. The live 3-post
 run is the only remaining pass/fail.
+
+#### Session 13 cont.32 — ★★ canonical REBASED onto a real Windows Chrome (ghostwire) ★★
+
+**The defect.** The generator's canonical was harvested on a Mac: `sww.s045 = "MacIntel"`, `s051 "arm"`,
+`s057 "macOS"`, GPU "Apple M2 Max", `s029 "Europe/Tallinn"`, `s031 "en-US"`. The caller's user agent is
+`Windows NT 10.0; Win64; x64`. No real Chrome reports `Win64; x64` in its UA and `MacIntel` in
+`navigator.platform` — the silently-fatal contradiction class of cont.35. The bisect could not see it:
+carrier and donor both come from the same Mac source.
+
+It could not be patched either (splicing a device into a genuine grid breaks a clearing payload —
+`RetargetDeviceToPlatform` is off by default for that reason), and wred cannot supply a Windows grid:
+`info` reports `profiles: []` with the only builtin `builtin-desktop-chrome` on Mac Chrome 151, and
+`user_agent` overrides the UA STRING only — `navigator.platform` comes from the sandbox profile.
+
+**The harvest.** `gw_attach` launches a real Chrome over a debug pipe (no open port), non-headless, on
+the repo owner's own Windows machine. Verified before trusting it: `navigator.platform` Win32,
+**`navigator.webdriver` false**, tz Europe/Warsaw, languages pl-PL. Entry point is
+`https://www.zalando.pl/myaccount/`, which redirects to the real `accounts.zalando.com/authenticate`
+(the bare /authenticate 302s to an error page). The owner drove the mouse and keyboard by hand — no
+synthetic trajectory, which cont.22/23 measured as never passing — and **`_abck` reached `~0~`**.
+Four payloads captured (f3 = 2048, 0, 0, 32768).
+
+**The rebase.** The cleared session's post1 grid is structurally IDENTICAL to the old canonical: same 64
+fields in the same order, same 28 `sww` keys, behaviour fields already empty (`mev`/`kev`/`pev`/`tev`/
+`vev`/`if`/`oev` = "") and `ajt "10,1"` — the same template role. So it drops in. Now:
+Win32 / Windows / x86 / Europe-Warsaw / pl-PL / 2560x1440 / Radeon RX 6700 XT / Chrome 153.0.8010.36.
+Old file kept as `sensor/login_canonical.mac.bak.json`. The `tmpl*` anchor constants in login.go are
+dead (declared, never referenced), so no value-anchored substitution broke.
+
+`chromeUACH` gains a MEASURED 153 row: build 8010.36, GREASE `Not_A Brand` v8 sitting SECOND
+(Google Chrome, GREASE, Chromium) — read off the harvest's own `sww.s047`/`s065`/`s061`, and
+independently corroborated by a GTM beacon in the same capture reporting
+`uafvl=Google Chrome;153.0.8010.36|Not_A Brand;8.0.0.0|Chromium;153.0.8010.36`.
+`sensor/wincoherence_test.go` asserts that across majors 150-153 the device stays Win32/Windows/x86, the
+UA is the caller's verbatim, and s061's major matches the UA's — i.e. per caller ONLY the user agent and
+the UA-CH brands change.
+
+**ajr rule re-confirmed independently.** All four Windows captures satisfy
+`head == base64(hex(sha256(sum(tail))))` — 19/19 genuine samples now, across three deliveries.
+
+**Two corrections to cont.31 and to earlier notes in this session:**
+
+- `AtD`'s input is the CUMULATIVE session mouse log, not the per-post `mev` field. Proof: the Windows
+  post3 carries `mev ""` yet `ajr …|78|78,1,173081,1017,390`. An empty input takes the else branch and
+  gives N=-1; it gave 78. (`mouse.go` already keeps cumulative rows, so the generator is unaffected.)
+- The claim that vendor mouse rows sit in a narrow band `y in [60,117]` is WRONG — that was wred's
+  synthetic behaviour. Real human movement in this capture gives y in the hundreds (…,956,5xx and
+  …,1017,390), so gofast's y=441 was never anomalous.
+
+**Bisect status, stated honestly.** With the negative controls clean, only `ajr` and `delt` differ from
+the vendor's values at all; every other field arm was a no-op (our value already equals the vendor's),
+so those arms tested nothing. Whether our ajr/delt are WRONG is still unproven: `dvc` hashes
+tovl/delt/ajr/ajt/sts/ua, and `sts` and `ua` straddle the substitution boundary, so even the `dvcset`
+arm cannot isolate them. Do not read "ajr and delt fail" as "ajr and delt are wrong".
