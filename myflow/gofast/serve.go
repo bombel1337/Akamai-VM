@@ -511,6 +511,12 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 			// spawn. GOFAST_NO_AKRUN=1 disables the fallback for callers that want the pure-Go path only.
 			if missing := st.MissingConstants(); len(missing) > 0 && os.Getenv("GOFAST_NO_AKRUN") != "1" {
 				fmt.Fprintf(os.Stderr, "gofast serve: static extraction missing %v — recovering by running the delivery\n", missing)
+				// WHY it missed, not just what. The notes are only surfaced on a 422 today, so a delivery
+				// rescued by a slower tier hides the one thing that could fix the fast path — and din
+				// resolves statically in ~2s (pipeline.PredictDin), so a fallback is a defect worth seeing.
+				for _, n := range st.Notes {
+					fmt.Fprintf(os.Stderr, "gofast serve:   static said: %s\n", n)
+				}
 				if loc, lerr := sensor.ExtractScriptDataLocal(req.Script, req.Bmsz, ua, req.Abck); lerr != nil {
 					st.Notes = append(st.Notes, "dynamic: "+lerr.Error())
 				} else {
@@ -562,6 +568,11 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 			// the wred binary, which not every deploy has. GOFAST_NO_WRED=1 skips it.
 			if missing := st.MissingConstants(); len(missing) > 0 && os.Getenv("GOFAST_NO_WRED") != "1" {
 				fmt.Fprintf(os.Stderr, "gofast serve: still missing %v — solving the page in the sandbox\n", missing)
+				// The sandbox costs a browser launch plus a 3-round solve, bounded at 5 minutes. Reaching it
+				// means both cheaper tiers failed, so say what they reported before paying for it.
+				for _, n := range st.Notes {
+					fmt.Fprintf(os.Stderr, "gofast serve:   earlier tiers said: %s\n", n)
+				}
 				if wsd, werr := sensor.ExtractDeliveryViaWred(req.PageUrl, ua); werr != nil {
 					st.Notes = append(st.Notes, "wred: "+werr.Error())
 				} else if wsd.Ver != "" && sec0 != "" && wsd.Ver != sec0 {
