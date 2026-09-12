@@ -525,8 +525,11 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	g = SetGridField(g, "pc", strconv.Itoa(pc))
 	// jsrf1/jsrf2 ranges narrowed to the cleared session's (jsrf1 56498-100119, jsrf2 52-96). The old
 	// bands (10k-99k, 15-98) reached well below anything observed and produced values like 13967/27.
-	g = SetGridField(g, "jsrf1", strconv.Itoa(50000+rng.Intn(50000)))
-	g = SetGridField(g, "jsrf2", strconv.Itoa(45+rng.Intn(55)))
+	// jsrf2 is DERIVED from jsrf1 and sts, not drawn (jsrf.go). Two independent draws left a relation
+	// the edge can recompute permanently broken; verified 6/6 against a genuine session.
+	jsrf1, jsrf2 := jsrfPair(rng, stsMs)
+	g = SetGridField(g, "jsrf1", strconv.Itoa(jsrf1))
+	g = SetGridField(g, "jsrf2", strconv.Itoa(jsrf2))
 	// per-session perf counters — FROZEN in the template but hyper varies them every post (ranges from hyper.json:
 	// s148/s150/s151/s153 are PER-SESSION perf figures, not per-post: the vendor emits one value for each
 	// on every post of the session. Drawn from sessRng so they vary between sessions and never within one.

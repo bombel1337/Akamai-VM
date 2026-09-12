@@ -10172,3 +10172,34 @@ Remaining differences the offline diff still reports, as the worklist: the `ajr`
 sha; the preimage is unknown), s148/s150/s151/s153 (session-constant in both, but our bands are off —
 s151 2460 vs 7757), and mev/mevl/delt, which track session age and differ because the harness gives ours
 a different clock than the sandbox's warped one.
+
+#### Session 12 cont.24 — jsrf1/jsrf2 are COUPLED (from fxnatic/abck-tools), verified 6/6
+
+The repo owner found https://github.com/fxnatic/abck-tools (same author as the akamai-v3 validator).
+Its `Jrs`/`CalcDis` gave the shape of a relation we were violating:
+
+    factor = floor(100000*random + 10000)
+    digits = decimal of (sts * factor) read as six 2-digit numbers, stride 3 when len >= 18 else 2
+    jsrf2  = trunc(sqrt((d0-d1)^2 + (d2-d3)^2 + (d4-d5)^2))
+
+**Checked against a genuine wred session before adopting it: each post's own jsrf1 with that session's
+sts reproduces its jsrf2 EXACTLY, 6/6.** No other candidate input matched — sts+ssts and sts/1000 missed
+on every post. So jsrf2 is derived, and we were emitting two independent draws, leaving a relation the
+edge can recompute permanently broken.
+
+Also from the same formula: jsrf1 spans 10000..110000. Our band was 50000-100000, which cannot produce
+the 19208 and 103793 the genuine session carries.
+
+Implemented in `sensor/jsrf.go`; `jsrf_test.go` pins the relation against the captures and checks the
+generator's own pair is self-consistent over 300 sessions.
+
+Other things in that repo worth recording:
+  - `ExtractKeys(bm_sz)` reads the LAST TWO tilde fields as key1/key2. Our bmszSeed picks the first
+    all-digit field after index 0, which happens to be the same value (key1) on the captures seen, but
+    there is a SECOND key we do not use at all. Worth investigating.
+  - `MN_S`/`ATS` are sha256 + hex, matching the ajr digest's form (base64 of a 64-char hex sha256) —
+    consistent with what we emit; the preimage is still unknown.
+  - `Ab` (sum of char codes < 128), `Od`/`Rir` (a digit-range substitution cipher) — not yet placed.
+
+**Live A/B after the fix: still ~-1~** (genuine cleared, corrupt failed — valid run). Sizes 2770/4908/5349
+against the genuine 2771/4900/5306.
