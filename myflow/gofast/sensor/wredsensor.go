@@ -56,6 +56,13 @@ type wredSession struct {
 	posts         int
 	lastPayload   string // to detect a rebuild that produced the same bytes
 	lastUsed      time.Time
+	// queued are the payloads the SOLVE itself produced, handed out before any are rebuilt.
+	//
+	// A session's first sensor is not an ordinary one: the vendor's own opens with f3=2048 and a REDUCED
+	// grid (2769 bytes) and only then sends f3=0 full posts. `payload` always builds an ordinary one, so
+	// calling it for post 0 discarded the script's real opening sensor and gave the edge a session that
+	// began the way no browser's does.
+	queued []string
 }
 
 // NewWredSource starts the sandbox client. The caller closes it.
@@ -122,6 +129,25 @@ func (s *WredSource) Build(sessionKey, pageURL, ua, cookieHeader string, transpo
 	}
 	if transposeSeed > 0 {
 		sess.transposeSeed = transposeSeed
+	}
+
+	// Hand out what the solve built first, in order, so the session opens the way the script's own does.
+	if len(sess.queued) > 0 {
+		out := sess.queued[0]
+		sess.queued = sess.queued[1:]
+		sess.lastPayload = out
+		build := WredBuild{
+			SensorData:    out,
+			Endpoint:      sess.endpoint,
+			Session:       sessionKey,
+			Cookies:       s.jar(sess.id),
+			PostIndex:     sess.posts,
+			UserAgent:     sess.userAgent,
+			TransposeSeed: sess.transposeSeed,
+		}
+		sess.posts++
+		sess.lastUsed = time.Now()
+		return build, nil
 	}
 
 	// Advance the page clock before rebuilding, or the script reports the same telemetry and we hand the
@@ -206,11 +232,28 @@ func (s *WredSource) start(pageURL, ua, cookieHeader string) (*wredSession, erro
 		}
 	}
 	// post:false — the caller posts. Building here must not consume the session it is building for.
-	if _, serr := s.w.Call("solve", map[string]any{"url": pageURL, "rounds": 1, "post": false}, id, wredSolveTimeout); serr != nil {
+	// rounds:3 so the script runs its normal opening sequence and we capture the payloads IT chose to
+	// build, starting with the reduced f3=2048 one.
+	raw, serr := s.w.Call("solve", map[string]any{"url": pageURL, "rounds": 3, "post": false}, id, wredSolveTimeout)
+	if serr != nil {
 		_, _ = s.w.Call("close", map[string]any{}, id, 20*time.Second)
 		return nil, fmt.Errorf("wred source: solve: %w (%s)", serr, s.w.Stderr(6))
 	}
 	sess := &wredSession{id: id, lastUsed: time.Now()}
+	var solved struct {
+		Endpoint string `json:"endpoint"`
+		Posts    []struct {
+			Payload string `json:"payload"`
+		} `json:"posts"`
+	}
+	if json.Unmarshal(raw, &solved) == nil {
+		sess.endpoint = solved.Endpoint
+		for _, p := range solved.Posts {
+			if p.Payload != "" {
+				sess.queued = append(sess.queued, p.Payload)
+			}
+		}
+	}
 	// Ask the sandbox what it actually mounted. `info` reports the profile's real user agent, which is
 	// the identity the grid will describe regardless of what we asked for.
 	if raw, ierr := s.w.Call("info", map[string]any{}, id, 30*time.Second); ierr == nil {

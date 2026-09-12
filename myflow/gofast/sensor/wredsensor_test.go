@@ -50,6 +50,17 @@ func TestWredSourceBuildsASessionOfSensors(t *testing.T) {
 		if b.PostIndex != post {
 			t.Errorf("post%d: PostIndex=%d", post, b.PostIndex)
 		}
+		// A session opens with the script's REDUCED sensor (f3=2048), not an ordinary one. Calling
+		// `payload` for post 0 skipped it and started the session the way no browser does; the solve's
+		// own payloads are handed out first so the opening sequence is the script's.
+		if len(f) > 3 {
+			if post == 0 && f[3] != "2048" {
+				t.Errorf("post0 f3=%s, want 2048 — the session must open with the reduced sensor", f[3])
+			}
+			if post > 0 && f[3] == "2048" {
+				t.Errorf("post%d f3=2048; only the opening sensor is the reduced one", post)
+			}
+		}
 		t.Logf("post%d: %d bytes  seed=%s  endpoint=%.58s", post, len(b.SensorData), f[4], b.Endpoint)
 		wires = append(wires, b.SensorData)
 	}
