@@ -9,13 +9,21 @@ import (
 //
 // The references disagreed for years of this log because they were captured on DIFFERENT PAGES. ffs is
 // the page's form-field layout stream: the vendor sends it empty from the bare /authenticate page and
-// sends our canonical's exact stream (field 2 = -1) from the full login URL, where the form renders.
-// The app posts from the full login URL, so populated is the default; GOFAST_INF=empty is the bare page.
-// Either way inf === ffs (TestInfEqualsFfs).
+// sends our canonical's exact stream from the full login URL, where the form renders. The app posts from
+// the full login URL, so populated is the default; GOFAST_INF=empty is the bare page. Either way
+// inf === ffs (TestInfEqualsFfs).
+//
+// CORRECTED, 2026-09-12: field 2 is not a constant, so this test no longer demands one.
+//
+// It used to require the -1 form. That form is real — the Mac/Chrome-151 vendor fixture that CLEARED
+// carries it — but so is 2, which the Windows/Chrome-153 capture that cleared carries. Both are genuine;
+// the column varies by capture. The generator was forcing -1 over the canonical's own stream, and this
+// test pinned that in place. It now asserts the canonical's value, whatever machine the canonical came
+// from, which is what the generator emits.
 func TestInfFollowsThePage(t *testing.T) {
 	fx := loadFixtureForTest(t)
-	// The first nine-entry layout row the vendor sent from the login form on 2026-09-11.
-	const vendorFormHead = `0,-1,0,1,864,864,0;1,-1,0,0,2153,883,0;`
+	// The first two layout entries of the session that cleared (sensor/login_canonical.json).
+	const vendorFormHead = `0,2,0,1,864,864,0;1,2,0,0,2153,883,0;`
 
 	t.Run("default carries the login form's stream", func(t *testing.T) {
 		for i, g := range generateSession(t, fx, 3) {

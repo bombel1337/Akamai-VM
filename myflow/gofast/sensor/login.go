@@ -435,13 +435,27 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// Layout width is read BEFORE the edit: ffsLayoutWidth derives the keyboard block's page width from
 	// ffs field 4, and reading it afterwards would silently fall back to a hardcoded default.
 	layoutW := ffsLayoutWidth(g)
-	if cur, ok := fieldValue(g, "ffs"); ok {
-		val := ffsSecondFieldToMinusOne(cur)
-		if os.Getenv("GOFAST_INF") == "empty" {
-			val = ""
-		}
-		g = replaceBetween(g, `"ffs":"`, `"`, val)
-		g = replaceBetween(g, `"inf":"`, `"`, val)
+	// RETRACTED, 2026-09-12: do not force field 2 to any constant — emit the canonical's own value.
+	//
+	// The -1 rewrite was not wrong about its own capture. Field 2 simply is NOT a constant, and both
+	// values occur in sessions that CLEARED:
+	//
+	//	sensor/vendor/ (Mac, Chrome 151, 2026-08-19, cleared)   ffs field 2 = -1   (inf empty)
+	//	ghostwire Windows capture (Chrome 153, 2026-09-12, _abck ~0~)  ffs field 2 = 2
+	//
+	// Same page, same nine entries, same coordinates (864 / 2153,883 / …) — only that column differs. So
+	// forcing either value is a coin flip, and forcing -1 against the current canonical lost: the canonical
+	// IS the Windows session that cleared, and we were overwriting its genuine 2 with a literal from a
+	// different machine's capture. Diffing our posted grids against that session, ffs and inf were two of
+	// only four fields that differed at all.
+	//
+	// ffs is session-constant (byte-identical across that session's posts), so the canonical's copy is
+	// already the right answer for whatever machine the canonical was captured on. Leaving it alone also
+	// keeps inf === ffs without assigning them, since both are baked equal. GOFAST_INF=empty still blanks
+	// the pair for the bare-page reading.
+	if os.Getenv("GOFAST_INF") == "empty" {
+		g = replaceBetween(g, `"ffs":"`, `"`, "")
+		g = replaceBetween(g, `"inf":"`, `"`, "")
 	}
 	// vev: empty until post 2, then one entry held constant for the rest of the session
 	// (vendor: "", "3,2187;", "3,2187;", "3,2187;").
@@ -1134,18 +1148,18 @@ func drawSessionConstants(sessRng *rand.Rand) sessionConstants {
 	dmvl := 45 + sessRng.Intn(30)
 	wslTotal := 12000000 + sessRng.Intn(23000000)
 	return sessionConstants{
-		Tid:       newTID(sessRng),
+		Tid: newTID(sessRng),
 		// dmvl and devl are the DeviceMotion / DeviceOrientation collection durations, and they are
 		// drawn TOGETHER because the script collects both over the same window: the genuine session
 		// carries 49 and 48 on every post, and the August fixture 51/51 — always within a point or two.
 		// Drawing them independently produced pairs like 45 and 63, which claims the two listeners ran
 		// for visibly different times on a device that fires them from the same sensor.
-		Dmvl:      dmvl,
-		Devl:      dmvl + sessRng.Intn(3) - 1,
-		S148:      3000 + sessRng.Intn(2000),
-		S150:      300 + sessRng.Intn(5700),
-		S151:      400 + sessRng.Intn(5600),
-		S153:      500 + sessRng.Intn(499),
+		Dmvl: dmvl,
+		Devl: dmvl + sessRng.Intn(3) - 1,
+		S148: 3000 + sessRng.Intn(2000),
+		S150: 300 + sessRng.Intn(5700),
+		S151: 400 + sessRng.Intn(5600),
+		S153: 500 + sessRng.Intn(499),
 		// Heap figures, recalibrated to what real sessions carry. Observed pairs (used, total):
 		// 22373896/13162918 on a genuine wred session and 43425484/33545940 on the Windows capture —
 		// so total runs ~13-34M and used sits ABOVE it by roughly 9-10M in both. The old bands (used
@@ -1260,28 +1274,6 @@ func fieldValue(g, name string) (string, bool) {
 		return "", false
 	}
 	return g[start : start+end], true
-}
-
-// ffsSecondFieldToMinusOne rewrites field[1] of every `;`-separated ffs entry to -1.
-//
-// The vendor emits `0,-1,0,1,864,864,0;…` where our captured canonical has `0,2,0,1,864,864,0;…` — same
-// entries, same coordinates, only that field differs. Everything else about the stream is already right
-// because the canonical came from this same login page.
-func ffsSecondFieldToMinusOne(ffs string) string {
-	entries := strings.Split(strings.TrimSuffix(ffs, ";"), ";")
-	out := make([]string, 0, len(entries))
-	for _, e := range entries {
-		f := strings.Split(e, ",")
-		if len(f) < 2 {
-			continue
-		}
-		f[1] = "-1"
-		out = append(out, strings.Join(f, ","))
-	}
-	if len(out) == 0 {
-		return ""
-	}
-	return strings.Join(out, ";") + ";"
 }
 
 // firstPostOmits are the top-level keys the vendor's FIRST post does not carry.

@@ -91,7 +91,35 @@ func TestPreflightCallerSession(t *testing.T) {
 			}
 		}
 
-		// 4. ajr's head must commit to its own tail, on every post
+		// 4. ffs/inf must carry the canonical's own stream. The generator used to force field 2 to -1 from
+		// a 2026-09-11 reading; the Windows session that CLEARED carries 2 on all nine entries, and so does
+		// the canonical (which IS that session). This was one of only four fields that differed when our
+		// posted grids were diffed against it.
+		for _, k := range []string{"ffs", "inf"} {
+			v, has := GetGridField(grid, k)
+			if !has {
+				continue
+			}
+			s := strings.Trim(v, `"`)
+			if s == "" {
+				continue
+			}
+			for _, row := range strings.Split(strings.TrimSuffix(s, ";"), ";") {
+				c := strings.Split(row, ",")
+				if len(c) > 1 && c[1] != "2" {
+					fail("post%d: %s entry %q has field 2 = %s, want 2 (the cleared session's value)", post, k, row, c[1])
+					break
+				}
+			}
+		}
+		// The script writes both from one source, so they cannot disagree inside a single request.
+		if a, okA := GetGridField(grid, "ffs"); okA {
+			if b, okB := GetGridField(grid, "inf"); okB && a != b {
+				fail("post%d: inf differs from ffs", post)
+			}
+		}
+
+		// 5. ajr's head must commit to its own tail, on every post
 		ajr := ""
 		if v, ok := GetGridField(grid, "ajr"); !ok {
 			fail("post%d: no ajr in the grid", post)
