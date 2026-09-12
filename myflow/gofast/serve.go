@@ -222,15 +222,29 @@ func runServe(args []string) error {
 		addr = v
 	}
 	source := os.Getenv("GOFAST_SOURCE") // "" = offline generator, "wred" = akamai's own script
+	// Unknown flags are an ERROR, not a shrug. Silently ignoring them meant a stale binary took
+	// `--source wred` without complaint and quietly served the offline generator instead — the run looked
+	// fine and the sensors were the wrong ones.
 	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--addr" && i+1 < len(args):
+		switch args[i] {
+		case "--addr":
+			if i+1 >= len(args) {
+				return fmt.Errorf("--addr needs an address")
+			}
 			addr = args[i+1]
 			i++
-		case args[i] == "--source" && i+1 < len(args):
+		case "--source":
+			if i+1 >= len(args) {
+				return fmt.Errorf("--source needs a value (wred, or omit it for the offline generator)")
+			}
 			source = strings.TrimSpace(args[i+1])
 			i++
+		default:
+			return fmt.Errorf("gofast serve: unknown flag %q (want --addr <host:port> [--source wred])", args[i])
 		}
+	}
+	if source != "" && source != "wred" {
+		return fmt.Errorf("gofast serve: --source %q: want \"wred\" or omit it", source)
 	}
 
 	// SOURCE=wred: build each sensor with akamai's own script in the sandbox, keyed to the caller's
