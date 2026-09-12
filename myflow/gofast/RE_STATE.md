@@ -10257,3 +10257,50 @@ preimage has to come from the VM, which is what this repo's decompiler is for.
 
 **NEXT:** trace the sha256 call inside the VM to recover X. That is the whole remaining task for the
 offline generator; every other difference is cosmetic beside it.
+
+#### Session 12 cont.27 — locating the ajr digest: sha256 found, WebCrypto ruled out, three call sites enumerated
+
+Progress on the blocker from cont.26, all measured:
+
+**The hash is sha256, implemented in the outer JS.** `var ZA=function(Fd){...}` at offset ~60381 of the
+delivery carries the full K table (0x428a2f98…) and H0..H7 (0x6a09e667…) as HEX literals, with the
+standard 0x80 padding and 16-word blocks. `Aj7` hex-encodes its result. Note the constants are hex in the
+SOURCE — the numeric-table extractor finds none of them (`pipeline/sha256locate_test.go`), so table
+extraction is the wrong place to look for them.
+
+**It is the ONLY hash primitive in the script.** Searched for MD5 (0xd76aa478), SHA-1 (0x67452301,
+0x5a827999, 0x6ed9eba1), FNV (0x01000193, 0x811c9dc5) and the golden ratio (0x9e3779b9): zero hits. One
+K table, one H table.
+
+**WebCrypto is NOT used.** Hooking `crypto.subtle.digest` in the live realm (it exists and is a function)
+recorded ZERO calls while the script built a payload — which is also why the earlier tap over functions
+returning a 64-hex string caught nothing.
+
+**ZA has exactly three call sites** (a `[^A-Za-z0-9_$]ZA[^(]` sweep finds only the definition plus an
+unrelated local `ZA` inside a VM opcode handler):
+
+    1  wv7(Nm7):  jw = own enumerable keys of Nm7.<X>;  c07 = Aj7(ZA(jw.join(<sep>)))
+    2             Qv7 = for..in names of window.<X>.<Y> and of each of its members;
+                  return Aj7(ZA(JSON.stringify(Qv7)))
+    3  Ow7():     tWY = performance.getEntries();
+                  if (tWY.length) { s0Y += "".concat(e[propA], SEP).concat(e[propB]); VK7 = tWY.length;
+                                    Np7 = Aj7(ZA(s0Y)); } else { Np7 = <const> }
+
+**But the ajr digest VARIES EVERY POST** — 6 distinct digests across the harvest's 6 posts, with N going
+-1, -1, 1, 13, 34, 0. Sites 1 and 2 hash property NAMES (a browser-surface fingerprint: stable per
+browser), and site 3's `performance.getEntries()` returns ZERO entries in the wred realm, so it takes the
+else branch. None of the three explains per-post variation.
+
+**Conclusion: the ajr value is assembled in the VM bytecode layer, not in the outer JS.** That is
+consistent with `VK7` starting at `bl(WT)` (matching ajr's N = -1 on idle posts) and with the assembly
+`Pr7 = "".concat(Pt7(), SEP).concat(VK7)` being visible while the digest's own input is not.
+
+**Next:** decompile the VM region that writes ajr and follow its sha256 input, which is what
+decompiler.js exists for. Do NOT guess a preimage: cont.26 proved the edge verifies this digest, so a
+wrong guess is indistinguishable from the random value we emit today.
+
+Tooling added: `sensor/ajrprobe_test.go` (live-realm probes; note a blanket function tap BREAKS the
+script — the VM compares function identities — so only surgical hooks are usable),
+`sensor/ajrpreimage_test.go` (rebuilds candidate preimages from live performance entries and compares
+against the emitted digest; currently skips because the realm has no entries),
+`pipeline/sha256locate_test.go`, `pipeline/dumpsrc_test.go`.

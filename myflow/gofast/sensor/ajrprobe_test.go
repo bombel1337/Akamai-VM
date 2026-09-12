@@ -73,9 +73,32 @@ func TestAjrProbe(t *testing.T) {
 	eval("listFunctions", `(function(){try{var l=bmak.listFunctions();return (typeof l==="string")?l.slice(0,900):JSON.stringify(l).slice(0,900);}catch(e){return "threw: "+e}})()`)
 	eval("startTs", `String(bmak.startTs)`)
 
-	// Install a tap on every function that looks like it produces a 64-char hex digest, recording the
-	// ARGUMENTS it was called with. The script's own hashing goes through it, whatever it is named.
-	eval("install tap", `(function(){
+	// The sha256 round constants are NOT in the script's numeric tables, so the VM is probably not
+	// computing the hash itself. The obvious alternative is the native WebCrypto digest — which returns
+	// a Promise<ArrayBuffer>, not a hex string, which is exactly why the string-returning tap below saw
+	// nothing. Hook it directly and record what it is asked to hash.
+	eval("crypto present", `[typeof crypto, typeof (crypto&&crypto.subtle), typeof (crypto&&crypto.subtle&&crypto.subtle.digest), typeof TextEncoder]`)
+	eval("hook subtle", `(function(){
+	  globalThis.__dig = [];
+	  if (!(globalThis.crypto && crypto.subtle && crypto.subtle.digest)) return "no subtle";
+	  var orig = crypto.subtle.digest.bind(crypto.subtle);
+	  crypto.subtle.digest = function(alg, data){
+	    try {
+	      var bytes = new Uint8Array(data && data.buffer ? data.buffer : data);
+	      var asText = "";
+	      try { asText = new TextDecoder().decode(bytes); } catch(e){}
+	      globalThis.__dig.push({alg: (alg && alg.name) || String(alg), len: bytes.length, text: asText.slice(0,300)});
+	    } catch(e){ globalThis.__dig.push({err:String(e)}); }
+	    return orig(alg, data);
+	  };
+	  return "hooked";
+	})()`)
+
+	// NOTE: a blanket tap that wrapped every reachable function BROKE the script — get_telemetry threw
+	// "BJ[...] is not a function", because the VM stores and compares function identities. Only surgical
+	// hooks are safe here. Left behind the env guard as a record of what not to do.
+	if os.Getenv("AJR_BLANKET_TAP") == "1" {
+		eval("install tap", `(function(){
 	  globalThis.__ajrTap = [];
 	  var seen = new Set();
 	  function wrap(obj, name, path){
@@ -108,6 +131,7 @@ func TestAjrProbe(t *testing.T) {
 	  if (typeof bmak === "object") scan(bmak, "bmak", 0);
 	  return "tapped";
 	})()`)
+	}
 
 	// Make the script build ONE more payload with the tap in place.
 	raw, perr := w.Call("payload", map[string]any{"nudge_ms": 2500}, id, 90*time.Second)
@@ -122,6 +146,7 @@ func TestAjrProbe(t *testing.T) {
 		Posts []struct{ Payload string }
 	}{Posts: []struct{ Payload string }{{Payload: built.Payload}}}
 
+	eval("subtle.digest calls", `JSON.stringify((globalThis.__dig||[]).slice(0,10))`)
 	tap := eval("tap hits", `JSON.stringify((globalThis.__ajrTap||[]).slice(0,12))`)
 	if strings.Contains(tap, "fn") {
 		t.Logf("TAP CAPTURED HASH CALLS — the args above are the preimage candidates")
