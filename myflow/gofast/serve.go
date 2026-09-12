@@ -716,14 +716,30 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 			httpError(w, http.StatusBadGateway, werr.Error())
 			return
 		}
-		dumpExchange(&req, build.SensorData, key, build.PostIndex, nil)
-		// userAgent is the SANDBOX's, not the caller's: the sensor describes that machine, and posting it
-		// behind a different UA is the grid-vs-header contradiction akamai cross-checks. The caller must
-		// send this UA (and client hints for this platform) on the POST.
-		respUA := build.UserAgent
-		if respUA == "" {
-			respUA = ua
+
+		// RETARGET the device to the CALLER's platform. The sandbox mounts its own profile (a Mac) and
+		// that wins over the user_agent we pass, so the grid describes the sandbox's machine. A caller
+		// whose flow is fixed to one user agent cannot change it to suit us, and posting a Mac grid behind
+		// a Windows UA is the contradiction akamai cross-checks. Swap the device half for a real capture
+		// of the caller's platform; everything the script measured is left exactly as it built it.
+		respUA := ua
+		want := sensor.UAPlatformHint(ua)
+		if ua != "" && in.ScriptData.Key > 0 && want != "unknown" {
+			out, rerr := sensor.RetargetPayloadToPlatform(build.SensorData, in.ScriptData.Key, want)
+			if rerr != nil {
+				// Not fatal, but the caller must know which identity to post behind, so fall back to
+				// advertising the sandbox's rather than silently shipping a mismatched pair.
+				fmt.Fprintf(os.Stderr, "gofast serve: could not retarget the device to %s: %v\n", want, rerr)
+				if build.UserAgent != "" {
+					respUA = build.UserAgent
+				}
+			} else {
+				build.SensorData = out
+			}
+		} else if build.UserAgent != "" {
+			respUA = build.UserAgent
 		}
+		dumpExchange(&req, build.SensorData, key, build.PostIndex, nil)
 		resp := map[string]string{
 			"sensorData":      build.SensorData,
 			"context":         key,

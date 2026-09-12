@@ -1,0 +1,98 @@
+package sensor
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+)
+
+// TestRetargetSwapsOnlyTheDevice checks the property the whole idea rests on: a sandbox-built sensor
+// can be made to describe the caller's platform while everything the script MEASURED stays exactly as
+// it built it. Swapping more than the device would throw away the reason for using the real script.
+//
+// Runs against a real payload saved by `serve --source wred` (jsrun/debug/post1_sensor.txt) when one is
+// present, and needs the delivery's transpose seed in GOFAST_TSEED.
+//
+//	GOFAST_TSEED=8592986 go test ./sensor -run TestRetargetSwapsOnlyTheDevice -v -count=1
+func TestRetargetSwapsOnlyTheDevice(t *testing.T) {
+	raw, err := os.ReadFile("../jsrun/debug/post1_sensor.txt")
+	if err != nil {
+		t.Skip("no saved wred payload at jsrun/debug/post1_sensor.txt")
+	}
+	seed := 0
+	if v := os.Getenv("GOFAST_TSEED"); v != "" {
+		_, _ = fmtSscan(v, &seed)
+	}
+	if seed == 0 {
+		t.Skip("set GOFAST_TSEED to the delivery's transpose seed")
+	}
+	payload := strings.TrimSpace(string(raw))
+
+	before := DecodeV3(payload)
+	if !before.OK {
+		t.Fatalf("decode: %s", before.Reason)
+	}
+	canonBefore := InvTransposeGrid(before.Plain, seed)
+	if !json.Valid([]byte(canonBefore)) {
+		t.Skipf("transpose seed %d does not decode this payload", seed)
+	}
+	t.Logf("before: platform=%s", DevicePlatformOf(canonBefore))
+
+	out, err := RetargetPayloadToPlatform(payload, seed, "Windows")
+	if err != nil {
+		t.Fatalf("retarget: %v", err)
+	}
+	after := DecodeV3(out)
+	if !after.OK {
+		t.Fatalf("retargeted payload does not decode: %s", after.Reason)
+	}
+	canonAfter := InvTransposeGrid(after.Plain, seed)
+	if !json.Valid([]byte(canonAfter)) {
+		t.Fatal("retargeted grid is not valid JSON")
+	}
+	t.Logf("after : platform=%s", DevicePlatformOf(canonAfter))
+
+	if DevicePlatformOf(canonAfter) != "Windows" {
+		t.Errorf("platform is still %s", DevicePlatformOf(canonAfter))
+	}
+	// the wire envelope must be untouched
+	if before.Section0 != after.Section0 || before.Meta != after.Meta || before.Seed != after.Seed {
+		t.Errorf("envelope changed: section0/meta/seed %s,%s,%d -> %s,%s,%d",
+			before.Section0, before.Meta, before.Seed, after.Section0, after.Meta, after.Seed)
+	}
+
+	// Everything that is not a device field must be byte-identical: this is what keeps the script's own
+	// measurements intact.
+	var a, b map[string]json.RawMessage
+	if json.Unmarshal([]byte(canonBefore), &a) != nil || json.Unmarshal([]byte(canonAfter), &b) != nil {
+		t.Fatal("unmarshal")
+	}
+	for k, av := range a {
+		if k == "sww" || k == "din" {
+			continue
+		}
+		if string(b[k]) != string(av) {
+			t.Errorf("non-device field %q changed", k)
+		}
+	}
+	// and inside sww, only the device members may move
+	device := map[string]bool{}
+	for _, f := range deviceFields {
+		device[f] = true
+	}
+	var sa, sb map[string]json.RawMessage
+	_ = json.Unmarshal(a["sww"], &sa)
+	_ = json.Unmarshal(b["sww"], &sb)
+	for k, av := range sa {
+		if device[k] {
+			continue
+		}
+		if string(sb[k]) != string(av) {
+			t.Errorf("non-device sww field %q changed: %s -> %s", k, av, sb[k])
+		}
+	}
+	if ua, _ := GetGridField(canonAfter, "s041"); !strings.Contains(ua, "Windows") {
+		t.Errorf("s041 is not a Windows UA: %.60s", ua)
+	}
+}
