@@ -10533,3 +10533,63 @@ the vendor's values at all; every other field arm was a no-op (our value already
 so those arms tested nothing. Whether our ajr/delt are WRONG is still unproven: `dvc` hashes
 tovl/delt/ajr/ajt/sts/ua, and `sts` and `ua` straddle the substitution boundary, so even the `dvcset`
 arm cannot isolate them. Do not read "ajr and delt fail" as "ajr and delt are wrong".
+
+#### Session 13 cont.33 — our payload is MARGINAL, not dead; three more "canonical overwritten by a draw" bugs
+
+**The most important measurement of the session.** Posting our UNMODIFIED payload into five fresh
+sessions, with the vendor's payloads interleaved as a control:
+
+    vendorbase control  x9   ~0~ every time (channel good throughout)
+    ours, identical bytes x5 ~0~, ~-1~, ~-1~, ~-1~, ~-1~
+
+Our bytes cleared **1 of 5**; the vendor's cleared **9 of 9**. The re-encode that the null arm performs
+is a byte-exact no-op (`TestLiveRoundTripIsNoOp`: 6/6 identical; `TestVendorPayloadRoundTrip`: 8/8), so
+those five arms posted the SAME BYTES and got opposite verdicts. The failure is a threshold we are
+marginally missing, not a single broken gate — which also explains why six different groups can each
+"fix" it.
+
+**RETRACTION — two sweeps I ran are inadmissible.** I ran `--carrier vendor --controls 3` and
+`--carrier ours --controls 3` WITHOUT `--repeat`, and reported their verdicts as causal (counters/ajr/
+delt/identity "fail"; eight groups "FIX"). Single-shot arms cannot survive a 1-in-5 noise floor. The
+harness already has the rule for this (cont.28: a split reading is **FLAKY — no verdict**) and I did not
+use it. Both sets of verdicts are withdrawn. The giveaway was an arm that substituted NOTHING
+(`keyboard substituted []`) yet "FIXED THE CLEAR".
+
+**Admissible sweep** (`--carrier ours --repeat 3 --controls 3`, no `--dvc-sync`; all six vendorbase
+checkpoints `~0,0,0~`):
+
+    FIXES 3/3:  streams  devmotion  perf  dsi  fwd  mstrest
+    FAILS 3/3:  counters  ajr  identity  s1xx
+    FLAKY:      keyboard  mouse  device  sww
+
+**`ajr` is FIXED — confirmed.** cont.29 had it FIXES 3/3; with the recovered preimage (cont.31) it is
+now FAILS 3/3, i.e. substituting the vendor's ajr no longer rescues anything.
+
+**Three more instances of ONE bug pattern: a genuine value from a clearing session, overwritten by a
+modelled draw.** The canonical is now that session (cont.32), so every field it carries is already right.
+
+- `ffs`/`inf` — a rewrite forced field 2 to -1. NOT wrong about its own capture: the Mac/Chrome-151
+  vendor fixture that cleared carries -1. But the column is not constant — the Windows/Chrome-153
+  capture that cleared carries 2. Forcing either is a coin flip; emit the canonical's own.
+  `ffsSecondFieldToMinusOne` deleted, and `inf_test` had been pinning the -1 form in place.
+- `dme`/`doe` — `dmvl` drawn over 45..74, a band fitted to one capture. It cannot produce the
+  canonical's 270/271 at all. Across cleared references the pair runs 48/49, 51/51, 54/55, 270/271, so
+  no narrow band is right.
+- `s148/s150/s151/s153` — drawn over the canonical's 4223/891/2261/541. I had explicitly declined to
+  change these, reasoning the values "sit inside a plausible range" so the difference was per-session
+  noise. That was an assumption; the sweep's FIXES 3/3 contradicted it.
+
+**RETRACTION — the `vev` "bug" was a test artifact.** `ourvsgenuine_test` named dumps by loop index and
+paired `ours[i]` with `genuine[i]`. jsrun/debug accumulates across runs, so the same-delivery group
+started at post1 and the comparison compared our postIdx 2 against the genuine postIdx 1. `vev` is
+emitted correctly. The `dsi`/`fwd`/`pc` comparison made in the same breath is tainted by the same
+misalignment and proves nothing. Fixed: dumps are named after their source file, posts aligned by real
+index.
+
+**Also settled, so they are not worth re-testing:** the cipher seed IS correct (bm_sz field[2], verified
+against the wire); `pur` matches the caller's pageUrl; `meta` matches the cleared Mac fixture and
+RE_STATE line 44 records it as not strictly checked; an empty `kev` is compatible with clearing (the Mac
+fixture that cleared carries `kev:""`, `kc:0`, `kevl:1`).
+
+**PENDING:** a re-sweep with ajr + streams + devmotion + perf all fixed, to see whether the fault set
+shrinks. Until it lands, none of the four fixes is known to move the live outcome.
