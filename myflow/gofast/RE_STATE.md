@@ -10040,3 +10040,43 @@ OFFLINE work available while the channel rests:
     field by field against the cleared references at comparable session ages);
   - fix the frozen session: posts 3-5 are identical in size because mev caps at 24 rows and nothing else
     evolves, while the vendor's posts keep changing and its post4 is the f3=16384 submit post.
+
+#### Session 12 cont.20 — the field-level bisect results are an ARTIFACT; the harness cannot localize this
+
+Channel recovered (vendor 2/2). Re-ran the field sweep; all six vendorbase controls passed:
+
+    ssts, delt, tst, fct, ajr, ajt  each FIX the clear (2/2)     mevl, mc, tovl  FLAKY
+
+Tested the one hypothesis with an independent rationale — that our clock origin (first-send minus 27ms,
+cont.17) contradicts the server's own view of when it issued the cookies, since a cold API call can post
+20s after the page GET. `GOFAST_ANCHOR=caller` (anchor at the caller's real page GET): **0/3, failed.**
+
+Then removed `--dvc-sync` and re-ran the two strongest fields WITH the negative control:
+
+    vendorbase ~0,0,0~   control(corrupted) ~-1,-1,-1~
+    ssts ~-1,-1,-1~   ajr ~-1,-1,-1~      BOTH STOP FIXING
+
+So the field-level "fixes" came from the harness re-deriving dvc, not from the values. But the story does
+not close: `dvcprefix` (re-derives dvc, substitutes nothing) ALSO fails 2/2. Neither the substitution
+alone nor the dvc re-derivation alone fixes it, yet together they do — which is not a causal mechanism,
+it is the harness returning inconsistent answers across configurations.
+
+Also ruled out this round: dvc is self-consistent with its own grid (TestDvcSelfConsistent passes, UA
+included) and the harness calls the SAME synthDvcPrefix the generator does, so dvc-sync is not silently
+substituting a better implementation.
+
+**The only facts that reproduce across every configuration today:**
+  - the vendor's payloads clear (positive control, ~15/15 across runs)
+  - corrupted payloads fail (negative control, 15/15)
+  - OUR payloads never cleared in ~20 consecutive accept sessions, across: re-baselined canonical,
+    caller anchor, 25s gaps, 6 posts, capped mouse stream
+
+That last point also refutes "we are marginal": a payload sitting at a 50% threshold would have cleared
+somewhere in 20 sessions. It never did. The bisect arms that cleared therefore do NOT indicate our
+payload is close.
+
+**CONCLUSION: the reverse-bisect harness cannot localize this fault, and the offline generator is not
+close to clearing.** Further bisect runs are not worth the channel. The two paths that actually produce
+a cleared session are (a) `gofast bridge` (works today, but relays instead of returning a sensor), and
+(b) having wred BUILD the sensor against the caller's own cookies/UA so the grid is genuine by
+construction and still postable by the caller — untested, and the next thing worth building.
