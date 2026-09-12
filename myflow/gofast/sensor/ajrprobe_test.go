@@ -72,6 +72,11 @@ func TestAjrProbe(t *testing.T) {
 	// of them, that is the formula rather than another guess at a preimage.
 	eval("listFunctions", `(function(){try{var l=bmak.listFunctions();return (typeof l==="string")?l.slice(0,900):JSON.stringify(l).slice(0,900);}catch(e){return "threw: "+e}})()`)
 	eval("startTs", `String(bmak.startTs)`)
+	// listFunctions/applyFunc are the script's own handle on its internals. listFunctions() is not
+	// callable, so find out what it actually IS before dismissing it.
+	eval("listFunctions type", `[typeof bmak.listFunctions, Object.prototype.toString.call(bmak.listFunctions), (bmak.listFunctions&&bmak.listFunctions.length)||null]`)
+	eval("listFunctions value", `(function(){var v=bmak.listFunctions; try{return JSON.stringify(v).slice(0,600);}catch(e){return String(v).slice(0,600);}})()`)
+	eval("applyFunc type", `[typeof bmak.applyFunc, String(bmak.applyFunc).slice(0,200)]`)
 
 	// The sha256 round constants are NOT in the script's numeric tables, so the VM is probably not
 	// computing the hash itself. The obvious alternative is the native WebCrypto digest — which returns

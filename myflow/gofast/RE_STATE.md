@@ -10304,3 +10304,36 @@ script — the VM compares function identities — so only surgical hooks are us
 `sensor/ajrpreimage_test.go` (rebuilds candidate preimages from live performance entries and compares
 against the emitted digest; currently skips because the realm has no entries),
 `pipeline/sha256locate_test.go`, `pipeline/dumpsrc_test.go`.
+
+#### Session 12 cont.28 — ajr localised to the outer JS string tables; VM programs ruled out
+
+Progress, all measured:
+
+**`ajr` is NOT in the VM bytecode.** `VMProgramsFromScript` extracts exactly TWO programs from the
+delivery (2477 and 954 bytes) and their embedded strings are window/navigator/userAgent/split/join/
+isArray — the dvc/din check programs. Neither contains ajr, ajt or the separator. So the telemetry grid,
+ajr included, is assembled in the OUTER JS. (`pipeline/ajrvm_test.go`)
+
+**The field name lives in a cracked string table.** "ajr" appears ZERO times as a literal in the script.
+Of the 20 string tables, cracking them with `CrackTable` seeded by `TableIndexHintsAliased` decodes six;
+**table `kA` index 117 == "ajr"** (key "C9PTznl8+T}Q]@D3[#E", score 112/168). Its neighbours 116/118 are
+"password" and "send", so the hit is real rather than a decode artifact. (`pipeline/ajrstring_test.go`)
+
+**Assembly fragments read so far:**
+
+    Pr7 = "".concat(Pt7(), SEP).concat(VK7)          // VK7 starts at bl(WT) — matches ajr's N = -1
+    Pt7 = function(){ ... OG7 = window.<X>.<Y>;
+          H77 = "".concat(OG7[a], SEP).concat(OG7[b], SEP).concat(OG7[c]); ... }
+
+**bmak's own handles:** `bmak.listFunctions` is an EMPTY OBJECT (a registry, unpopulated here), and
+`bmak.applyFunc` is real: `function(){return FlM.apply(this,[ZZ,arguments]);}` — a dispatcher into the
+internals with a fixed handle. With the registry empty the callable names are unknown, but applyFunc is a
+live handle worth pursuing.
+
+**Still open:** which of sha256's three call sites feeds ajr, and what reaches it. The obstacle is that
+sites 1 and 2 hash property NAMES (stable per browser) while the digest changes every post, and site 3's
+performance.getEntries() is empty in the sandbox — so the per-post input has not been identified.
+
+NEXT: resolve the `kA[117]` accessor in the source to find the ajr ASSIGNMENT (the accessor is an
+aliased `fn()[idx(N)]` pattern), then read what it is assigned from. That is a source-level trace now
+that the table key is known, not a VM decompilation.
