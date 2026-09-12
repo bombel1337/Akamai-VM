@@ -717,12 +717,20 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		dumpExchange(&req, build.SensorData, key, build.PostIndex, nil)
+		// userAgent is the SANDBOX's, not the caller's: the sensor describes that machine, and posting it
+		// behind a different UA is the grid-vs-header contradiction akamai cross-checks. The caller must
+		// send this UA (and client hints for this platform) on the POST.
+		respUA := build.UserAgent
+		if respUA == "" {
+			respUA = ua
+		}
 		resp := map[string]string{
-			"sensorData": build.SensorData,
-			"context":    key,
-			"userAgent":  ua,
-			"endpoint":   build.Endpoint,
-			"cookies":    build.Cookies,
+			"sensorData":      build.SensorData,
+			"context":         key,
+			"userAgent":       respUA,
+			"endpoint":        build.Endpoint,
+			"cookies":         build.Cookies,
+			"secChUaPlatform": `"` + sensor.UAPlatformHint(respUA) + `"`,
 		}
 		w.Header().Set("content-type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)

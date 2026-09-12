@@ -47,6 +47,7 @@ type WredSource struct {
 type wredSession struct {
 	id          string // wred's session id
 	endpoint    string // collection endpoint the script named
+	userAgent   string // the UA the sandbox's profile ACTUALLY carries — see Build
 	posts       int
 	lastPayload string // to detect a rebuild that produced the same bytes
 	lastUsed    time.Time
@@ -78,6 +79,14 @@ type WredBuild struct {
 	Session    string
 	Cookies    string
 	PostIndex  int
+	// UserAgent is the identity the SENSOR DESCRIBES, which the caller must send on the POST.
+	//
+	// The sandbox's profile wins over the `user_agent` config: a session opened with a Windows UA still
+	// produced a grid reporting MacIntel, macOS and an Apple M2 Pro renderer. Posting that grid behind a
+	// Windows UA is the userAgentData-vs-Sec-CH-UA contradiction akamai cross-checks, and it is why a
+	// genuine, correctly-keyed sensor still failed to clear. So the caller is told what the sensor says
+	// it is, rather than being echoed back what it asked for.
+	UserAgent string
 }
 
 // Build returns the next sensor for `sessionKey`. The first call for a key opens a sandbox session,
@@ -151,6 +160,7 @@ func (s *WredSource) Build(sessionKey, pageURL, ua, cookieHeader string) (WredBu
 		Session:    sessionKey,
 		Cookies:    s.jar(sess.id),
 		PostIndex:  sess.posts,
+		UserAgent:  sess.userAgent,
 	}
 	sess.posts++
 	sess.lastUsed = time.Now()
@@ -186,7 +196,45 @@ func (s *WredSource) start(pageURL, ua, cookieHeader string) (*wredSession, erro
 		_, _ = s.w.Call("close", map[string]any{}, id, 20*time.Second)
 		return nil, fmt.Errorf("wred source: solve: %w (%s)", serr, s.w.Stderr(6))
 	}
-	return &wredSession{id: id, lastUsed: time.Now()}, nil
+	sess := &wredSession{id: id, lastUsed: time.Now()}
+	// Ask the sandbox what it actually mounted. `info` reports the profile's real user agent, which is
+	// the identity the grid will describe regardless of what we asked for.
+	if raw, ierr := s.w.Call("info", map[string]any{}, id, 30*time.Second); ierr == nil {
+		var info struct {
+			UserAgent string `json:"user_agent"`
+		}
+		if json.Unmarshal(raw, &info) == nil {
+			sess.userAgent = info.UserAgent
+		}
+	}
+	if ua != "" && sess.userAgent != "" && uaPlatform(ua) != uaPlatform(sess.userAgent) {
+		fmt.Fprintf(os.Stderr,
+			"gofast: WARNING: you asked for a %s user agent but the sandbox profile is %s.\n"+
+				"  The sensor describes the SANDBOX's machine, so POST it with the userAgent this API\n"+
+				"  returns (%s) and matching client hints, or akamai sees the grid and the request\n"+
+				"  disagree about which browser sent them.\n",
+			uaPlatform(ua), uaPlatform(sess.userAgent), sess.userAgent)
+	}
+	return sess, nil
+}
+
+// UAPlatformHint is the Sec-CH-UA-Platform value that goes with a user agent, so a caller can send
+// client hints that agree with the machine the sensor describes.
+func UAPlatformHint(ua string) string { return uaPlatform(ua) }
+
+// uaPlatform names the OS a user-agent string claims, for the coherence warning above.
+func uaPlatform(ua string) string {
+	switch {
+	case strings.Contains(ua, "Windows"):
+		return "Windows"
+	case strings.Contains(ua, "Macintosh"):
+		return "macOS"
+	case strings.Contains(ua, "Android"):
+		return "Android"
+	case strings.Contains(ua, "Linux"):
+		return "Linux"
+	}
+	return "unknown"
 }
 
 // Release closes one sandbox session. Callers should release when their login flow finishes; Reap
