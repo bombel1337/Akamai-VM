@@ -10403,3 +10403,79 @@ the constant identifiers Z2/EC/bf/… resolved to numbers first), then disassemb
 kA[117] and following its input. That is a multi-session reverse-engineering task, not a fix that lands
 in one sitting. Nothing about cont.26 changes: the edge verifies this digest, so the offline generator
 cannot clear until it is recovered, and no value may be guessed.
+
+#### Session 13 cont.31 — ★★★ ajr PREIMAGE RECOVERED: the head commits to the tail ★★★
+
+The blocker from cont.26 is solved. `ajr` is not opaque and never was: **its head is a commitment to its
+own tail**, so the edge can verify it from the payload alone — which is exactly the check cont.26
+measured.
+
+    ajr = base64( hex( sha256( String(SUM) ) ) ) + "|" + N + "|" + ROW.join(",")
+    SUM = sum of the ROW's decimal columns, skipping falsy ones
+
+**How it was recovered (no guessing at any step).**
+
+1. *Killed the last standing hypothesis first.* cont.27 left sha256 call site 3 open —
+   `tWY = performance.getEntries(); … VK7 = tWY.length` — because `VK7` is exactly ajr's `N`. A wred
+   `prelude` ("source run in the realm before the sensor script, for recorders", describe.json)
+   recorded every performance-API call from inside the realm: the script called `getEntries()` **zero
+   times**, only one `getEntriesByType` returning 0 entries, while ajr's N still moved -1,-1,0,6 with a
+   distinct digest per post. So `VK7 != getEntries().length` and site 3 is not the producer.
+   (`sensor/ajrrecord_test.go`.) The earlier test skipped here because it sampled the buffer AFTER the
+   script ran — it was measuring the wrong instant, not proving the site dead.
+2. *Tapped the hash itself.* `akrun.js` with `AKRUN_SHA_TAP=1` (locates sha256 by its K table, not by
+   its rotating name) captured 80 inputs; a new `_sha_grid.json` dump puts the grid THIS RUN BUILT
+   beside them, so a match needs no cross-session alignment. Every captured input was a 3-4 digit
+   number. `sha256("1108")` was the emitted digest, and the field's own tail was `64,1,52,585,406` —
+   **64+1+52+585+406 = 1108**.
+3. *Read the producer.* Stack capture in the tap (the delivery is one minified line under `(0,eval)`,
+   so a frame's COLUMN is the source offset) put all 80 calls at ONE site: `KAD` @183865, from `qR1`
+   @369432. `KAD` and its helper `AtD` @178089 are in CLEAR TEXT:
+
+       var AtD = function(LHD){                       // LHD is the mev string, `row;row;...;`
+         var dcD = -1, VED = [];
+         if (!!LHD && typeof LHD === 'string' && LHD.length > 0) {
+           var StD = LHD.split(';');
+           if (StD.length > 1 && StD[StD.length-1] === '') StD.pop();
+           dcD = Math.floor(Math.random() * StD.length);           // N is a UNIFORM row index
+           var gAD = StD[dcD].split(',');
+           for (var k in gAD) if (!isNaN(gAD[k]) && !isNaN(parseInt(gAD[k],10))) VED.push(gAD[k]);
+         } else {
+           VED = [String(ZT(1,5)),'1',String(ZT(20,70)),String(ZT(100,300)),String(ZT(100,300))];
+         }
+         return [dcD, VED];
+       };
+       function KAD(gGD){
+         var jHD = AtD(gGD[<mev>]), Z5D = jHD[1], l5D = 0;
+         for (i...) { var b = parseInt(Z5D[i],10); if (b) l5D = l5D + b; }
+         return [ btoa(hex(sha256(l5D))), jHD[0], Z5D ].join('|');
+       }
+
+   with `ZT(lo,hi) = Math.round(Math.random()*(hi-lo)+lo)` (inclusive). Confirmed by tapping `AtD`'s
+   argument: it is the **mev string**, `row;row;...;`.
+
+**Verification.** The rule holds on **15 of 15 distinct genuine captures** — login_canonical,
+canon_post0..5, res_good0..2 and session_full, INCLUDING the session that cleared — and on every akrun
+run. Zero failures. All six genuine `N=-1` rows also land inside the script's literal ZT bounds,
+confirming the else-branch independently.
+
+**Why every earlier search missed it.** The preimage is a short decimal string like "1108". It is not a
+field, not a grid view, not a concatenation, not a surface hash — nothing in the payload looks like it.
+cont.25/cont.30 tested 10 grid views and every simple combination and could not have found this.
+
+**Two long-standing notes in the source were WRONG and are retracted:**
+
+- `ajrHead`'s "THE DIGEST IS OPAQUE, so a well-formed random one is the right thing to emit … the
+  server has nothing to recompute it from". The variation with no new ajax is just the uniform row
+  pick; the server recomputes the digest from parts 2 and 3, which we send it.
+- `synthAjr` picked the row "among the last few", fitted to two late samples. `AtD` is uniform over all
+  rows, and the vendor really does send low indices (N=1 canon_post2, N=0 canon_post5).
+
+**Shipped** (`sensor/login.go`): `ajrHead(rng, postIdx, tail)` now returns the commitment; `synthAjr`
+builds the tail FIRST, uses the script's literal ZT bounds on the idle branch (the old ranges were
+narrower than the script's on three of four columns), and picks the active row uniformly.
+`sensor/ajrdigest_test.go` checks the rule against the committed captures and over 1200 generated posts.
+`go test ./...` green.
+
+**Status.** ajr was the single identified blocker (cont.26). It is no longer guessed. The live 3-post
+run is the only remaining pass/fail.

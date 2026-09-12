@@ -892,32 +892,49 @@ func synthMevCal(rng *rand.Rand, M, endT int) (mev string, lastT int) {
 	return b.String(), lastT
 }
 
-// ajrHead renders part 1 of `ajr`, which CHANGED FORMAT and which gofast was still emitting the old way.
+// ajrHead renders part 1 of `ajr`: a COMMITMENT to part 3, not an opaque per-post value.
 //
-// Deliveries up to at least 2026-08-19 (the stored vendor fixture) carried index/value pairs over one
-// magnitude V — `1,V,2,V/2,3,V/3` — and synthAjr was reverse-engineered from those. The current script
-// emits a per-post SHA-256 instead, base64'd as its 64-char HEX text, not as raw bytes:
+// Recovered from the delivery itself, then verified. The producer is one function (`KAD`, offset 183865
+// of the captured delivery) over a helper (`AtD`, offset 178089) that is in clear text:
 //
-//	vendor  base64("e0850a775c17a87060c0cf6efad1020e0cbef5a44ba942bef6add5776598de53")|-1|5,1,68,106,103
-//	ours    1,6928638,2,3464319,3,2309546|-1|4,1,29,137,294                            <- the old format
+//	var AtD = function(LHD){                       // LHD is the mev string, `row;row;...;`
+//	  var dcD = -1, VED = [];
+//	  if (!!LHD && typeof LHD === 'string' && LHD.length > 0) {
+//	    var StD = LHD.split(';');
+//	    if (StD.length > 1 && StD[StD.length-1] === '') StD.pop();   // drop the trailing delimiter
+//	    dcD = Math.floor(Math.random() * StD.length);                // a UNIFORM row index
+//	    var gAD = StD[dcD].split(',');
+//	    for (var k in gAD) if (!isNaN(gAD[k]) && !isNaN(parseInt(gAD[k],10))) VED.push(gAD[k]);
+//	  } else {                                                       // no rows yet -> synthetic
+//	    VED = [String(ZT(1,5)), '1', String(ZT(20,70)), String(ZT(100,300)), String(ZT(100,300))];
+//	  }
+//	  return [dcD, VED];
+//	};
+//	function KAD(gGD){
+//	  var jHD = AtD(gGD[<mev>]), Z5D = jHD[1], l5D = 0;
+//	  for (i...) { var b = parseInt(Z5D[i], 10); if (b) l5D = l5D + b; }     // SUM, skipping falsy
+//	  return [ btoa(hex(sha256(l5D))), jHD[0], Z5D ].join('|');              // "digest|N|a,b,c,d,e"
+//	}
 //
-// Parts 2 and 3 did not change and are still modelled below.
+// with `ZT(lo,hi) = Math.round(Math.random()*(hi-lo)+lo)`, i.e. inclusive.
 //
-// WHAT IS HASHED IS UNKNOWN. Six posts of one session gave six DISTINCT digests, so it is not a static
-// hash of scriptUrl, endpoint or section0 — all three were computed and ruled out. `ajr` most likely
-// stands for ajax requests, i.e. it covers the requests the page has issued, which gofast does not track.
+// So the digest hashes the DECIMAL SUM of the tail's own numbers — a short string like "1108", which is
+// why it matched no field, no grid view and no concatenation: nothing in the payload looks like its
+// preimage. Recovered by wrapping the delivery's sha256 (located by its K table, not by its rotating
+// name) and matching a grid's own ajr against the inputs captured in the SAME run: sha256("1108") was
+// the emitted digest, and 64+1+52+585+406 == 1108.
 //
-// THE DIGEST IS OPAQUE, so a well-formed random one is the right thing to emit. Measured with
-// `gofast vendor eval` against a live page: three successive bmak.get_telemetry() calls with NO
-// intervening ajax produced three DIFFERENT digests. It is therefore computed from per-call internal
-// state, not from request history or any stable input — which means the server has nothing to recompute
-// it from and cannot be checking its value, only its shape.
+// Verified twice over, and this is the part that matters:
+//   - on akrun runs, head == base64(hex(sha256(sum(tail)))) on every run;
+//   - on 15 distinct GENUINE captures (login_canonical, canon_post0..5, res_good0..2, session_full),
+//     including the session that CLEARED: 15/15, no failures.
 //
-// (An earlier note here claimed the opposite, on the strength of one live arm where a fabricated digest
-// failed. That arm's CONTROL failed too, so it discriminated nothing. Retracted — see RE_STATE cont.4.)
+// This replaces a random 32-byte digest. The old note here reasoned that because the value changes on
+// every call with no new ajax, the server "has nothing to recompute it from" — but the variation is just
+// the uniform row pick, and the server recomputes the digest from parts 2 and 3, which we send it.
 //
 // GOFAST_AJR=numeric restores the legacy pair form for a delivery still using it.
-func ajrHead(rng *rand.Rand, postIdx int) string {
+func ajrHead(rng *rand.Rand, postIdx int, tail []int) string {
 	if os.Getenv("GOFAST_AJR") == "numeric" {
 		// K is the ajax-request count of the login flow, and it is CONSTANT at 3 on deliveries using this
 		// form. V sits in a bounded band — idle ~4-8M, active ~2.5-11B — and does not compound.
@@ -931,13 +948,18 @@ func ajrHead(rng *rand.Rand, postIdx int) string {
 		v -= v % (2 * k) // keep V/2 and V/K exact, as they are in every observed post
 		return fmt.Sprintf("1,%d,2,%d,%d,%d", v, v/2, k, v/k)
 	}
-	var b [32]byte
-	for i := range b {
-		b[i] = byte(rng.Intn(256))
+	sum := 0
+	for _, v := range tail {
+		if v != 0 { // `if (bJD)` — a zero column contributes nothing, exactly as in the script
+			sum += v
+		}
 	}
-	sum := sha256.Sum256(b[:])
-	return base64.StdEncoding.EncodeToString([]byte(hex.EncodeToString(sum[:])))
+	h := sha256.Sum256([]byte(strconv.Itoa(sum)))
+	return base64.StdEncoding.EncodeToString([]byte(hex.EncodeToString(h[:])))
 }
+
+// ztRange is the script's own `ZT(lo,hi) = Math.round(Math.random()*(hi-lo)+lo)`, inclusive of both ends.
+func ztRange(rng *rand.Rand, lo, hi int) int { return lo + rng.Intn(hi-lo+1) }
 
 // synthAjr renders the `ajr` field in the real three-part shape `<pairs>|<n>|<tail>`.
 //
@@ -977,18 +999,26 @@ func synthAjr(rng *rand.Rand, postIdx int, rows []mouseRow) string {
 	// HONEST SCOPE: those relations come from one cleared session. The magnitudes of V and of the tail's
 	// last three columns are modelled to sit in the observed ranges, not derived — what they measure is
 	// still unknown.
-	pairs := ajrHead(rng, postIdx)
+	// Build the TAIL first: the head is a commitment to it (see ajrHead), so it cannot be drawn
+	// independently. Emitting a random digest beside a real tail is exactly the inconsistency the edge
+	// checks for — the one thing cont.26 proved it verifies.
 
 	// Idle whenever there is no mouse row to point at — both opening posts, and an active post that
-	// arrives before the session's first movement (a caller posting within ~1.5 s of page load).
+	// arrives before the session's first movement (a caller posting within ~1.5 s of page load). This is
+	// the script's own `else` branch, reproduced with its literal ZT bounds rather than modelled: N is
+	// -1 and the row is [ZT(1,5), 1, ZT(20,70), ZT(100,300), ZT(100,300)].
+	//
+	// Every genuine idle capture lands inside those bounds — 4,1,39,276,219 (login_canonical),
+	// 3,1,50,132,224 (canon_post0), 1,1,28,131,147 and 1,1,23,233,300 (res_good0/1), 2,1,43,236,152 and
+	// 3,1,46,279,277 (session_full): 6 of 6. The previous ranges here were narrower than the script's on
+	// three of the four columns, so they could not produce some of the rows the vendor really sends.
 	if postIdx <= 1 || len(rows) == 0 {
-		// idle: N is -1, tail = [T0,1,col3,col4,col5]. Direct producer capture (wred solve, THIS delivery)
-		// plus the cleared fixture agree on the magnitudes:
-		//   [3,1,42,114,202] [2,1,31,103,213]  (fresh)   [4,1,37,212,288] [2,1,23,144,291]  (fixture)
-		// => T0 in {2,3,4}; col3 ~23-42 (NOT ~55 — the old reading was from an inflated-clock sandbox);
-		//    col4 ~103-212; col5 ~202-291. Ranges span both sources.
-		return pairs + fmt.Sprintf("|-1|%d,1,%d,%d,%d",
-			2+rng.Intn(3), 22+rng.Intn(22), 100+rng.Intn(120), 200+rng.Intn(95))
+		tail := []int{
+			ztRange(rng, 1, 5), 1, ztRange(rng, 20, 70),
+			ztRange(rng, 100, 300), ztRange(rng, 100, 300),
+		}
+		return ajrHead(rng, postIdx, tail) + fmt.Sprintf("|-1|%d,%d,%d,%d,%d",
+			tail[0], tail[1], tail[2], tail[3], tail[4])
 	}
 	// active: `N|<row N of this request's mev>`, verbatim.
 	//
@@ -998,11 +1028,14 @@ func synthAjr(rng *rand.Rand, postIdx int, rows []mouseRow) string {
 	// a mouse row's t, x and y. Drawing them independently produced a tail pointing at an index whose
 	// row said something else.
 	//
-	// WHICH row: the vendor's sit a little before the end (14 of 21, 21 of 24), so pick among the last
-	// few. That choice is modelled; the copy is exact.
-	back := 1 + rng.Intn(min(8, len(rows)))
-	r := rows[len(rows)-back]
-	return pairs + fmt.Sprintf("|%d|%s", r.idx, r.String())
+	// WHICH row is no longer modelled: `AtD` picks `Math.floor(Math.random() * rows.length)`, uniform
+	// over every row in the mev string. The old "one of the last few" heuristic was fitted to two
+	// samples that happened to land late, and it cannot produce the low indices the vendor also sends
+	// (N=1 of canon_post2, N=0 of canon_post5). `formatMev` writes a trailing ';' and the script pops
+	// that empty final element, so the index space is exactly the rows we emit.
+	r := rows[rng.Intn(len(rows))]
+	tail := []int{r.idx, 1, r.t, r.x, r.y}
+	return ajrHead(rng, postIdx, tail) + fmt.Sprintf("|%d|%s", r.idx, r.String())
 }
 
 // dvcAlphabet is the VM's device-token alphabet (decompiled from the login VM's _Xv function).

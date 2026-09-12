@@ -245,10 +245,15 @@ try {
       'var $1=function($2){try{globalThis.__SHA&&globalThis.__SHA($2)}catch(e){};var $3=[0x428a2f98,');
     _P.stderr.write('SHA TAP: ' + (SRC.length !== before ? 'installed' : 'PATTERN NOT FOUND') + '\n');
     global.__SHAIN = [];
+    global.__SHASTACK = [];
     global.__SHA = v => {
       try {
         if (!global.__SHAIN.length) _P.stderr.write('SHA TAP: first call, arg type ' + typeof v + '\n');
         global.__SHAIN.push(typeof v === 'string' ? v : JSON.stringify(v));
+        // The delivery is ONE minified line evaluated with (0,eval), so a stack frame's COLUMN is the
+        // byte offset of the call site in the source. That turns "which call produced this digest" into
+        // an exact offset to read, instead of a search over three statically-enumerated call sites.
+        global.__SHASTACK.push(String(new Error().stack || '').split('\n').slice(1, 5).join(' | '));
       } catch (e) { _P.stderr.write('SHA TAP: capture threw ' + e.message + '\n'); }
     };
   }
@@ -364,6 +369,14 @@ try {
       require('fs').writeFileSync(p, JSON.stringify(global.__SHAIN));
       _P.stdout.write('SHAINPUTS=' + global.__SHAIN.length + ' -> ' + p + '\n');
     } catch (e) { _P.stdout.write('SHAINPUTS=' + global.__SHAIN.length + ' (write failed: ' + e.message + ')\n'); }
+    // The captured preimages are only useful NEXT TO THE GRID THIS RUN BUILT: matching an input to a
+    // digest means hashing each input and looking for the grid's own `ajr`. Dumping the grid here keeps
+    // both halves from one run, so no cross-session alignment (which cannot be right) is ever needed.
+    try {
+      const gp = require('path').join(__dirname, '_sha_grid.json');
+      require('fs').writeFileSync(gp, JSON.stringify({ grid: global.__GRID || '', stacks: global.__SHASTACK || [] }));
+      _P.stdout.write('SHAGRID=' + ((global.__GRID || '').length) + ' -> ' + gp + '\n');
+    } catch (e) { _P.stdout.write('SHAGRID write failed: ' + e.message + '\n'); }
   }
   // V3POSTS (generator): the real sensors in POST/TIME order (dedup preserving first occurrence), each with its
   // field3 state flag (the `3;0;1;<field3>;` token: 0 on page-load posts, 32768 on the clearing/submit post).
