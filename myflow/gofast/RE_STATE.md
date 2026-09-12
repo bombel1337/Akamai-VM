@@ -10337,3 +10337,35 @@ performance.getEntries() is empty in the sandbox — so the per-post input has n
 NEXT: resolve the `kA[117]` accessor in the source to find the ajr ASSIGNMENT (the accessor is an
 aliased `fn()[idx(N)]` pattern), then read what it is assigned from. That is a source-level trace now
 that the table key is known, not a VM decompilation.
+
+#### Session 12 cont.29 — the obfuscation layer above ajr, mapped
+
+Resolved the accessor scheme that hides every grid field name:
+
+    function Jg(n){ return HV()[n]; }      // also Hk, Hh, VN -> HV
+    function rP(n){ return p4()[n]; }      // also wA        -> p4
+    function HV(){ var thY=['QJ','C0','E0','XG','YJ','IJ','A7','r0',...]; ... }
+    function PA(){ var TkY=function(){}; PA=function(){return TkY;}; return TkY; }
+
+So `PA()[rP(XV)].apply(null,[...])` is not a table lookup: HV/p4 supply short obfuscated KEYS, the
+`PA()/hQ()/YN()/gQ()` objects are lazily-memoised decoder caches keyed by them, and the four arguments
+parameterise which string comes back. HV and p4 are exactly the tables `CrackTable` FAILS on, which is
+consistent — they hold keys, not the plaintext.
+
+`kA`, which cracks and holds "ajr" at index 117, is read only from inside VM `case` blocks
+(`b4.nU=kA[Lg]`, `kA[xGY]`, `kA[Db7]` at offsets 57850/388496/393016/393639). So the outer JS contains a
+VM INTERPRETER of its own, and kA is its string pool. `VMProgramsFromScript` finds only the two small
+dvc/din check programs, so the interpreter that emits the telemetry runs a program that extraction does
+not currently recover.
+
+**Where this leaves the ajr trace.** Two concrete routes remain, both real work:
+
+  A. Recover the telemetry VM program (the one whose interpreter reads kA) and disassemble the region
+     that emits kA[117]. `pipeline/vmdisasm.go` already has the disassembler; what is missing is the
+     program-extraction path for this second interpreter.
+  B. Defeat the decoder memoisation dynamically: the decoders are closure-scoped so `eval` cannot reach
+     them, but `bmak.applyFunc` is a live dispatcher into the internals. Its name registry
+     (`bmak.listFunctions`) is an empty object here, so the callable names would have to come from A.
+
+Neither is a quick edit. What is certain and unchanged: the edge verifies the ajr digest (cont.26), so
+the generator cannot clear until this is recovered, and no value may be guessed.
