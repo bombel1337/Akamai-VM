@@ -142,7 +142,28 @@ func TestPreflightCallerSession(t *testing.T) {
 			}
 		}
 
-		// 6. ajr's head must commit to its own tail, on every post
+		// 6. perf figures must be the canonical's own, not drawn. perf was FIXES-3/3 in the admissible
+		// sweep (all six vendorbase controls ~0,0,0~), and the canonical — a session that CLEARED —
+		// carries s148 4223, s150 891, s151 2261, s153 541. An earlier reading here dismissed the
+		// difference as per-session noise because our draws "sat in a plausible range"; that was an
+		// assumption, and the sweep contradicted it.
+		if post > 0 {
+			for _, k := range []string{"s148", "s150", "s151", "s153"} {
+				got, okG := GetGridField(grid, k)
+				want, okW := GetGridField(loginCanonRaw, k)
+				if !okG || !okW {
+					fail("post%d: %s lookup failed (grid=%v canonical=%v)", post, k, okG, okW)
+					continue
+				}
+				if got != want {
+					fail("post%d: %s = %s, want the canonical's %s", post, k, got, want)
+					continue
+				}
+				t.Logf("post%d: %s = %s (the canonical's own figure)", post, k, got)
+			}
+		}
+
+		// 7. ajr's head must commit to its own tail, on every post
 		ajr := ""
 		if v, ok := GetGridField(grid, "ajr"); !ok {
 			fail("post%d: no ajr in the grid", post)

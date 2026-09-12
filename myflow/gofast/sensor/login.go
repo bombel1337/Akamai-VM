@@ -584,6 +584,20 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		key string
 		val int
 	}{{"s148", sc.S148}, {"s150", sc.S150}, {"s151", sc.S151}, {"s153", sc.S153}} {
+		// Prefer the canonical's own figure, for the same reason as dme/doe and ffs: the canonical is a
+		// session that CLEARED, and it carries s148 4223, s150 891, s151 2261, s153 541. Drawing over them
+		// replaces measured values from a clearing session with modelled ones.
+		//
+		// perf was FIXES-3/3 in the admissible sweep (all six vendorbase controls ~0,0,0~), so the vendor's
+		// values rescue the clear where ours do not. An earlier note here reasoned that our draws "sit in a
+		// plausible range" and so the difference was per-session noise — that was an assumption, and the
+		// sweep contradicted it.
+		//
+		// The draws stay in drawSessionConstants: removing them would shift the sessRng stream and silently
+		// change wsl and the rest. This only chooses which value to use.
+		if v, ok := fieldValue(g, f.key); ok && v != "" {
+			continue
+		}
 		g = SetGridField(g, f.key, strconv.Quote(strconv.Itoa(f.val)))
 	}
 	// s127: the vendor emits "10.00" on every post — the canonical's value was right all along. The

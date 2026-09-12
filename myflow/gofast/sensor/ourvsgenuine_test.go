@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -51,14 +52,22 @@ func TestOursVsGenuineWindows(t *testing.T) {
 			t.Fatalf("post%d decode failed", i)
 		}
 		g := InvTransposeGrid(d.Plain, sd.Key)
-		out := filepath.Join(scratch, fmt.Sprintf("ours_post%d.json", i))
+		// Name the dump after its SOURCE FILE, never the loop index. jsrun/debug accumulates across runs,
+		// so sameDeliveryGroup can return a group that starts at post1 — and an index-named dump then
+		// silently claims to be post0. That misalignment made a perfectly correct `vev` look like a bug,
+		// because it compared our postIdx 2 against the genuine postIdx 1.
+		src := fmt.Sprintf("idx%d", i)
+		if i < len(paths) {
+			src = strings.TrimSuffix(filepath.Base(paths[i]), "_sensor.txt")
+		}
+		out := filepath.Join(scratch, "ours_"+src+".json")
 		_ = os.WriteFile(out, []byte(g), 0o644)
 		var obj map[string]json.RawMessage
 		if uerr := json.Unmarshal([]byte(g), &obj); uerr != nil {
-			t.Fatalf("post%d grid not JSON: %v", i, uerr)
+			t.Fatalf("%s grid not JSON: %v", src, uerr)
 		}
 		ours = append(ours, obj)
-		t.Logf("  ours post%d: %d keys, f3=%s -> %s", i, len(obj), strings.Split(pl, ";")[3], out)
+		t.Logf("  %s: %d keys, f3=%s -> %s", src, len(obj), strings.Split(pl, ";")[3], out)
 	}
 
 	// the genuine cleared session, harvested with ghostwire from this same machine
@@ -87,11 +96,26 @@ func TestOursVsGenuineWindows(t *testing.T) {
 		"fpc": true, "s158": true, "s183": true, "wsl": true, "hls": true, "inf": true, "ffs": true,
 	}
 
+	// Align our posts with the genuine ones by REAL post index, not by position. jsrun/debug accumulates
+	// across runs, so the same-delivery group can start at post1 — and pairing by position then compares
+	// our postIdx 2 against the genuine postIdx 1, manufacturing differences that do not exist. That is
+	// exactly how a correct `vev` was mistaken for a bug.
+	off := 0
+	if len(paths) > 0 {
+		base := strings.TrimSuffix(filepath.Base(paths[0]), "_sensor.txt")
+		if n, err := strconv.Atoi(strings.TrimPrefix(base, "post")); err == nil {
+			off = n
+		}
+	}
+	if off != 0 {
+		t.Logf("our group starts at post%d — comparing against genuine post%d onward", off, off)
+	}
+
 	for i := range ours {
-		if i >= len(genuine) {
+		if i+off >= len(genuine) {
 			break
 		}
-		o, g := ours[i], genuine[i]
+		o, g := ours[i], genuine[i+off]
 		t.Logf("=== post%d: ours %d keys vs genuine %d keys ===", i, len(o), len(g))
 
 		var onlyOurs, onlyGen, differ []string
