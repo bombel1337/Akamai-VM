@@ -38,6 +38,11 @@ func PredictDin(raw string) ([]int, int, float64, error) {
 // SOLVED from the Aq keys first (DeriveInits) instead of being assumed. Every derived value already
 // reproduces a key exactly, so this widens what can be resolved without weakening what a resolution means.
 func (s *CheckSolve) Din() ([]int, int, float64, error) {
+	// A derived init cannot be trusted to VERIFY itself: the Aq landing is the only check, and on the one
+	// corpus delivery where a derived init landed it landed on the wrong key (ErrInitNotReadable).
+	if s.InitLiteralAbsent {
+		return nil, -1, 0, ErrInitNotReadable
+	}
 	if s.InitAssumed {
 		for _, init := range s.DeriveInits(64) {
 			probe := *s

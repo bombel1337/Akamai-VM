@@ -87,6 +87,24 @@ var (
 	// do with the checks. Seen on a delivery whose din candidate tables parse fine (5 x 23) while its Aq
 	// region reads empty under every opcode.
 	ErrNoAqTable = errors.New("pipeline: no Aq key table found in any VM program")
+
+	// ErrInitNotReadable refuses a delivery whose accumulator initialiser is COMPUTED rather than stated.
+	//
+	// Measured across the 41-capture corpus, split by whether the init could be read from the script:
+	//
+	//	init read literally:  20 resolved correctly, 8 refused, 0 wrong
+	//	init derived:          0 resolved correctly, 11 refused, 1 WRONG
+	//
+	// Not one delivery with a derived init has ever resolved correctly, and the single one that resolved
+	// at all produced a confidently WRONG din: its accumulator landed on a real Aq key that was not its
+	// own (computed 2.835357804e9 = Aq[1], truth 6.9945825e7 = Aq[2]), so the Aq landing "verified" a
+	// wrong answer. DeriveInits offered exactly one candidate there, so an ambiguity rule cannot catch it.
+	//
+	// A wrong din permutes the grid so akamai cannot invert it — the session is burned silently. Refusing
+	// costs zero working deliveries and restores the invariant corpus_test exists to hold: extraction may
+	// refuse, but must never be confidently wrong.
+	ErrInitNotReadable = errors.New("pipeline: accumulator initialiser is computed, not stated — " +
+		"a derived init has never produced a verified din, so the result cannot be trusted")
 )
 
 // maxNestedChecks caps the nested-ordering enumeration at 8! — beyond that the delivery does not have
@@ -204,6 +222,9 @@ type CheckSolve struct {
 	// so Init is the measured default rather than a value read from this script. The Aq landing still has
 	// to verify it, so this never weakens an answer — it marks one worth knowing about.
 	InitAssumed bool
+	// InitLiteralAbsent means the SCRIPT carried no initialiser literal, as opposed to InitAssumed which a
+	// caller may set to exercise the derivation against a known answer. See ErrInitNotReadable.
+	InitLiteralAbsent bool
 }
 
 // ProgramTables is one VM program's Aq keys (in push order) and Ht candidates (in VM order).
@@ -390,7 +411,13 @@ func SolveChecks(raw string) (*CheckSolve, error) {
 		return 0, false
 	}
 
-	out := &CheckSolve{Src: src, Acc: acc, Init: init, InitAssumed: initAssumed, Tables: tables, Programs: progs}
+	// InitLiteralAbsent is recorded ONLY here, where it is known whether the script stated a number.
+	// Din/Dvc guard on it rather than on InitAssumed, because the validation test
+	// (TestDeriveInitsRecoversKnownDeliveries) deliberately sets InitAssumed on a delivery that DOES state
+	// its init, to check the derivation against a known answer. That case stays derivable; a delivery with
+	// no literal to check against does not.
+	out := &CheckSolve{Src: src, Acc: acc, Init: init, InitAssumed: initAssumed,
+		InitLiteralAbsent: initAssumed, Tables: tables, Programs: progs}
 	for _, c := range checks {
 		if c.ElseArm == nil && c.CatchArm == nil {
 			continue // the nested try/if artifact

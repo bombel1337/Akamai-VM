@@ -73,6 +73,11 @@ func PredictDvc(raw string) (string, []string, error) {
 func (s *CheckSolve) Dvc() (string, []string, error) {
 	// Same as Din: a computed initialiser is solved from the Aq keys, not assumed. The init that yields
 	// din is the one that yields dvc — they are two traces of one run — so this keeps them consistent.
+	// Same guard as Din: dvc is the letter trace of the same run, so an init that cannot be verified
+	// produces an unverifiable dvc too. Guarding only Din would leave this path shipping one.
+	if s.InitLiteralAbsent {
+		return "", nil, ErrInitNotReadable
+	}
 	if s.InitAssumed {
 		for _, init := range s.DeriveInits(64) {
 			probe := *s
