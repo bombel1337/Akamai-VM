@@ -11034,3 +11034,43 @@ exactly one candidate here, so there is nothing ambiguous to catch).
 **Where this leaves a caller.** cont.134 records that the static path DOES clear — `--constants static
 --repeat 3` gave `_abck ~0,0,0~` on a delivery whose constants resolved. The generator is not the blocker;
 resolving the currently-served class is. Full suite green.
+
+#### Session 13 cont.40 — the refusing class: four more exhaustive negatives, and one sharp structural clue
+
+Continuing cont.39. The refusing deliveries split into two modes, and check count does NOT separate them
+(8-, 11- and 12-check deliveries all resolve):
+
+    resolve: 8, 11, 12 checks   init read literally
+    refuse:  11 checks          init read literally   (key-fixed, auth-baseline)
+    refuse:  9, 10 checks       init derived          (real-clock, vendor_f3_dump) -> now guarded, cont.39
+
+**The sharp clue.** `cap2` (RESOLVES) and `sensor-values-key-fixed` (REFUSES) carry the IDENTICAL eleven
+operands — both missing `999` from the twelve-operand universe {5,17,77,111,123,333,555,999,1.67,1.73,2,
+2222} — with the same init and the same Aq shape (5 keys, 5 candidates). They differ only in where the
+accumulator declaration splits them: 6/5 against 5/6.
+
+**Four hypotheses tested exhaustively, all negative:**
+
+| hypothesis | test | result |
+|---|---|---|
+| wrong inline/nested split | every admissible cut, each with all orderings | no cut lands on any Aq key |
+| wrong ordering | every nested permutation at every split | nothing |
+| one mis-resolved operand | each check's arms relaxed over every known operand | nothing (cont.39) |
+| ALL-PASS is false (cont.109) | every subset of failing checks, else operand from `checkPairs` | nothing |
+
+The else-arm sweep is the one worth noting: all 11 checks have a known partner in `checkPairs`, so all
+2048 failing-check combinations were reachable, and none lands. On `vendor_f3_dump` the only landing is
+mask 0 — all-pass — on the WRONG key, so no failing subset reaches the truth's key either.
+
+**What that leaves.** The model is: init -> apply each check's operand with its op (+,-,*,/) -> land on an
+Aq key. For these deliveries no assignment of arms, order, split or pass/fail reaches any key. So the gap
+is structural rather than parametric — more checks than the extractor finds, an operation outside
+{+,-,*,/}, or the accumulator mutated somewhere the extractor does not see. cont.136 reached the same wall
+from the other side (its ten-check delivery: everything parses, nothing lands).
+
+Diagnostics added and kept: `reachtruth_test.go`, `relaxarm_test.go`, `splitsweep_test.go`,
+`elsearm_test.go`, `checkdiff_test.go`, `checkcount_test.go`, `dincands_test.go`, `dinindexmap_test.go`,
+`dinwhy_test.go`, `initambig_test.go`. They make the next attempt a measurement rather than a rebuild.
+
+**Unchanged for a caller:** extraction refuses this class rather than shipping a wrong grid (cont.39), and
+cont.134's result stands — the static path CLEARS 3/3 on a delivery whose constants resolve.
