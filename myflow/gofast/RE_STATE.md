@@ -11074,3 +11074,28 @@ Diagnostics added and kept: `reachtruth_test.go`, `relaxarm_test.go`, `splitswee
 
 **Unchanged for a caller:** extraction refuses this class rather than shipping a wrong grid (cont.39), and
 cont.134's result stands — the static path CLEARS 3/3 on a delivery whose constants resolve.
+
+#### Session 13 cont.41 — ★ din VALIDATED AGAINST A WINDOWS ORACLE; the environment-gating worry is REFUTED ★
+
+Every oracle the din extractor was built and checked against came from wred (macOS) or a Node mock. Since
+cont.66 records that the din-selecting VM code is ENVIRONMENT-GATED, and cont.112 shows the checks are
+feature-existence and automation probes, a real worry followed: a Mac-derived din might be the wrong
+permutation for a Windows caller, which would make every sandbox-recovered din wrong for this project's
+actual target regardless of the extractor being "correct".
+
+**It is not.** A Windows Chrome session that CLEARED carries the answer in its own grid — the din block's
+field ORDER is the permutation. Converting that order against `dinBaseOrder`:
+
+    din = [5 19 22 10 14 6 0 15 9 12 7 18 1 2 11 4 20 8 3 21 16 17 13]
+
+`PredictDin` on that delivery's script returns it byte-for-byte (idx 0, Z6d -1.2634901895e10).
+
+So din is a property of the DELIVERY SCRIPT, not of the browser that runs it, and constants recovered
+through the macOS sandbox are valid for a Windows caller. This is the first Windows-derived oracle the
+project has had; `sensor/captures` now effectively carries one.
+
+**A new refusal message observed** on the second Windows capture's script: `no accumulator in the
+deobfuscated source` — a different failure from the two in cont.39/40 (wrong landing, no landing), and
+one that happens before the check solve runs at all.
+
+`pipeline/windin_test.go` keeps the Windows oracle as a regression check.
