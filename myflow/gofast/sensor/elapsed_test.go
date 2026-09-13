@@ -152,8 +152,15 @@ func TestMouseRelationshipsHoldAcrossTheSession(t *testing.T) {
 				if mevl != sum {
 					t.Errorf("post%d: mevl=%d, want 32+Σrows=%d", post, mevl, sum)
 				}
-				if mc != len(rows) {
-					t.Errorf("post%d: mc=%d, want the row count %d", post, mc, len(rows))
+				// CORRECTED 2026-09-13: this asserted mc == len(rows), which a real-human session that
+				// CLEARED refutes — captures/human_win153_short.json goes 92 rows/mc 92, then 101/116,
+				// 107/317, 122/442. The equality holds only on wred sandbox captures (21/21, 24/24),
+				// whose input driver moves the pointer briefly, and it contradicted this package's own
+				// mcinvariant_test, which states that mev is a SAMPLE and mc the TOTAL, so mc >= samples.
+				// Two tests could not both be right; the capture settles which.
+				if mc < len(rows) {
+					t.Errorf("post%d: mc=%d is below the row count %d — mev is a sample of the stream, "+
+						"so the total can never be smaller", post, mc, len(rows))
 				}
 				parts := strings.Split(ajr, "|")
 				if len(parts) == 3 && parts[1] != "-1" {

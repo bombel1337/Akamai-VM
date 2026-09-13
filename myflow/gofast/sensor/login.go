@@ -332,9 +332,25 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		mev = formatMev(rows)
 	}
 
-	// mc = the row count. Every comparable vendor post has mc equal to its sampled rows (21/21, 24/24);
-	// the clock-rate model this replaces (S12 cont.6) could claim more events than the stream shows.
+	// mc is the TOTAL movement-event count; `mev` carries only the SAMPLED rows. They are equal while
+	// movement is sparse and diverge as a session ages — measured on the human session that cleared
+	// (captures/human_win153_short.json):
+	//
+	//	ssts  596  21 rows   mc 21   1.00x      ssts 2711  107 rows  mc 317  2.96x
+	//	ssts 1129  92 rows   mc 92   1.00x      ssts 4303  119 rows  mc 413  3.47x
+	//	ssts 1280 101 rows   mc 116  1.15x      ssts 7509  122 rows  mc 442  3.62x
+	//
+	// `mc = len(rows)` was read off wred sandbox captures (21/21, 24/24), where the input driver moves
+	// the pointer briefly so the two coincide. It also sits exactly on the boundary of the invariant
+	// mcinvariant_test guards (mc >= sample count), and elapsed_test asserted the equality outright —
+	// both fitted to the same sandbox sessions.
+	//
+	// mouse.go accumulates the raw events on each row as it builds the trajectory, so take the count from
+	// the last revealed row rather than re-deriving it here.
 	mc := len(rows)
+	if n := len(rows); n > 0 && rows[n-1].ev > mc {
+		mc = rows[n-1].ev
+	}
 
 	// movement accumulators. These are CUMULATIVE SESSION totals, not per-post quantities: the cleared
 	// session goes 32 -> 230561 -> 244014, i.e. post 1 establishes the bulk and post 2 adds only ~13k

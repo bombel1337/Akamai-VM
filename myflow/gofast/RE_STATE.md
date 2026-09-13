@@ -10797,3 +10797,134 @@ fresh and decays as the session ages (76 -> 46 -> 30 -> 18/s), with rows accruin
 the newest pinned to the post. That is what cont.35 said was missing.
 
 Fixture saved: `captures/human_win153_short.json` (16 payloads + provenance + both caveats).
+
+#### Session 13 cont.37 — mouse model: three falsified constants corrected, tail STILL not fixed
+
+Acting on cont.36. Landed and independently verified:
+
+- `maxMouseRows` 24 -> 140. The 24 was fitted to wred sandbox sessions; the human capture carries 122.
+- `mc` is no longer `len(rows)`. mouse.go now accumulates raw movement events per row and login.go takes
+  the count from the last revealed row. `TestMouseCountExceedsMevSamples` reports a worst mc/mev ratio of
+  1.69, i.e. mc genuinely exceeds the sample count instead of sitting exactly on the invariant boundary.
+- `mcinvariant_test`'s "observed cap of 103" raised to 140 — the human session exceeds 103 at 122 rows.
+- `elapsed_test`'s `mc == len(rows)` corrected to `mc >= len(rows)`. Those two tests CONTRADICTED each
+  other (mcinvariant already stated mev is a sample and mc the total); the capture settled which was
+  fitted to sandbox input.
+- Sampling raised 60Hz -> 110Hz and the first movement moved from 1500-3000ms to ~400ms, both measured
+  (human capture: 104.7/s then 125.9/s, first event at t=404).
+- Row count now lands at 115 against the human capture's 119-122 at comparable ages, and payload size
+  6306 bytes against real active posts' 6439-8050.
+
+**CRUCIALLY, `TestMouseRelationshipsHoldAcrossTheSession` PASSES.** The cumulative-prefix property that
+forced the cont.35 revert survives this shape, because row times remain fixed absolute values and only
+the count and density changed. Suite is green except the pre-existing `TestCorpusNeverWrong` din WRONG.
+
+**BUT THE TAIL IS STILL BROKEN — the actual finding remains unfixed.** Measured directly
+(`sensor/tailgap_probe_test.go`), gap = ssts - last row t:
+
+    age   4243  rows 115  lastT 3830  gap    413     (cleared captures: 0-2)
+    age   7509  rows 115  lastT 3830  gap   3679
+    age  67624  rows 115  lastT 3830  gap  63794
+    age 172717  rows 115  lastT 3830  gap 168887
+
+The trajectory ends at t=3830 whatever the session age, so `mouseRowsUpTo` freezes the tail and the gap
+GROWS with age — worse at long ages than the 1833ms this work set out to remove. The movement budget
+that stopped the runaway row count is what pins the trajectory's end.
+
+**What the fix must do, and must not do.** It must EXTEND the trajectory so sparse rows keep arriving up
+to the requested age (the knee phase: ~3 rows per movement, seconds apart). It must NOT shift existing
+rows — that is precisely what the cont.35 attempt did, and it broke the cumulative prefix over six
+posts. `sessionMouseRows(anchorMs)` takes no age today, so it cannot know where to stop; that signature
+is the blocker.
+
+NOT COMMITTED AS FIXED: the counts, mc and constants are right; the tail is not.
+
+**cont.37 UPDATE — extending to the requested age half-works; the ROW CAP now binds instead.**
+
+Gave `sessionMouseRows` the session age (`upToMs`) so the knee phase generates out to the post rather
+than stopping wherever the trajectory ran out, and moved `budget` to bound only the dense opening phase.
+Tail gap after that change:
+
+    age   4243  rows 115  lastT 3830  gap   413
+    age   7509  rows 140  lastT 7327  gap   182   <- improved from 3679
+    age  67624  rows 140  lastT 7327  gap 60297   <- unchanged
+    age 172717  rows 140  lastT 7327  gap 165390  <- unchanged
+
+Short ages improved; long ages did not, because the loop terminates on `len(rows) < maxMouseRows` (140)
+before it reaches the horizon. The cap is now doing the job the budget was introduced to do — the third
+time in this effort that two bounds have fought and the wrong one has bound.
+
+`TestMouseRelationshipsHoldAcrossTheSession` still PASSES, so the cumulative prefix survives; extending
+rather than shifting is the right shape.
+
+**The open design question, stated rather than guessed.** To pin the tail at a long age with a row
+ceiling, the stream would have to drop its OLDEST rows — but that breaks the cumulative prefix, which is
+what forced the cont.35 revert. The captures say real sessions do not evict: the human session's first
+row stays at t=404 across all eleven posts (21 -> 122 rows), and the long capture's single 21-row post
+starting at t=172606 is consistent with a genuinely IDLE session rather than eviction, since an evicting
+stream would still carry rows from any earlier movement. So a fixed ceiling and a pinned tail cannot
+both hold for an active 172s session; the real constraint is that sessions carrying 140 rows are simply
+not 172s long — row count tracks MOVEMENT, and a long idle session posts few rows, late.
+
+That points at generating from a movement profile (bursts placed through the session, sparse when idle)
+rather than a dense opening plus a knee. Not attempted here; recorded so the next attempt starts from it
+rather than re-deriving three failed shapes.
+
+**cont.37 UPDATE 2 — fourth failed attempt: the cap was removed from the loop CONDITION but left in the
+row-append guard.**
+
+Removing `len(rows) < maxMouseRows` from the `for` condition changed nothing measurable and made things
+worse:
+
+    age   4243  rows 115  lastT 3830  gap   413     (identical to before)
+    age   7509  rows 140  lastT 7327  gap   182     (identical)
+    age  67624  rows 140  lastT 7327  gap 60297     (identical)
+    age 172717  rows 140  lastT 7327  gap 165390    (identical)
+
+    TestGeneratedTailGap                   0.11s -> 33.5s
+    TestMouseRelationshipsHoldAcrossTheSession  0.47s -> 134.7s
+
+The loop now runs to the horizon, but the body still has `if len(rows) == maxMouseRows { break }` on the
+append, so every burst past 140 rows is generated and thrown away: 4000 empty bursts per call. Identical
+output at roughly 300x the cost.
+
+**This is the FOURTH time in this effort that two bounds have fought and the wrong one has bound**
+(budget vs cap overlapping; cap vs horizon in the condition; now condition vs append guard). Four
+attempts failing the same way is evidence the SHAPE is wrong, not the constants: a dense-opening-plus-
+knee generator with a global row ceiling cannot simultaneously pin the tail at an arbitrary age and
+preserve the no-eviction property the captures show.
+
+What the captures actually describe is a movement PROFILE: bursts placed where the visitor moved, sparse
+or absent when idle, with the row count following movement rather than the clock (human 122 rows in 7.5s
+of continuous movement; long capture 21 rows in a 172s session that was idle until 172.6s). A generator
+keyed to that profile has no ceiling to fight, because an idle session simply produces few rows.
+
+NOT FIXED. Do not attempt a fifth patch of these bounds.
+
+**cont.37 RESOLUTION — failed part backed out, verified corrections KEPT.**
+
+Rather than revert the whole effort or attempt a fifth patch, the diff was split. Backed out: the
+`upToMs` parameter, the `horizon` block, and the 4000-burst loop condition — everything that tried to
+pin the tail by extending the trajectory to a requested age. Verified by the backout: tail probe runtime
+0.11s (was 33.5s) with gaps unchanged at 413 / 182 / 60297 / 165390, confirming that machinery achieved
+nothing except cost.
+
+KEPT, each independently verified and unrelated to the tail problem:
+
+- `mc` derived from raw movement events tracked per row (mouseRow.ev) instead of `len(rows)`.
+  `TestMouseCountExceedsMevSamples`: worst mc/mev ratio 1.69, so mc genuinely exceeds the sample count
+  rather than sitting on the invariant boundary.
+- `maxMouseRows` 24 -> 140 (human capture carries 122; the 24 was a wred-sandbox artifact).
+- Sampling 60Hz -> 110Hz and first movement 1500-3000ms -> ~400ms, both measured off the human capture.
+- `mcinvariant_test`'s "observed cap of 103" -> 140, and `elapsed_test`'s `mc == len(rows)` ->
+  `mc >= len(rows)`. Those two tests contradicted each other; the capture settled it.
+- `budget` bounds the dense opening phase, so row counts land at 115 against the human capture's 119-122
+  at comparable ages, with payloads at 6306 bytes against real active posts' 6439-8050.
+
+`TestMouseRelationshipsHoldAcrossTheSession` passes throughout — the cumulative prefix that forced the
+cont.35 revert survives this shape, because row times stayed fixed absolute values.
+
+STILL OPEN: the tail gap. Four falsified constants are now corrected and the generator is closer to the
+captures on every count, but the newest row still does not land at the post. Next attempt starts from a
+movement PROFILE (bursts placed where the visitor moved, sparse when idle), not from patching these
+bounds.
