@@ -10986,3 +10986,51 @@ produced the five failures.
 STATE: the four falsified constants from cont.36/37 remain corrected and committed (mc, maxMouseRows,
 110Hz, ~400ms start) and are independently verified. The long-age tail gap is NOT fixed and should be
 left alone until a capture in the 30-60s range exists.
+
+#### Session 13 cont.39 — the ten-check class: Aq is EXONERATED, the check SET is the fault
+
+A live capture (`captures/vendor_f3_dump.vendor-1.json`, ten checks, computed init) produced the corpus's
+first confidently WRONG constant. Diagnosed to the end.
+
+**What went wrong.** Our accumulator reaches 2.835357804e9, which IS one of the delivery's five Aq keys —
+but it belongs to `cand[3]`, and the truth is `cand[2]`, whose key is 6.9945825e7. Both keys are in the
+table. So the Aq landing "verified" an arithmetic result that was simply wrong, and `Din()` returned it
+confidently instead of refusing.
+
+**Aq is NOT the suspect on this delivery — which is new.** cont.136/137 bounded the ten-check failure to
+Aq itself, because on that capture nothing landed at all and its keys could not be checked. Here the parse
+is demonstrably correct: five keys, five 23-element candidates, and the truth's key present at Aq[2]. That
+moves the fault off the parser for this class.
+
+**Two exhaustive searches, both negative:**
+
+    reach target 6.9945825e7 over 140 init candidates x every arm choice x every nested ordering
+      -> 16800 combinations, UNREACHABLE          (pipeline/reachtruth_test.go)
+
+    relax EACH of the ten checks' arms over every known operand, init 0 and 1
+      -> no single relaxation reaches it          (pipeline/relaxarm_test.go)
+
+So it is not the init, not the selection, and not one mis-resolved operand. What remains is the check SET
+itself: a check missing or extra, the inline/nested split rule, or the ordering model. cont.136 already
+observed this class carries ten checks where every solved delivery has twelve, with the `999/32` and
+`1.73/2.11` pairs genuinely absent.
+
+**SHIPPED: the safety guard.** `ErrInitNotReadable` refuses din/dvc when the accumulator initialiser is
+COMPUTED rather than stated. Measured across 41 captures:
+
+    init read literally:  20 resolved correctly,  8 refused, 0 wrong
+    init derived:          0 resolved correctly, 11 refused, 1 WRONG
+
+No delivery with a derived init has ever resolved correctly, so trusting one was never validated.
+Refusing costs zero working deliveries and restores "may refuse, never confidently wrong". Guarded on a
+new `InitLiteralAbsent` set only inside `SolveChecks`, so cont.137's validation test — which deliberately
+sets `InitAssumed` on deliveries that DO state their init — still exercises the derivation and passes.
+Applied to `Dvc()` as well as `Din()`, since dvc is the letter trace of the same run.
+
+Two alternatives rejected, both measured first: gating on check count (8-, 11- and 12-check deliveries all
+resolve correctly, so it would break working ones) and refusing on ambiguity (`DeriveInits` returns
+exactly one candidate here, so there is nothing ambiguous to catch).
+
+**Where this leaves a caller.** cont.134 records that the static path DOES clear — `--constants static
+--repeat 3` gave `_abck ~0,0,0~` on a delivery whose constants resolved. The generator is not the blocker;
+resolving the currently-served class is. Full suite green.
