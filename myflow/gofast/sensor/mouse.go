@@ -133,7 +133,22 @@ func sessionMouseRows(anchorMs int64) []mouseRow {
 		if last < 1100 && len(rows) < budget {
 			t = last + 40 + rng.Intn(90) // opening sweep across the form, ~110-130 rows/s
 		} else {
+			// FIFTH ATTEMPT AT THE LONG-AGE GAP, REVERTED — do not retry this shape either. Spacing the
+			// remaining budget geometrically (gap *= 1.35^n past budget/2) made every axis worse except
+			// one:
+			//
+			//	rows        115 -> 76     (human capture carries 119-122 at these ages)
+			//	gap @4.2s   413 -> 3090   (was INSIDE the observed 0..2686 band; this pushed it out)
+			//	gap @67s  60297 -> 66471
+			//	gap @172s 165390 -> 78173 (the only improvement)
+			//
+			// The stretch starves the budget, so the opening ends at t=1153 and short sessions — which
+			// already matched the captures — regressed. Five attempts have now each damaged a working
+			// case to chase the long-age gap, which says the opening-plus-episodes SHAPE cannot express
+			// both regimes, not that a constant is mistuned. A derived movement profile is needed, and
+			// two captures do not supply one (cont.37, cont.38).
 			t = last + 900 + rng.Intn(2400) // read, type, then one short corrective movement
+
 		}
 		// Raw movement EVENTS continue during the pause even though the sampler emits no row: mc counts
 		// those, mev does not. That is why mc outruns the row count as a session ages (human capture:

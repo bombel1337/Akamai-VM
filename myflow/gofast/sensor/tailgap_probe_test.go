@@ -42,6 +42,11 @@ func TestGeneratedTailGap(t *testing.T) {
 		if f := strings.Split(rows[len(rows)-1], ","); len(f) >= 3 {
 			lastT, _ = strconv.Atoi(f[2])
 		}
-		t.Logf("age %-7d: rows=%-4d lastT=%-7d gap=%-7d  (cleared captures: 0-2)", age, len(rows), lastT, int(age)-lastT)
+		// Observed gaps in sessions that CLEARED: 0, 1, 2, 404, 967, 2686 — and two posts with NO rows at
+		// all (long capture p1 at ssts 1096, p3 at ssts 177767). So a multi-second gap is normal and a
+		// post can legitimately carry an empty mev. An earlier reading of this probe called the range
+		// "0-2ms", which was taken from the first nine posts only.
+		t.Logf("age %-7d: rows=%-4d lastT=%-7d gap=%-7d  (cleared captures: 0-2686, and empty mev occurs)",
+			age, len(rows), lastT, int(age)-lastT)
 	}
 }

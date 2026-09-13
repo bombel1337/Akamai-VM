@@ -10928,3 +10928,61 @@ STILL OPEN: the tail gap. Four falsified constants are now corrected and the gen
 captures on every count, but the newest row still does not land at the post. Next attempt starts from a
 movement PROFILE (bursts placed where the visitor moved, sparse when idle), not from patching these
 bounds.
+
+#### Session 13 cont.38 — RETRACTION: the "0-2ms tail invariant" was read off nine posts, not the capture
+
+cont.35/36/37 all assert that every cleared capture puts its newest `mev` row 0-2ms before `ssts`, and
+cont.35 called it "the first difference this session where both references agree and we differ". Reading
+ALL the posts rather than the first nine falsifies it:
+
+    human capture gaps: 1, 2, 1, 0, 0, 0, 0, 0, 0, 2686, 404      (p1..p11)
+    second session in the same trace:  0, 967, 0                  (p13..p15)
+    long capture:  p1 NO mev at ssts 1096, p2 gap 0, p3 NO mev at ssts 177767
+
+So the observed range is 0..2686ms, and a post that CLEARED can carry an empty `mev` entirely. The
+"0-2ms" figure came from the first nine posts of one session, where the visitor happened to be moving
+continuously.
+
+**Consequences, stated plainly:**
+
+- Our 413ms gap at ssts 4243 is INSIDE the observed range, not a defect.
+- The original "1833ms stale tail" (cont.35) sits between the observed 967 and 2686. It was never
+  clearly out of range, and calling it the session's one solid finding was wrong.
+- The four failed attempts in cont.37 were solving a HARDER problem than the data requires — pinning a
+  row to every post — which is why every one of them fought a bound. None of that machinery was needed.
+
+**What IS still out of range:** the trajectory stops at t=7327, so a post at 67s or 172s shows gaps of
+60297ms and 165390ms, far beyond anything observed. The real requirement is only that movement keeps
+OCCURRING across a long session, not that a row lands on every post.
+
+That is a much smaller change: keep the dense opening (~92 rows by 1.1s), then spread the remaining row
+budget as sparse episodes at geometrically growing intervals out to the horizon. Fixed absolute row
+times, no session-age parameter, so the cumulative prefix is untouched.
+
+**cont.38 UPDATE — the geometric-spacing plan proposed above was TRIED and FAILED. Do not retry it.**
+
+cont.38 ended by recommending: "spread the remaining row budget as sparse episodes at geometrically
+growing intervals out to the horizon". Implemented as `gap *= 1.35^(n - budget/2)`. Result:
+
+    rows        115 -> 76      (human capture carries 119-122 at comparable ages)
+    gap @4.2s   413 -> 3090    (was INSIDE the observed 0..2686 band; this pushed it OUT)
+    gap @67s  60297 -> 66471   (worse)
+    gap @172s 165390 -> 78173  (the only improvement)
+
+The stretch starves the row budget, so the dense opening ends at t=1153 instead of ~3800, and short
+sessions — which already matched the captures — regressed. Reverted.
+
+**Five attempts, one pattern.** Every attempt at the long-age gap has damaged a case that already
+worked: four fought a binding constraint (cont.37), this one traded short-age accuracy for a partial
+long-age improvement. That is evidence the opening-plus-episodes SHAPE cannot express both regimes —
+a session that moves continuously for 7s and one that sits idle for 172s then moves once — not that a
+constant is mistuned.
+
+**What a sixth attempt needs, and does not have:** a movement profile derived from captures that cover
+the middle of the range. Both references are extremes (7.5s continuous, 172s idle-then-one-burst) and
+neither constrains what a 30-60s session looks like. Fitting a curve through two extreme points is what
+produced the five failures.
+
+STATE: the four falsified constants from cont.36/37 remain corrected and committed (mc, maxMouseRows,
+110Hz, ~400ms start) and are independently verified. The long-age tail gap is NOT fixed and should be
+left alone until a capture in the 30-60s range exists.
