@@ -10593,3 +10593,171 @@ fixture that cleared carries `kev:""`, `kc:0`, `kevl:1`).
 
 **PENDING:** a re-sweep with ajr + streams + devmotion + perf all fixed, to see whether the fault set
 shrinks. Until it lands, none of the four fixes is known to move the live outcome.
+
+#### Session 13 cont.34 — every comparable field now matches a cleared session, and it still fails
+
+Fresh failing run (09:34 today, three posts, one delivery `wyOZIvlWWE7S5LHWGzMzuB`), decoded and diffed
+against the Windows session that CLEARED:
+
+    post0: every comparable field matches the cleared session
+    post1: every comparable field matches the cleared session
+    post2: every comparable field matches the cleared session
+
+`ajr` commits on all three. That headline is weaker than it sounds, though, because the diff EXCLUDES a
+per-session set that happens to contain the two groups the sweep still flags. So those were compared
+directly, and they are clean too: `sww`, `dsi`, `fwd` and `dme`/`doe` are identical to the cleared
+capture apart from `sww.s025` (the session clock, legitimately per-session).
+
+**THREE MORE NEGATIVE RESULTS — do not re-derive these.**
+
+- **`fwd.ssh` on the opening post is NOT a defect.** Ours carries the 64-hex session hash where the
+  Windows capture carries `"0"` — but the Mac vendor fixture, which also CLEARED, carries the full hash
+  on its own post0. Both forms occur in cleared sessions.
+- **Session age is NOT the discriminator.** The Mac fixture cleared with `ssts` 27 / 1190 / 3337 / 3714;
+  its third post is YOUNGER than our failing 4243. Our session is not too short.
+- **Mouse volume is NOT the discriminator.** The Mac fixture's `mevl` is 74202 over 21 rows; ours is
+  72043 over 20. The Windows capture's 3659004 over 21 rows is the OUTLIER — a 172-second human
+  session. `mevl = 32 + sum(idx+1+t+x+y)` was verified exactly against both captures (computed ==
+  reported), and `t` is 99.1% of it there, so that gap is a consequence of session age, not a cause of
+  failure. `maxMouseRows = 24` is already calibrated to the cleared reference.
+
+**Timing plumbing is correct.** The caller sends `anchorMs=0`/`sendTimeMs=0`; serve anchors at the first
+/sensor call and carries the anchor forward in `context` from post1 on, so `sts` is fixed across the
+session (1789284880023) and `ssts` runs 19 / 2143 / 4243. No re-anchoring bug.
+
+**THE METHOD LESSON, now paid for four times.** A difference against ONE capture is not a finding. Every
+real fix this session (ffs/inf, dme/doe, the perf four) and every false lead (ffs field 2 as a constant,
+`fwd.ssh`, session age, mouse volume) was separated by the same move: check the SECOND cleared reference.
+Three of the four false leads would have been "fixed" into the generator.
+
+**NEW LEAD, PENDING — the post sequence, which every field comparison is blind to.** `f3` rides in the
+plaintext prefix, not the grid, so neither the field diff nor the bisect's group substitution can see it:
+
+    Mac fixture     (CLEARED):  2048, 2048, 0, 0, 0, 0, 16384, 16384
+    Windows capture (CLEARED):  2048, 0, 0, 32768
+    ours            (FAILING):  2048, 0, 0          <- no terminal post
+
+Both cleared references END on a distinct terminal flag; we emit neither, and `loginPrefix` has no path
+to one (`f3 = 2048` on post0, `0` otherwise). login.go:626 asserts "hyper clears with two f3=0 posts, no
+32768" — a third-party claim both captures contradict. Unlike the four false leads, the two independent
+references AGREE here.
+
+PENDING before acting: the bisect's wred baseline clears 9/9 — if those payloads are 2048,0,0 with no
+terminal post, then a terminal post is not required and this collapses like the others. Dumping them
+(`vendor accept --only vendor --dump`) is the check.
+
+**cont.34 CORRECTION — the f3 lead is REFUTED, and the age refutation above was unsound.**
+
+Dumped the wred vendor payloads that cleared today (`vendor accept --only vendor --dump`):
+
+    vendor (CLEARED at post2):  f3 = 2048, 0, 0, 0     <- NO terminal post
+    ours   (failing):           f3 = 2048, 0, 0
+
+So a terminal `f3` (16384/32768) is NOT required: this session cleared on its THIRD post with every
+later f3 at 0. The two stored captures ending in 16384/32768 simply ran longer. Do not change
+`loginPrefix`. Fifth lead killed by checking another reference — the first caught before any code moved.
+
+**And the "session age is NOT the discriminator" result above is WITHDRAWN.** It rested on the Mac
+fixture's `ssts` 27/1190/3337/3714 being a cleared 3.3s session — but the fixture records only that the
+session cleared OVERALL, never which post cleared, so it cannot bound the age at the clearing post. The
+two references that DO record it disagree with the refutation:
+
+    wred vendor, cleared at post2:   ssts = 26, 3178, 67624, 67960   (clearing post at 67.6s)
+    Windows ghostwire, cleared:      ssts = 8, 1096, 172717, 177767  (post2 at 172.7s)
+    ours, failing:                   ssts = 19, 2143, 4243           (post2 at 4.2s)
+
+Both clearing references assert a third post tens of seconds old; ours asserts 4.2s.
+
+**The edge appears to TRUST ssts rather than cross-check it against real elapsed time.** The same run
+logs `solve-wall-ms=14821` while the vendor's payloads claim `ssts` up to 67960 — the sandbox ran a
+virtual clock, the harness flagged it (`CLOCK MISMATCH: sandbox time may be virtual`), and the edge
+cleared anyway. If that holds, session age is a value we control (`anchorMs`/`sendTimeMs` ->
+`elapsed = sendMs - anchorMs`, login.go:314) and not something requiring a real wait.
+
+NEXT: verify OFFLINE that ssts scales with a caller-supplied anchorMs before asking anyone to change a
+flow, then test one value live. This is a hypothesis with two supporting references, not a settled fact.
+
+#### Session 13 cont.35 — the mev tail must land AT the post; a naive fix for it is REVERTED
+
+**The finding, cross-validated on four posts from THREE independent sessions that CLEARED.** The last
+`mev` row sits 0-1ms before `ssts`, with the whole burst immediately preceding the request:
+
+    Mac fixture  p2   t [2947..3336]      ssts 3337     gap 1
+    Mac fixture  p3   t [2947..3713]      ssts 3714     gap 1
+    vendor dump  p2   t [67231..67623]    ssts 67624    gap 1
+    windows      p2   t [172606..172717]  ssts 172717   gap 0
+    OURS         p2   t [2106..2410]      ssts 4243     gap 1833   <-- stale by 1.8s
+
+This is the first difference all session where BOTH references agree and we differ — the criterion that
+separated the three real fixes from five false leads.
+
+**Mechanism, from code not inference.** `sessionMouseRows` anchors `t` to session START (first burst at
+1500-3000ms, 1500-4000ms gaps) and `maxMouseRows = 24` is consumed within the first few seconds;
+`mouseRowsUpTo` can only TRUNCATE (`rows[n].t <= tMax`), never extend. So the stream cannot reach the
+post however old the session is: `mevl` stays pinned at 99051 whether the post claims 4s, 67s or 172s.
+`mouseRowsUpTo` was never the bug — `sessionMouseRows` stopping at ~4s is.
+
+**ALSO ESTABLISHED: session age IS caller-controllable, and the edge appears to TRUST it.** Verified
+offline (`sensor/agescale_test.go`): `ssts` follows `sendMs - anchorMs` exactly at 4s / 67s / 172s with
+the tovl invariant and the ajr commitment still holding. And the wred run that cleared logged
+`solve-wall-ms=14821` while its payloads claimed `ssts` up to 67960 — a virtual sandbox clock the edge
+accepted. So age is a value we set, not a wait we must serve.
+
+**ATTEMPTED FIX, REVERTED — do not retry this shape.** Shifting the whole trajectory so its last row
+lands at `ssts-1` produces convincing numbers: at ssts 67624 it emitted `mevl` 1650171 against the
+vendor's real 1646711 at that same age (0.2%). But it BREAKS the cumulative-prefix property —
+`TestMouseRelationshipsHoldAcrossTheSession` asserts "every post's mev starts with the previous post's
+rows, byte-identical" over SIX posts, and it failed on posts 3/4/5 at both pacings. The limitation was
+written into the patch as "unobservable because post 2 is the only row-bearing post", and that
+justification was simply wrong: an existing test exercises it directly. The test was NOT weakened to
+make the change pass — it encodes a measured vendor property.
+
+**The correct model, constrained by the data but NOT yet derived.** The vendor satisfies both properties
+at once: rows accrue at FIXED absolute times, each post reveals those with `t <= ssts`, and fresh
+movement happens just before each post (Mac p2's 21 rows reappear byte-for-byte in p3 with three
+appended, tail 3336 -> 3713). What is missing is the sampling schedule: 21 rows over 390ms then 3 more
+over 377ms is not uniform, and inventing it is exactly the fitting mistake that produced five false
+leads this session. NEXT: derive the schedule from the captures (both wred sessions sample ~21 rows in
+~390ms; the human capture 21 rows in 111ms), then extend `sessionMouseRows` to keep emitting up to the
+requested age so plain `mouseRowsUpTo` yields a cumulative stream whose tail reaches the post.
+
+**cont.35 CORRECTION — the "static din is wrong for the failing run" alarm is WITHDRAWN (pairing error).**
+
+Sequence: `TestCorpusNeverWrong` reported `din WRONG` on a capture I had just dropped into `captures/`,
+and `PredictDin` on `jsrun/debug/script.js` returned a din that disagreed with the din in the cache for
+the failing delivery. That looked like a structurally dead sensor — a wrong din permutes the grid so the
+edge cannot invert it, which would outrank every field fix made this session.
+
+It was a PAIRING ERROR. Decoding each `postN_context.txt` shows jsrun/debug held TWO runs:
+
+    post0  _at 10:09:47  ver RFm3/33N...  key 3856542  din [10,8,7,9,19,11,...]
+    post1  _at 09:34:42  ver wyOZIvlWW...  key 4358420  din [2,4,10,21,9,7,...]
+    post2  _at 09:34:44  ver wyOZIvlWW...  key 4358420  din [2,4,10,21,9,7,...]
+
+`jsrun/debug/script.js` (10:04) belongs to the post0 delivery, and static derives
+`[10,8,7,9,19,11,...]` from it — BYTE-IDENTICAL to what serve used for that delivery. Static and serve
+AGREE wherever both halves exist. The comparison pitted static-on-delivery-A against the cache for
+delivery-B. The failing run's script was overwritten by the later run, so din correctness for it CANNOT
+be established from anything on disk.
+
+Sixth false lead of the session, and the same root cause as the retracted `vev` one: jsrun/debug
+accumulates across runs and must be paired by `ver`/`key` before anything is compared.
+
+**What SURVIVES, and is real:** static din can return a confidently WRONG value instead of refusing.
+Measured on `captures/vendor_f3_dump.vendor-1.json`, a live capture carrying its own solved truth:
+
+    recorded truth  din [3,0,5,17,7,6,1,2,18,8,22,12,16,10,15,21,13,19,9,14,20,11,4]
+    static returns  din [12,16,18,6,4,5,20,7,9,0,10,14,21,3,15,8,1,13,19,11,22,2,17]  (Ht idx 3)
+
+Frequency: 1 WRONG in 41 corpus deliveries; every other unresolved case is a safe `refused`.
+
+**And the obvious fix does NOT apply.** `Din()` takes the FIRST (table, arm, permutation) landing on an
+Aq value and counts negations too, with no uniqueness check — so "collect all landings, refuse on
+disagreement" looked right. Enumerating every landing for that capture (`pipeline/dinambig_test.go`)
+gives **12 landings but only ONE distinct candidate table**, and it is the wrong one. A single wrong
+landing: uniqueness checking would change nothing, and the bug is upstream in arm resolution or the
+push-position -> Ht index mapping. Recorded so the next session does not implement the refutable fix.
+
+NOTE ON TREE STATE: the capture is deliberately left in `captures/` (which `corpus_test.go` globs), so
+`TestCorpusNeverWrong` FAILS. That failure is TRUE — hiding the capture to get a green suite would
+delete the only current-delivery evidence of this defect.
