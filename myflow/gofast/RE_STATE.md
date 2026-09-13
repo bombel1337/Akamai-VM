@@ -10761,3 +10761,39 @@ push-position -> Ht index mapping. Recorded so the next session does not impleme
 NOTE ON TREE STATE: the capture is deliberately left in `captures/` (which `corpus_test.go` globs), so
 `TestCorpusNeverWrong` FAILS. That failure is TRUE — hiding the capture to get a green suite would
 delete the only current-delivery evidence of this defect.
+
+#### Session 13 cont.36 — a REAL-HUMAN capture overturns maxMouseRows and the mc==rows relationship
+
+Captured a second Windows Chrome 153 session that CLEARED (ghostwire, debug pipe, webdriver false),
+this one only ~7s of hand-driven pointer/keyboard rather than 172s. 16 posts, one delivery. It is the
+first multi-post reference driven by a HUMAN rather than wred's input driver, and two things this repo
+treated as measured facts do not survive it.
+
+    p0   f3=2048  ssts=6      rows=0
+    p1   f3=0     ssts=596    rows=21   t=[404..595]   gap=1   rate=104.7/s  mc=21
+    p2   f3=0     ssts=1129   rows=92   t=[404..1127]  gap=2   rate=125.9/s  mc=92
+    p3   f3=0     ssts=1280   rows=101  t=[404..1279]  gap=1   rate=114.3/s  mc=116
+    p4   f3=0     ssts=1760   rows=104  t=[404..1760]  gap=0   rate=76.0/s   mc=174
+    p5   f3=0     ssts=2711   rows=107  t=[404..2711]  gap=0   rate=45.9/s   mc=317
+    p9   f3=0     ssts=4303   rows=119  t=[404..4303]  gap=0   rate=30.3/s   mc=413
+    p11  f3=0     ssts=7509   rows=122  t=[404..7105]  gap=404 rate=18.1/s   mc=442
+
+**OVERTURNED 1 — `maxMouseRows = 24` is wrong.** This session carries up to 122 rows. The cap's stated
+justification ("the count does NOT keep growing with the clock, because the script SAMPLES the pointer")
+was read off wred sandbox sessions, which move the pointer briefly. A human moving continuously produces
+rows that keep accruing. Our 24-row ceiling cannot reproduce this session at all.
+
+**OVERTURNED 2 — `mc` is NOT the mev row count.** mouse.go relationship 2 says "mc equals the row count",
+true on every wred capture (21/21, 24/24) and on this session's first two posts — then it diverges hard:
+101 rows/mc 116, 107/317, 122/442. So `mc` counts movement EVENTS while `mev` carries SAMPLED rows, and
+the two only coincide when movement is sparse. Any model keyed to mc==rows is fitted to sandbox input.
+
+**CONFIRMED, now on a THIRD independent session — the tail invariant.** gap(ssts - last row t) reads
+1, 2, 1, 0, 0, 0, 0, 0, 0 across nine consecutive posts, and the cumulative start is pinned at t=404
+throughout, exactly as the vendor model predicts. Ours is 1833ms stale (cont.35).
+
+**The schedule is now derivable** rather than guessed: sampling runs ~105-126 rows/s while movement is
+fresh and decays as the session ages (76 -> 46 -> 30 -> 18/s), with rows accruing from a FIXED start and
+the newest pinned to the post. That is what cont.35 said was missing.
+
+Fixture saved: `captures/human_win153_short.json` (16 payloads + provenance + both caveats).
