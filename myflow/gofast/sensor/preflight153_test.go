@@ -163,6 +163,21 @@ func TestPreflightCallerSession(t *testing.T) {
 			}
 		}
 
+		// Counter coherence — LOGGED, not asserted. Raising devl/dmvl to the canonical's 271/270 moves
+		// tovl (tovl = (kevl-1)+(mevl-32)+devl+dmvl), and tovl feeds tst, while delt/ssts still come from
+		// our own short session. devmotion stayed FIXES-3/3 in the sweep taken after that change, so these
+		// are printed beside the genuine session's for comparison rather than pinned to a ratio nobody has
+		// established.
+		if post > 0 {
+			vals := make([]string, 0, 4)
+			for _, k := range []string{"tovl", "tst", "delt", "ssts"} {
+				if v, ok := GetGridField(grid, k); ok {
+					vals = append(vals, k+"="+v)
+				}
+			}
+			t.Logf("post%d counters: %s", post, strings.Join(vals, " "))
+		}
+
 		// 7. ajr's head must commit to its own tail, on every post
 		ajr := ""
 		if v, ok := GetGridField(grid, "ajr"); !ok {
