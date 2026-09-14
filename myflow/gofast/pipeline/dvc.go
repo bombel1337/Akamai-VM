@@ -99,6 +99,12 @@ func (s *CheckSolve) Dvc() (string, []string, error) {
 		}
 	}
 	if len(cands) == 0 {
+		// Same fallback as Din, same guarantee: only reached when the shipped Aq table landed nowhere.
+		if !s.aqCorroborated && s.altAqDiffers() {
+			probe := *s
+			probe.aqCorroborated = true
+			return probe.Dvc()
+		}
 		if !s.HasAq() {
 			return "", nil, ErrNoAqTable
 		}

@@ -86,6 +86,17 @@ func (s *CheckSolve) Din() ([]int, int, float64, error) {
 			return res, resIdx, resZ, nil
 		}
 	}
+	// Fallback, reached only after the shipped Aq table landed nowhere: re-read its ambiguous entries with
+	// the corroborated alignment (aqalign.go, cont.42c). A delivery that resolves has returned above, so this
+	// cannot move an existing answer. The landing still has to happen, and on the corpus it turns exactly
+	// one refusal (p7H) into that delivery's true din.
+	if !s.aqCorroborated && s.altAqDiffers() {
+		probe := *s
+		probe.aqCorroborated = true
+		if din, idx, z6d, err := probe.Din(); err == nil {
+			return din, idx, z6d, nil
+		}
+	}
 	if !s.HasAq() {
 		return nil, -1, 0, ErrNoAqTable
 	}

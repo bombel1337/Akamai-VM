@@ -11099,3 +11099,217 @@ deobfuscated source` — a different failure from the two in cont.39/40 (wrong l
 one that happens before the check solve runs at all.
 
 `pipeline/windin_test.go` keeps the Windows oracle as a regression check.
+
+#### Session 13 cont.42 — ★ THE CHECK MODEL IS VERIFIED; THE REFUSING CLASS HAS AN UNMODELLED MUTATION ★
+
+cont.40 left the gap "structural rather than parametric" with three candidates: more checks than the
+extractor finds, an operation outside `{+,-,*,/}`, or an unseen accumulator mutation. Two are now
+eliminated and the third is confirmed, using a source of truth the earlier sweeps never used.
+
+**The captures carry ground truth.** `sensor-values-*.json` and `captures/*.json` record the `din` and
+`dvc` a session actually ran with, alongside `abckStatus`. These were recovered by live execution, not by
+the static solver, and sessions carrying them CLEARED — so they are verified by the only oracle that
+matters. That removes every free parameter the static search was enumerating: **dvc IS the execution
+order** (its letters, via `dvcLetterOf`, name the operands in the order they ran) and **din names the Ht
+candidate, hence the Aq position, hence the exact Z6d the script reached**.
+
+**Replaying each delivery in its own true order against its own true Z6d** (`groundtruth_test.go`):
+
+    7 MATCH, 4 MISMATCH — and the split is exactly RESOLVES vs REFUSES.
+
+Every resolving delivery reproduces its true Z6d to full double precision, sign included. So `apply`,
+`step` (incl. `Math.Ceil` division), `Init=1`, `dvcLetterOf`, `operandOperator` and the
+`idx = len(Cands)-1-pos` mapping are all CORRECT — verified, no longer assumed. The true din is present in
+`Cands` for all eleven deliveries, so Ht extraction is correct too, including on the refusers.
+
+**The extracted check set is right, not short.** `checkcount12_test.go` found every "no Aq landing" refusal
+carries eleven checks missing exactly one operand — but the delivery's own dvc carries eleven letters,
+missing that same operand's letter (key-fixed: no `999`, no `i`). The check that is absent from the
+extraction is absent from the EXECUTION. The extractor is not missing it.
+
+**Five classes eliminated against ground truth**, each self-verifying via the Aq landing:
+
+| hypothesis | hypotheses tried per delivery | landings |
+|---|---|---|
+| one check missed (every op, operand, position) | 336 / 384 | 0 |
+| one check invented (removed) | 11 | 0 |
+| one operator misread | 33 | 0 |
+| one operand misread | 121 | 0 |
+| two checks missed | 2304 | 0 |
+| some checks took their ELSE arm (all 2^n, true order, true target) | 2048 | 0 |
+| one operand solved algebraically per position (exact, not searched) | every position | all arbitrary |
+
+`injectcontrol_test.go` is the positive control that makes the zeroes readable: delete a check from a
+delivery that resolves and the same sweep recovers it and the original din, 6/6. A zero here is a fact,
+not a broken harness.
+
+**Two near-misses that are NOT evidence**, recorded so they are not chased again: the best else-arm mask on
+key-fixed lands within 0.065% of the true Z6d, but 2048 masks spread over a ~1e8-wide reachable band sit
+~5e4 apart, so 7.6e5 away is WORSE than chance. And int32 coercion (`|0`, `>>>`) is refuted outright —
+resolving deliveries carry true Z6d values up to 6.79e11, far outside int32.
+
+**What this leaves, precisely.** The replayed value is not merely landing on the wrong Aq key — it is not
+in the Aq table at all, so no index mapping can rescue it. The checks the extractor finds, in the order the
+script itself reports, do not determine Z6d on these four deliveries. Something outside the check set
+mutates the accumulator. That is cont.40's third candidate, now the ONLY one standing.
+
+**Why the reachable set is so narrow** (key-fixed: 236 distinct values spanning 9%; auth-baseline 60
+spanning 21%): multiplication dominates and commutes, so reordering barely moves the value while the Aq
+keys span six orders of magnitude. Ordering searches were never going to close a gap this size — worth
+knowing before the next attempt reaches for one.
+
+**Next step is observational, not analytic.** Static analysis has now failed from both directions with the
+answer in hand. The accumulator identifier and every check's source offset are known
+(`accname_test.go` — key-fixed `p7H`, 5 inline + 6 nested, offsets logged), which is exactly what an
+akrun source-patch needs to log every write to `p7H` in a live run — the technique that recovered `ajr`.
+
+Diagnostics added and kept: `accname_test.go`, `checkcount12_test.go`, `missingcheck_test.go`,
+`injectcontrol_test.go`, `neighbourhood_test.go`, `aqshape_test.go`, `missratio_test.go`,
+`groundtruth_test.go`, `elsearms_truth_test.go`, `substsolve_test.go`.
+
+**Unchanged for a caller:** extraction still refuses this class rather than shipping a wrong grid
+(cont.39), and cont.134's result stands — the static path CLEARS 3/3 where constants resolve.
+
+##### cont.42a — the ground truth is PROVEN to be the session's own, and the checks have THREE arms
+
+Two follow-ups, because cont.42's whole argument rests on the captures' `din`/`dvc` being real.
+
+**Provenance — verified, not assumed** (`sensor/dinprovenance_test.go`). Pairing values recovered by
+different means is precisely the mistake behind three retractions this session (cont.31/33/36), so the
+recorded constants were re-derived from the payload the session actually POSTED: decode `vendor[0]`,
+inverse-transpose under the capture's own seed, and read the `"din":[{…},{…}]` block's field ORDER back
+through `dinBaseOrder`. On key-fixed, auth-baseline and gate the payload din equals the recorded din
+element-for-element, and the grid's `dvc` field equals the recorded dvc string. Both refusers are in that
+set. The ground truth is the session's own.
+
+(Noted in passing: key-fixed's vendor payload carries a **Mac** UA — `Intel Mac OS X 10_15_7`, Chrome/151.
+These captures are wred-sandbox sessions. It does not weaken the din/dvc oracle, since cont.41 established
+din is a property of the DELIVERY SCRIPT and not of the browser, but it is why the UA in that grid should
+not be read as this project's client.)
+
+**Every accumulator write is accounted for** (`accwrites_test.go`). Counting assignments to the
+accumulator identifier in the deobfuscated source:
+
+    p7H 34 = 11x3+1    Kr6 34 = 11x3+1    MnP 37 = 12x3+1    r2G 28 = 9x3+1
+
+i.e. **three arms per check plus the declaration**, with no site left over. The checks are
+`try { if (probe) {…} else {…} } catch (e) {…}`, and the solver models two arms:
+
+    if   { LCH += f1(); p7H *= Hf[56]; }    // Hf[56] = 111
+    else { LCH += f2(); p7H *= 749;    }    // 749 = checkPairs partner of 111
+    catch{ LCH += f3(); p7H *= Hf[57]; }    // Hf[57] = 749 — the SAME value as the else arm
+
+So the third arm is NOT a third operand: catch reuses the fail value (`*77` -> `*842`/`*842`,
+`+17` -> `+76`/`+76`). The arm space stays binary, and cont.42 already swept all 2^n of it against the true
+target. This closes "an operation outside {+,-,*,/}" and "more checks than the extractor finds" by direct
+count rather than by search.
+
+**The stored operands are the canonical ones** (`tabledump_test.go`). The checks reference operands as
+numeric-table indices, so the values were read rather than filled in from `checkPairs`. key-fixed's table
+holds `Hf[55]=87 Hf[56]=111 Hf[57]=749 Hf[66]=982 Hf[67]=1.67 Hf[68]=1.43 Hf[71]=875` — exactly the
+canonical pairs, division pairs included. getters.go's note that division pairs "vary per delivery" is
+about STORAGE, and this delivery stores the standard values. So a mis-resolved operand is not the fault
+either.
+
+**Residue, stated exactly.** Check set, operators, operands, execution order, initialiser and arm space are
+each now verified against a session that cleared, and the replayed value is not in the Aq table at all.
+Whatever moves the accumulator on these four deliveries is not written as an assignment to it in the
+deobfuscated source — which is why the next step is to observe a live run rather than read more source.
+
+##### cont.42b — ★ the ordering CONSTRAINT is load-bearing; widening it produces confident wrong answers ★
+
+`Din()` fixes the inline checks in source order (the cont.106 split) and permutes only the nested ones, so
+"every ordering" has always meant every NESTED ordering. Enumerating all n! against each refuser's own true
+Z6d (`allorders_test.go`):
+
+    GIM  1 / 3,628,800 orderings land exactly       Kr6  24 / 39,916,800 land exactly
+    p7H  0 / 39,916,800                             r2G  0 / 362,880
+
+So on two refusers the extracted check set DOES reach the truth, in orderings the solver never searched —
+24 = 4!, one commuting class, so that is a single genuine value rather than scattered noise.
+
+**That is not a fix, and it must not be shipped.** Running the full-order search to completion
+(`fullorder_din_test.go`) shows what widening actually buys:
+
+| delivery | landings | distinct din | contains true din |
+|---|---|---|---|
+| GIM | 41 | 4 | yes |
+| Kr6 | 128 | 4 | yes |
+| p7H | 400 | **4** | **NO** |
+| r2G | 0 | 0 | — |
+
+With n! orderings available the accumulator reaches FOUR of the five Aq keys, so the landing stops
+discriminating: it degenerates from a verification into a coin flip between four dins — the exact failure
+`dvc.go` warns about, where choosing a member of a commuting class silently burns the session. And on p7H
+every one of the four reachable dins is WRONG, so a full-order `Din()` would return a confidently wrong
+permutation where the current code correctly refuses.
+
+**The narrow search is therefore doing real work.** It is not an approximation that happens to be cheap —
+it is what makes the Aq landing self-verifying. `Din()` is left exactly as it is; this is recorded so the
+next session does not "fix" the refusals by widening the search and regress p7H from a refusal into a
+wrong grid.
+
+**Where each refuser now stands:**
+
+- **p7H** (key-fixed, the currently-served class, the session CLEARED): check set, operators, operands,
+  literal init and arm space all verified; the true Z6d is unreachable under ANY of the 39.9M orderings.
+  This is the genuine structural gap, and it is now isolated to one delivery rather than a class.
+- **Kr6**: truth reachable but indistinguishable from three wrong dins. Needs an ordering RULE, not a
+  wider search.
+- **GIM, r2G**: both carry a table-sourced initialiser (`var r2G = Oq[2]`), not a literal, so `Init=1` is
+  an assumption for them — `ErrInitNotReadable` already refuses both, and r2G reaching nothing under any
+  ordering is consistent with its init simply being wrong here.
+
+Diagnostics kept: `allorders_test.go`, `fullorder_din_test.go`, `accwrites_test.go`, `tabledump_test.go`,
+`threearm_dump_test.go`, `sensor/dinprovenance_test.go`.
+
+##### cont.42c — ★ p7H RESOLVES: the Aq table was mis-read, not the checks. True din AND dvc, zero wrong answers ★
+
+cont.42b left p7H "unreachable under any ordering". It was never the arithmetic: the value the checks produce
+is in the bytecode, and the extractor read the neighbouring bytes instead.
+
+**The misread** (`aqscan_test.go`, `aqentries_test.go`). p7H replayed in its own dvc order gives
+-1723493952. That integer sits in the Aq region as an int32 at @537 — and ExtractAqTable returned
+-1167179732 for that slot. Both come from the SAME separator (`sep@543`, htOp 155):
+
+    unshifted [s-4,s)    -1167179732   push-op byte 102
+    shifted   [s-5,s-1)   1723493952   push-op byte 190    byte before sep = 44
+
+Both are plausible keys, so this is exactly the KNOWN LIMITATION ExtractAqTable's comment already records
+("where BOTH alignments decode plausibly this picks the wrong one"). With 1723493952 at position 1,
+`idx = 5-1-1 = 3`, and Cands[3] is p7H's true din. Every conclusion in cont.42/42b that said "the replay is
+not in Aq" was measuring this misread.
+
+**The rule** (`aqalign_test.go`, scored against every delivery with posted-payload ground truth; control:
+the `d0` rule must equal the shipped extractor byte-for-byte on every covered delivery, and it does):
+
+| rule | true din | tables changed vs shipped |
+|---|---|---|
+| d0 (shipped) | 5 / 8 | 0 |
+| opcode (learn push-op from unambiguous entries) | 5 / 8 | 0 — p7H has no unambiguous int32 entry to learn from |
+| marker (byte before sep, learned from unambiguous shifted entries) | 6 / 8 | 4 — incl. a silent key move on MnP |
+| **strict** (marker AND shifted push-op seen on another entry) | **6 / 8** | 3 |
+
+The marker is width-independent, so float64 entries (never ambiguous) teach it to int32 ones. int32 push
+opcodes alone are NOT reliable — Kr6 uses both 223 and 69 in one table — which is why the previous
+opcode-gating attempt was reverted and why `strict` needs both signals.
+
+**Shipped as a FALLBACK, not a replacement** (`pipeline/aqalign.go`). `strict` still moves keys on NN7 and
+wk7 at positions no ground truth covers, so replacing the reader could plant a wrong key in a delivery that
+resolves today. Instead `Din()` and `Dvc()` consult the corroborated table ONLY after the shipped table
+landed nowhere (`CheckSolve.aqCorroborated`, set on a probe copy). A delivery that resolves returns before
+the fallback runs, so it cannot change an existing answer; the landing is still required, so it cannot
+invent one.
+
+**Result** (`aqfallback_test.go`, asserts: never a wrong din or dvc token; p7H resolves):
+
+    8 true din + 8 true dvc token    0 wrong    3 refusals
+    p7H  din idx 3, Z6d -1723493952, dvc b+l+f+a+j+h+c+d+g+e+k+   — both equal the posted payload
+
+Remaining refusals, each for a recorded reason: Kr6 (table correct — true key is Aq[0] — but its true
+ordering lies outside the nested-only search, cont.42b; needs an ordering RULE), GIM and r2G (table-sourced
+initialiser, `ErrInitNotReadable`).
+
+Retractions this makes: cont.42's "an unmodelled mutation outside the check set" and cont.42b's "p7H is the
+genuine structural gap" were both artefacts of the misread key. The check model — set, operators, operands,
+dvc order, literal init, binary arms — was right all along.

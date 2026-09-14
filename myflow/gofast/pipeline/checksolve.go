@@ -225,6 +225,10 @@ type CheckSolve struct {
 	// InitLiteralAbsent means the SCRIPT carried no initialiser literal, as opposed to InitAssumed which a
 	// caller may set to exercise the derivation against a known answer. See ErrInitNotReadable.
 	InitLiteralAbsent bool
+	// aqCorroborated makes ProgramTables read ambiguous Aq entries with the corroborated alignment rule
+	// (aqalign.go). Set only on a probe copy after the shipped table landed nowhere, so it can never change
+	// a delivery that resolves today.
+	aqCorroborated bool
 }
 
 // ProgramTables is one VM program's Aq keys (in push order) and Ht candidates (in VM order).
@@ -495,7 +499,13 @@ func (s *CheckSolve) ProgramTables() []ProgramTables {
 			continue
 		}
 		// Aq in push order, mixed encodings handled (cont.123).
-		pt := ProgramTables{Aq: ExtractAqTable(code, hits[0].Op)}
+		aq := ExtractAqTable(code, hits[0].Op)
+		if s.aqCorroborated {
+			if alt := extractAqTableCorroborated(code, hits[0].Op); alt != nil {
+				aq = alt
+			}
+		}
+		pt := ProgramTables{Aq: aq}
 		// Ht in the VM's order (the outer MKARRAY reverses, hence both loops run backwards).
 		for i := len(hits) - 1; i >= 0; i-- {
 			pv := hits[i].Vals
