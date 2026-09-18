@@ -286,6 +286,7 @@ func runServe(args []string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", handleHealth)
 	mux.HandleFunc("/sensor", handleSensor)
+	mux.HandleFunc("/sensor-sandbox", handleSensorSandbox)
 	mux.HandleFunc("/diff", handleDiff)
 	mux.HandleFunc("/release", handleRelease)
 
@@ -298,7 +299,7 @@ func runServe(args []string) error {
 		WriteTimeout: 6 * time.Minute,
 		IdleTimeout:  60 * time.Second,
 	}
-	fmt.Fprintf(os.Stderr, "gofast serve: listening on %s  (POST /sensor, POST /diff, GET /healthz)\n", addr)
+	fmt.Fprintf(os.Stderr, "gofast serve: listening on %s  (POST /sensor, POST /sensor-sandbox, POST /diff, GET /healthz)\n", addr)
 	return srv.ListenAndServe()
 }
 
@@ -338,9 +339,7 @@ type sensorRequest struct {
 	// Only the FIRST call in a session needs it; afterwards it is carried in Context and cannot drift.
 	AnchorMs int64 `json:"anchorMs"`
 
-	// TransposeSeed lets the caller pass the delivery's KNOWN transpose seed directly (highest priority). akrun's
-	// offline seed extraction is env-dependent and can mismatch the live server (RE_STATE S11cont2), so if you know
-	// the real seed for this delivery, pass it here to bypass akrun.
+	// TransposeSeed lets the caller pass the delivery's KNOWN transpose seed directly (highest priority).
 	TransposeSeed int `json:"transposeSeed"`
 	// RefSensor is a KNOWN-GOOD sensor_data string for THIS delivery (a real-browser capture, or one this API
 	// produced in a session that cleared). It is the offline route to the delivery constants: gofast recovers
@@ -352,10 +351,28 @@ type sensorRequest struct {
 	// Pass it if you already have it; otherwise gofast resolves it LOCALLY — from its on-disk cache, or by
 	// recovering it from RefSensor. The request path makes no network calls. Highest priority.
 	ScriptData *sensor.ScriptData `json:"scriptData"`
+	// Optional verified override for deployments that disable local execution.
+	AjrEncoding *sensor.AjrEncoding `json:"ajrEncoding,omitempty"`
 }
 
-// handleSensor takes the hyper-style request and returns {sensorData, context}.
-func handleSensor(w http.ResponseWriter, r *http.Request) {
+// serveMode picks how a first request resolves the script's constants.
+type serveMode int
+
+const (
+	// modeStatic (/sensor): request, caches, reference sensor and static extraction only — pure Go.
+	modeStatic serveMode = iota
+	// modeSandbox (/sensor-sandbox): as modeStatic, then the wred sandbox for whatever is still missing.
+	modeSandbox
+)
+
+// handleSensor takes the hyper-style request and returns {sensorData, context}. No Node, no browser.
+func handleSensor(w http.ResponseWriter, r *http.Request) { serveSensor(w, r, modeStatic) }
+
+// handleSensorSandbox is /sensor with the wred sandbox allowed to solve missing constants. The sensor is
+// still built by gofast.
+func handleSensorSandbox(w http.ResponseWriter, r *http.Request) { serveSensor(w, r, modeSandbox) }
+
+func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 	if r.Method != http.MethodPost {
 		httpError(w, http.StatusMethodNotAllowed, "use POST with a SensorInput body")
 		return
@@ -438,7 +455,11 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 
 	// FIRST POST: resolve everything that is a constant of THIS script delivery. Subsequent POSTs omit
 	// `script` and carry `context`, which already holds what was chosen here.
-	if req.Context == "" && req.Script != "" {
+	//
+	// SOURCE=wred builds the grid with akamai's own script, which needs none of these constants — it
+	// applies its own din/dvc and transpose. Resolving them anyway would refuse a delivery the sandbox
+	// can serve perfectly well, so skip the whole stage in that mode.
+	if wredSource == nil && req.Context == "" && req.Script != "" {
 		// (1) PER-DELIVERY ScriptData (din order + dvc permutation + transpose key + section0).
 		//
 		// section0 and the transpose key ARE recoverable from the script source (see sensor/staticextract.go);
@@ -494,99 +515,22 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 					sdSrc = "static+cache-by-section0"
 				}
 			}
-			// AUTOMATIC RECOVERY. Static extraction is delivery-shaped: akamai re-randomises the script, so
-			// every few hours a fresh delivery arrives whose string tables the crack cannot fully decode,
-			// and `ver`/`key` go missing. That used to be a hard 422 only a human could clear.
-			//
-			// The two extractors fail in COMPLEMENTARY places, which is what makes this work. Static reads
-			// din/dvc by replaying the integrity checks and is authoritative for them. The local (akrun)
-			// extractor runs the delivery's own code, so it is authoritative for `ver` — read straight out
-			// of a built sensor's prefix — and for `key`, recovered from akamai's own shuffle pair; but its
-			// din comes out unpermuted and its dvc differs by a character, so it must NOT supply those.
-			// Merge only fills fields the static pass left unconfident, so the split is enforced by
-			// construction rather than by comment (staticextract.go: Merge never overwrites a confident
-			// field).
-			//
-			// Gated on what is actually missing: a delivery that resolved statically never pays for a Node
-			// spawn. GOFAST_NO_AKRUN=1 disables the fallback for callers that want the pure-Go path only.
-			if missing := st.MissingConstants(); len(missing) > 0 && os.Getenv("GOFAST_NO_AKRUN") != "1" {
-				fmt.Fprintf(os.Stderr, "gofast serve: static extraction missing %v — recovering by running the delivery\n", missing)
-				// WHY it missed, not just what. The notes are only surfaced on a 422 today, so a delivery
-				// rescued by a slower tier hides the one thing that could fix the fast path — and din
-				// resolves statically in ~2s (pipeline.PredictDin), so a fallback is a defect worth seeing.
+			// /sensor stops here: it only reads what the script states, so a delivery static extraction
+			// cannot read is a fast 422. /sensor-sandbox has akamai's own script solve the page in the wred
+			// sandbox and reads the missing constants off the payloads it built (serve_sandbox.go). Only
+			// missing fields are filled — Merge never overwrites a confident one.
+			if missing := st.MissingConstants(); len(missing) > 0 && mode == modeSandbox {
+				fmt.Fprintf(os.Stderr, "gofast serve: static extraction missing %v — solving the page in the sandbox\n", missing)
 				for _, n := range st.Notes {
 					fmt.Fprintf(os.Stderr, "gofast serve:   static said: %s\n", n)
 				}
-				if loc, lerr := sensor.ExtractScriptDataLocal(req.Script, req.Bmsz, ua, req.Abck); lerr != nil {
-					st.Notes = append(st.Notes, "dynamic: "+lerr.Error())
-				} else {
-					// ver, key and dvc — but NEVER din. akrun's din comes out unpermuted ([0 1 2 … 22])
-					// because the permuting step does not run under the Node mock, and Merge fills any
-					// unconfident field, so handing it loc.Data whole would let that through on a
-					// delivery whose static din also failed. A wrong ordering is a silently dead sensor.
-					// Leaving Din zero here means Merge cannot take it: it requires a full-width din.
-					//
-					// dvc IS taken: measured byte-exact on 4/4 captures carrying their real constants
-					// (sensor/akrundin_test.go). Its former "one character differs" reputation was an
-					// artifact of akrun rewriting the script before eval, which broke the source-hash
-					// seeded string decoders; that rewrite is now opt-in.
-					usable := sensor.ScriptData{}
-					var took []string
-					if !st.Confidence.Ver && loc.Confidence.Ver {
-						usable.Ver = loc.Data.Ver
-						took = append(took, "ver")
-					}
-					if !st.Confidence.Key && loc.Confidence.Key {
-						usable.Key = loc.Data.Key
-						took = append(took, "key")
-					}
-					if !st.Confidence.Dvc && loc.Confidence.Dvc {
-						usable.Dvc = loc.Data.Dvc
-						took = append(took, "dvc")
-					}
-					st = st.Merge(usable)
-					if len(took) > 0 {
-						sdSrc = "static+akrun"
-						sec0 = st.Data.Ver
-						fmt.Fprintf(os.Stderr, "gofast serve: recovered %v by running the delivery (section0=%s key=%d)\n",
-							took, st.Data.Ver, st.Data.Key)
-					}
-					st.Notes = append(st.Notes, loc.Notes...)
-				}
-			}
-
-			// THIRD TIER: the sandbox. Only `din` should ever reach here — static computes it by replaying
-			// the integrity checks and akrun cannot supply it at all (its canonical emits the block
-			// unpermuted, so what it returns is the script's base order, not this delivery's).
-			//
-			// A real browser does run the permuting step, so having akamai's own script build a sensor is
-			// the remaining source, and it is authoritative by construction. It solves with post:false, so
-			// recovering the constant costs no _abck and burns no session — and the result is cached
-			// against the script below, so a delivery pays for the sandbox once, not once per request.
-			//
-			// Last because it is by far the most expensive (a browser launch and a 3-round solve) and needs
-			// the wred binary, which not every deploy has. GOFAST_NO_WRED=1 skips it.
-			if missing := st.MissingConstants(); len(missing) > 0 && os.Getenv("GOFAST_NO_WRED") != "1" {
-				fmt.Fprintf(os.Stderr, "gofast serve: still missing %v — solving the page in the sandbox\n", missing)
-				// The sandbox costs a browser launch plus a 3-round solve, bounded at 5 minutes. Reaching it
-				// means both cheaper tiers failed, so say what they reported before paying for it.
-				for _, n := range st.Notes {
-					fmt.Fprintf(os.Stderr, "gofast serve:   earlier tiers said: %s\n", n)
-				}
-				if wsd, werr := sensor.ExtractDeliveryViaWred(req.PageUrl, ua); werr != nil {
-					st.Notes = append(st.Notes, "wred: "+werr.Error())
-				} else if wsd.Ver != "" && sec0 != "" && wsd.Ver != sec0 {
-					// The sandbox fetched its own copy of the script and akamai rotated the delivery in
-					// between. Its din belongs to a DIFFERENT delivery, and another delivery's ordering is
-					// exactly the structurally-dead sensor this whole path exists to avoid.
-					st.Notes = append(st.Notes, fmt.Sprintf(
-						"wred: solved a different delivery (%s, wanted %s) — akamai rotated mid-request; retry",
-						wsd.Ver, sec0))
+				if solved, werr := sandboxDelivery(req.PageUrl, ua, sec0); werr != nil {
+					st.Notes = append(st.Notes, "sandbox: "+werr.Error())
 				} else {
 					before := st.MissingConstants()
-					st = st.Merge(wsd)
+					st = st.Merge(solved.Data)
 					if got := st.MissingConstants(); len(got) < len(before) {
-						sdSrc = "static+akrun+wred"
+						sdSrc = "static+sandbox"
 						if sec0 == "" {
 							sec0 = st.Data.Ver
 						}
@@ -611,9 +555,9 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 					fmt.Fprintf(os.Stderr, "gofast serve: unresolved delivery saved -> %s (%d bytes)\n", dbg, len(req.Script))
 				}
 				httpError(w, http.StatusUnprocessableEntity, fmt.Sprintf(
-					"cannot resolve delivery constants %v from the script alone; supply `scriptData`, or "+
-						"`refSensor` (any known-good sensor for this delivery), or prime the cache with "+
-						"`gofast parse --import`. the script was saved to %s. detail: %s",
+					"cannot resolve delivery constants %v from the script alone; call /sensor-sandbox once for "+
+						"this script version (it caches them for /sensor), or supply `scriptData` or `refSensor` "+
+						"(any known-good sensor for this delivery). the script was saved to %s. detail: %s",
 					missing, dbg, strings.Join(st.Notes, "; ")))
 				return
 			}
@@ -639,9 +583,9 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		if sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) && os.Getenv("GOFAST_TSEED") == "" {
 			// Seed priority (most reliable first): explicit request seed -> section0 cache (disk then embedded,
 			// populated by poolbuild from REAL cleared captures) -> brute from a caller-supplied reference sensor
-			// (hyper's / real browser, same delivery) -> akrun. akrun is LAST because its Node env computes an
-			// env-dependent transpose seed that can differ from what the live server expects (RE_STATE S11cont2:
-			// akrun gave 1394051 while the real delivery seed was 7275061), which guarantees a hard ~-1~.
+			// (hyper's / real browser, same delivery) -> refuse. akrun used to be the last resort, but its Node env
+			// computes an env-dependent seed (RE_STATE S11cont2: 1394051 against the real 7275061), which
+			// guarantees a hard ~-1~.
 			var ts int
 			var ok bool
 			src := ""
@@ -668,17 +612,14 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if !ok {
-				// LAST RESORT: akrun (unreliable — see above). Verify it isn't shipping a broken sensor is impossible
-				// offline; log it clearly. Prefer passing transposeSeed/refSensor to avoid this path.
-				tseed, terr := sensor.ExtractSeedAbck(req.Script, req.Bmsz, req.UserAgent, req.Abck)
-				if terr != nil {
-					dbg := filepath.Join(jsrunDirServe(), "_failed_seed_script.js")
-					_ = os.WriteFile(dbg, []byte(req.Script), 0644)
-					fmt.Fprintf(os.Stderr, "gofast serve: ERROR extract seed for section0 %s: %v (script saved -> %s)\n", sec0, terr, dbg)
-					httpError(w, http.StatusUnprocessableEntity, "transpose seed extraction failed (section0="+sec0+"): "+terr.Error()+" (script saved to "+dbg+")")
-					return
-				}
-				ts, src = tseed, "akrun-node(UNVERIFIED)"
+				// No Node fallback: akrun's seed is environment-dependent (see above), so a delivery with no
+				// trustworthy key is refused rather than shipped with a guess.
+				dbg := filepath.Join(jsrunDirServe(), "_failed_seed_script.js")
+				_ = os.WriteFile(dbg, []byte(req.Script), 0644)
+				fmt.Fprintf(os.Stderr, "gofast serve: no transpose seed for section0 %s (script saved -> %s)\n", sec0, dbg)
+				httpError(w, http.StatusUnprocessableEntity, "no transpose seed for section0="+sec0+
+					"; call /sensor-sandbox once for this script version, or pass transposeSeed/refSensor (script saved to "+dbg+")")
+				return
 			}
 			in.TransposeSeed = ts
 			// Persist a TRUSTWORTHY seed (request/cache/ref — not akrun's) by section0 so later posts & sessions of
@@ -690,11 +631,68 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// AJR's head is delivery-dependent too (sensor/ajr_encoding.go), and old cache entries lack it, so a
+	// cached entry is never read as proof of a SHA-256 head. /sensor takes it from the request or the cache
+	// (a sibling script of the same section0 counts) and refuses otherwise; /sensor-sandbox reads it off the
+	// sandbox's payloads and caches it, so the next /sensor on this version finds it.
+	if req.Context == "" && wredSource == nil && sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) {
+		encoding := req.AjrEncoding
+		source := "request"
+		if encoding == nil {
+			encoding = in.ScriptData.Ajr
+			source = "scriptdata"
+		}
+		if encoding == nil {
+			if got, ok := sensor.ScriptDataForSection0(in.ScriptData.Ver); ok && got.Ajr != nil {
+				encoding, source = got.Ajr, "cache-by-section0"
+			}
+		}
+		if encoding == nil && mode == modeSandbox {
+			solved, serr := sandboxDelivery(req.PageUrl, ua, in.ScriptData.Ver)
+			switch {
+			case serr != nil:
+				httpError(w, http.StatusUnprocessableEntity, "ajr encoding: sandbox: "+serr.Error())
+				return
+			case solved.Data.Ajr == nil:
+				httpError(w, http.StatusUnprocessableEntity, fmt.Sprintf("ajr encoding: the sandbox payloads do not settle it: %v", solved.AjrErr))
+				return
+			}
+			encoding, source = solved.Data.Ajr, "sandbox"
+		}
+		if encoding == nil {
+			// KEEP THE SCRIPT, for the same reason the constants path does: a version whose ajr format the
+			// static reader cannot name is the only thing that can improve that reader, and akamai
+			// re-randomises per fetch, so this exact body is unreproducible once the caller retries.
+			dbg := filepath.Join(jsrunDirServe(), "_unresolved_ajr_script.js")
+			if req.Script != "" {
+				if werr := os.WriteFile(dbg, []byte(req.Script), 0644); werr == nil {
+					fmt.Fprintf(os.Stderr, "gofast serve: script with an unreadable ajr format saved -> %s\n", dbg)
+				}
+			}
+			httpError(w, http.StatusUnprocessableEntity,
+				"ajr format unknown for this script version (section0="+in.ScriptData.Ver+"); run `gofast prime --page <url>` "+
+					"or call /sensor-sandbox once for this version (either caches the format for /sensor), "+
+					"or supply a verified ajrEncoding")
+			return
+		}
+		if err := encoding.Valid(); err != nil {
+			httpError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		in.ScriptData.Ajr = encoding
+		if source == "sandbox" && req.Script != "" {
+			if err := sensor.ImportScriptData(req.Script, in.ScriptData); err != nil {
+				fmt.Fprintf(os.Stderr, "gofast serve: warning: could not cache the ajr format: %v\n", err)
+			}
+		}
+		fmt.Fprintf(os.Stderr, "gofast serve: ajr encoding via %s: %s (rotation=%d)\n", source, encoding.Kind, encoding.Rotate)
+	}
+
 	// PACING (RE_STATE Session 9): hyper's API round-trip (~2s) naturally spaced the 3 login posts ~2s apart, which
 	// reads as a human filling the form. Our local serve returns in ~2ms, so the SAME app fired all 3 within ~200ms —
 	// a hard bot tell akamai sees server-side (real inter-arrival times; unfakeable from the sensor). So make each
-	// LOGIN response take ~1.6–2.4s total (jittered so the gaps aren't identical), unless a slow first-post akrun
-	// extraction already consumed that. GOFAST_PACE_MS overrides the base (set 0 to disable).
+	// LOGIN response take ~1.6–2.4s total (jittered so the gaps aren't identical), unless a slow first-post
+	// extraction or sandbox solve already consumed that. GOFAST_PACE_MS overrides the base (set 0 to disable).
 	// Wait BEFORE generation so an omitted sendTimeMs is sampled close to dispatch.
 	// Explicit caller timestamps remain unchanged, and disconnected callers stop waiting.
 	if sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) {
@@ -730,6 +728,9 @@ func handleSensor(w http.ResponseWriter, r *http.Request) {
 		}
 		build, werr := wredSource.Build(key, req.PageUrl, ua, sensor.CookieHeader(req.Bmsz, req.Abck), in.ScriptData.Key)
 		if werr != nil {
+			// The caller gets this in the response body, but the operator is watching the log — a bare
+			// "502" with the reason only in a body the client swallows is not diagnosable.
+			fmt.Fprintf(os.Stderr, "gofast serve: sandbox build failed: %v\n", werr)
 			httpError(w, http.StatusBadGateway, werr.Error())
 			return
 		}
@@ -879,6 +880,10 @@ func handleDiff(w http.ResponseWriter, r *http.Request) {
 }
 
 func httpError(w http.ResponseWriter, code int, msg string) {
+	// The reason goes to the caller, but the OPERATOR is watching the log and most clients swallow the
+	// body — a bare "-> 422" with the cause invisible is not diagnosable (measured twice today: a 502
+	// whose sandbox error never surfaced, and a 422 whose ajr reason never surfaced).
+	fmt.Fprintf(os.Stderr, "gofast serve: %d %s\n", code, msg)
 	w.Header().Set("content-type", "text/plain; charset=utf-8")
 	w.WriteHeader(code)
 	_, _ = io.WriteString(w, msg+"\n")

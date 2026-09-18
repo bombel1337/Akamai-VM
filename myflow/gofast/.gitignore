@@ -19,3 +19,14 @@ body.txt
 # sensor value-experiment artifacts (large, machine-specific)
 sensor-values-*
 jsrun/debug-api/
+
+# vendored wred sidecar binary (install with third_party/wred/fetch.ps1)
+third_party/wred/wred.exe
+third_party/wred/wred.exe.download
+
+# captured sandbox device profiles (this machine fingerprint; capture with `wre sandbox capture`)
+profiles/
+
+# build outputs of ad-hoc builds
+gofast-*.exe
+gofast-*.exe~

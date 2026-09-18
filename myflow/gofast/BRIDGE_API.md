@@ -18,7 +18,7 @@ RE_STATE. Use the bridge for a working product.
 ## Run it
 
 ```
-# needs wred (GOFAST_WRED, default D:/wre-bin/wred.exe)
+# needs wred: vendored at third_party/wred (install with third_party/wred/fetch.ps1), or GOFAST_WRED
 gofast bridge --addr 127.0.0.1:8090
 ```
 

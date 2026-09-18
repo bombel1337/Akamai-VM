@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -28,17 +29,34 @@ import (
 // with envelopes discriminated by "t" — req / res / evt / cancel. The first request must be `hello`.
 // Sessions are opened with `open` and every target op carries the session id.
 //
-// The binary is NOT vendored: point GOFAST_WRED at it (default D:/wre-bin/wred.exe). Everything that
-// consumes harvested data works offline from committed fixtures, so wred is only needed to harvest.
+// The binary is vendored under third_party/wred (pinned release, checksum-verified by fetch.ps1; the
+// executable itself is gitignored). Everything that consumes harvested data works offline from committed
+// fixtures, so wred is only needed to solve or harvest.
 
-const wredDefaultPath = "D:/wre-bin/wred.exe"
+// wredVendored is the vendored binary, relative to the gofast executable or the working directory.
+var wredVendored = filepath.Join("third_party", "wred", "wred.exe")
 
-// WredPath returns the wred binary location.
+// wredLegacyPath is where the binary lived before it was vendored.
+const wredLegacyPath = "D:/wre-bin/wred.exe"
+
+// WredPath returns the wred binary location: GOFAST_WRED, then the vendored copy next to the executable,
+// then under the working directory, then the legacy path. The first existing file wins; when none
+// exists the vendored path under the working directory is returned so the error names it.
 func WredPath() string {
 	if v := os.Getenv("GOFAST_WRED"); v != "" {
 		return v
 	}
-	return wredDefaultPath
+	var candidates []string
+	if exe, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), wredVendored))
+	}
+	candidates = append(candidates, wredVendored, wredLegacyPath)
+	for _, c := range candidates {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			return c
+		}
+	}
+	return wredVendored
 }
 
 // Wred is a live connection to a wred host process.
@@ -86,9 +104,25 @@ type wredRes struct {
 func OpenWred() (*Wred, error) {
 	path := WredPath()
 	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("wred not found at %s (set GOFAST_WRED): %w", path, err)
+		return nil, fmt.Errorf("wred not found at %s — run third_party/wred/fetch.ps1 or set GOFAST_WRED: %w", path, err)
 	}
-	cmd := exec.Command(path, "--stdio")
+	// The workspace root is where wred's clients look for the `profiles/` library that
+	// `wre sandbox capture` writes. Without it only the built-in profile (a Mac) is mountable, so
+	// --wred-profile cannot name a captured Windows device. Unset => wred's own default.
+	args := []string{"--stdio"}
+	root := os.Getenv("GOFAST_WRED_ROOT")
+	if root == "" && WredProfile() != "" {
+		// A captured profile is mounted by name out of <root>/profiles, and `wre sandbox capture` writes
+		// it beside the binary that will use it. Asking for a profile with no root is always a mistake, so
+		// default to the working directory rather than failing with "profile not found".
+		if cwd, err := os.Getwd(); err == nil {
+			root = cwd
+		}
+	}
+	if root != "" {
+		args = append(args, "--root", root)
+	}
+	cmd := exec.Command(path, args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

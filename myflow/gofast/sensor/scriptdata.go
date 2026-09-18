@@ -31,6 +31,9 @@ type ScriptData struct {
 	Dvc string `json:"dvc"`
 	Key int    `json:"key"`
 	Ver string `json:"ver"`
+	// Optional for old fixtures. serve resolves it from the current script before
+	// generating a new login session, then carries it in the session context.
+	Ajr *AjrEncoding `json:"ajr,omitempty"`
 }
 
 // dinFieldCount is the number of device fields in the din block.
@@ -98,6 +101,11 @@ var dinBaseOrder = []string{
 
 // Valid reports whether the ScriptData is complete enough to build a sensor from.
 func (s ScriptData) Valid() error {
+	if s.Ajr != nil {
+		if err := s.Ajr.Valid(); err != nil {
+			return err
+		}
+	}
 	if len(s.Din) != dinFieldCount {
 		return fmt.Errorf("scriptdata: din has %d entries, want %d", len(s.Din), dinFieldCount)
 	}

@@ -37,15 +37,32 @@ const wredSolveTimeout = 5 * time.Minute
 //
 // GOFAST_NO_WRED=1 disables it, for deploys with no sandbox binary.
 func ExtractDeliveryViaWred(pageURL, ua string) (ScriptData, error) {
+	solved, err := SolveDeliveryViaWred(pageURL, ua)
+	return solved.Data, err
+}
+
+// WredDelivery is one sandbox solve: the constants (Ajr included when the payloads settle it), the exact
+// script the sandbox ran, and the payloads it built.
+type WredDelivery struct {
+	Data     ScriptData
+	Script   string
+	Payloads []string
+	// AjrErr says why Data.Ajr is nil, when it is.
+	AjrErr error
+}
+
+// SolveDeliveryViaWred solves pageURL in the sandbox and reads every delivery constant, including the
+// ajr format, off the payloads akamai's own script built. It does not post.
+func SolveDeliveryViaWred(pageURL, ua string) (WredDelivery, error) {
 	if os.Getenv("GOFAST_NO_WRED") == "1" {
-		return ScriptData{}, fmt.Errorf("wred delivery: disabled by GOFAST_NO_WRED")
+		return WredDelivery{}, fmt.Errorf("wred delivery: disabled by GOFAST_NO_WRED")
 	}
 	if pageURL == "" {
-		return ScriptData{}, fmt.Errorf("wred delivery: no page url (the sandbox needs a page to solve)")
+		return WredDelivery{}, fmt.Errorf("wred delivery: no page url (the sandbox needs a page to solve)")
 	}
 	w, err := OpenWred()
 	if err != nil {
-		return ScriptData{}, fmt.Errorf("wred delivery: %w", err)
+		return WredDelivery{}, fmt.Errorf("wred delivery: %w", err)
 	}
 	defer w.Close()
 
@@ -58,14 +75,14 @@ func ExtractDeliveryViaWred(pageURL, ua string) (ScriptData, error) {
 	}
 	session, err := w.Open("akamai", cfg)
 	if err != nil {
-		return ScriptData{}, fmt.Errorf("wred delivery: open: %w", err)
+		return WredDelivery{}, fmt.Errorf("wred delivery: open: %w", err)
 	}
 
 	// post:false — we want the payloads the script built, not an _abck. Recovering constants must not
 	// consume the session it is recovering them for.
 	raw, err := w.Call("solve", map[string]any{"url": pageURL, "rounds": 3, "post": false}, session, wredSolveTimeout)
 	if err != nil {
-		return ScriptData{}, fmt.Errorf("wred delivery: solve: %w (%s)", err, w.Stderr(6))
+		return WredDelivery{}, fmt.Errorf("wred delivery: solve: %w (%s)", err, w.Stderr(6))
 	}
 	var reply struct {
 		Posts []struct {
@@ -73,21 +90,42 @@ func ExtractDeliveryViaWred(pageURL, ua string) (ScriptData, error) {
 		} `json:"posts"`
 	}
 	if err := json.Unmarshal(raw, &reply); err != nil {
-		return ScriptData{}, fmt.Errorf("wred delivery: unreadable solve reply: %w", err)
-	}
-	if len(reply.Posts) == 0 {
-		return ScriptData{}, fmt.Errorf("wred delivery: the sandbox built no payloads")
+		return WredDelivery{}, fmt.Errorf("wred delivery: unreadable solve reply: %w", err)
 	}
 
-	var payloads []string
+	var out WredDelivery
 	for _, post := range reply.Posts {
 		if post.Payload != "" {
-			payloads = append(payloads, post.Payload)
+			out.Payloads = append(out.Payloads, post.Payload)
 		}
 	}
-	sd, _, err := DeliveryFromPayloads(payloads)
-	if err != nil {
-		return ScriptData{}, fmt.Errorf("wred delivery: %w", err)
+	if len(out.Payloads) == 0 {
+		return WredDelivery{}, fmt.Errorf("wred delivery: the sandbox built no payloads")
 	}
-	return sd, nil
+	// The script the constants belong to. Best-effort: the constants stand on the payloads alone.
+	if raw, serr := w.Call("script", map[string]any{}, session, 30*time.Second); serr == nil {
+		var s struct {
+			Source string `json:"source"`
+		}
+		if json.Unmarshal(raw, &s) == nil {
+			out.Script = s.Source
+		}
+	}
+	return deliveryFromSandboxPayloads(out)
+}
+
+// deliveryFromSandboxPayloads fills Data from the payloads. Split out so it runs without a sandbox.
+func deliveryFromSandboxPayloads(out WredDelivery) (WredDelivery, error) {
+	sd, _, err := DeliveryFromPayloads(out.Payloads)
+	if err != nil {
+		return WredDelivery{}, fmt.Errorf("wred delivery: %w", err)
+	}
+	sd.Ajr, out.AjrErr = AjrEncodingFromPayloads(out.Payloads, sd.Key, sd.Ver)
+	out.Data = sd
+	return out, nil
+}
+
+// DeliveryFromSandboxPayloads is deliveryFromSandboxPayloads for callers holding captured payloads.
+func DeliveryFromSandboxPayloads(script string, payloads []string) (WredDelivery, error) {
+	return deliveryFromSandboxPayloads(WredDelivery{Script: script, Payloads: payloads})
 }

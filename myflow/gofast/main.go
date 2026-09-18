@@ -76,6 +76,8 @@ func main() {
 		err = runHarvest(os.Args[2:])
 	case "serve":
 		err = runServe(os.Args[2:])
+	case "prime":
+		err = runPrime(os.Args[2:])
 	case "post":
 		err = runPost(os.Args[2:])
 	case "poolbuild":

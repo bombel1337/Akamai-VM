@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gofast/sensor"
 )
 
 // TestServeDumpsExchange checks that a /sensor call leaves behind everything needed to debug it later:
@@ -42,7 +44,9 @@ func TestServeDumpsExchange(t *testing.T) {
 	t.Setenv("GOFAST_PACE_MS", "0")
 
 	body, _ := json.Marshal(map[string]any{
-		"script":    cap.Script,
+		// /sensor needs a known ajr format; this test is about the dump, not ajr resolution.
+		"ajrEncoding": sensor.AjrEncoding{Kind: "sha256-sum"},
+		"script":      cap.Script,
 		"scriptUrl": cap.ScriptUrl,
 		"pageUrl":   "https://accounts.zalando.com/login",
 		"bmsz":      "3224898~YAAQxyz~1~ABCDEF",

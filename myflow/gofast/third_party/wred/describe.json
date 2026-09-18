@@ -1,0 +1,6916 @@
+{
+  "protocol": 1,
+  "bundle": "default",
+  "toolkit_version": "0.1.0",
+  "binary_version": "0.1.0",
+  "clients": [
+    {
+      "id": "akamai",
+      "version": "0.1.0",
+      "summary": "Runs an Akamai Bot Manager sensor headlessly and carries the session it produces",
+      "notes": "## How a run works\n\n`solve` is the whole flow. It loads the page, mounts the page's own sensor script in the sandbox, plays a pointer and key stream into it, reads back the telemetry the script builds, and posts that payload to the collection endpoint the script names. What comes back is the payload it sent, the endpoint it used, and the cookie jar afterwards, `_abck` included.\n\nEvery other op runs against the session `solve` opened, so call it first. `request` sends a request of yours through that same jar, transport fingerprint and user agent, which is the point of warming a session at all. `payload` builds another sensor payload without reloading the page, `post` sends one, `cookies` reads the jar, and `page` returns the last HTML with its form fields already parsed.\n\n`discover` is the cheap look: it fetches the page and reports which Akamai pieces it carries, without mounting anything.\n\n## Sessions and cookies\n\nA session is a client. One client holds one jar, one sandbox realm and one transport fingerprint, so keep it open for the whole flow instead of opening one per call. `reset` drops the realm and starts a new one, and `reset` with `cookies` set also empties the jar.\n\nA valid `_abck` is not a guarantee. The edge scores what the payload contains, and a site can also demand the `sec_cpt` proof of work, which `pow` answers, or serve the pixel challenge, which runs automatically unless you turn `pixel` off.\n\n## Profiles\n\nThe sensor is fingerprinted against a browser, so the sandbox mounts a captured device profile. Without a workspace on disk the client falls back to the profile built into the binary, which carries a whole browser surface and is served. Capture your own with `wre sandbox capture`, list them with `wre sandbox list`, then name one in `profile`, or set `random_profile` to pick from the library per session. A captured profile carries the canvas the machine renders and the boxes its pages lay out, which the built in one cannot. The transport fingerprint follows the profile's user agent unless `fingerprint` overrides it.\n\n`farble` perturbs what the profile renders, per session, the way a privacy browser does: the canvas comes back a pixel different, the audio render sums a fraction off and text measures on a scale of its own. The device the profile describes does not change. `run.rendered` names what a session rendered, so two of them can be told apart.\n\n## Time\n\nA session takes about two seconds, most of it round trips to the origin. The waits are ceilings on conditions rather than durations: `load_posts_ms` ends when the script's own load posts have been answered, `wait_ms` when the edge has validated the jar and the page has nothing left in flight. `warp` is how much faster the page's clock runs than the wall while those run, which is what keeps a script that reposts every few seconds from costing every one of them.\n\nWarming a session is the expensive part, and `request` on a warm one is a single round trip, so a hundred requests want one session rather than a hundred.",
+      "primary": "solve",
+      "capabilities": {
+        "needs_v8": true,
+        "needs_chrome": false,
+        "needs_network": true,
+        "stateful": true,
+        "concurrency": "per_session",
+        "warmup_ms": 0
+      },
+      "config": {
+        "kind": "object",
+        "name": "AkamaiConfig",
+        "fields": [
+          {
+            "name": "page_url",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Page the session warms against when an op does not name one"
+          },
+          {
+            "name": "profile",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Sandbox profile id, from `wre sandbox list`"
+          },
+          {
+            "name": "random_profile",
+            "shape": {
+              "kind": "bool"
+            },
+            "summary": "Pick a captured profile at random",
+            "default": false
+          },
+          {
+            "name": "random_machine",
+            "shape": {
+              "kind": "bool"
+            },
+            "summary": "Put every session on a different Mac: the chip, its core count and its memory, picked together so they agree. What the machine renders is left as captured, because two Macs running the same macOS draw the same canvas",
+            "default": true
+          },
+          {
+            "name": "proxy",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Proxy url the session and the sandbox both go through, http or socks5"
+          },
+          {
+            "name": "fingerprint",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Transport fingerprint as profile[:platform], defaults to the sandbox profile's user agent"
+          },
+          {
+            "name": "user_agent",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Overrides the user agent the sandbox profile carries"
+          },
+          {
+            "name": "wait_ms",
+            "shape": {
+              "kind": "int"
+            },
+            "summary": "Ceiling on the wait after the input stream. It ends as soon as the edge has validated the jar and the page has nothing left in flight, so a session that is believed early pays none of it",
+            "default": 6000
+          },
+          {
+            "name": "init_cost_ms",
+            "shape": {
+              "kind": "int"
+            },
+            "summary": "Clock charge applied when the sensor writes bmak.startTs",
+            "default": 25
+          },
+          {
+            "name": "friction_ms",
+            "shape": {
+              "kind": "float"
+            },
+            "summary": "Virtual cost of one DOM operation",
+            "default": 0.12
+          },
+          {
+            "name": "script_rate",
+            "shape": {
+              "kind": "float"
+            },
+            "summary": "How much of a script's own run time the page's clock counts. The interpreter is slower than V8, so counting all of it puts the sensor's own timings an order out",
+            "default": 0.07
+          },
+          {
+            "name": "behaviour",
+            "shape": {
+              "kind": "bool"
+            },
+            "summary": "Play a pointer, click and key stream into the page",
+            "default": true
+          },
+          {
+            "name": "pixel",
+            "shape": {
+              "kind": "bool"
+            },
+            "summary": "Run the pixel challenge client when the page serves one",
+            "default": true
+          },
+          {
+            "name": "keep_payloads",
+            "shape": {
+              "kind": "bool"
+            },
+            "summary": "Carry the sensor payload of every post in the answer, for diffing",
+            "default": false
+          },
+          {
+            "name": "prelude",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Source run in the realm before the sensor script, for recorders"
+          },
+          {
+            "name": "load_posts_ms",
+            "shape": {
+              "kind": "float"
+            },
+            "summary": "How long to let the script's own load-time posts land before input starts",
+            "default": 4000.0
+          },
+          {
+            "name": "warp",
+            "shape": {
+              "kind": "float"
+            },
+            "summary": "How much faster the page's clock runs than the wall while the session waits. The scripts schedule their posts seconds apart and the edge reads the payload, not the wall, so 1 spends every one of those seconds and 12 spends a twelfth of them",
+            "default": 16.0
+          },
+          {
+            "name": "typed",
+            "shape": {
+              "kind": "str"
+            },
+            "summary": "Text typed into the page's first text field. Empty picks a short word from the session seed",
+            "default": ""
+          },
+          {
+            "name": "live_xhr",
+            "shape": {
+              "kind": "bool"
+            },
+            "summary": "Let the sensor's own requests leave the sandbox, which is what the script does in a browser. Turning it off has the host post what the sandbox builds instead, one payload per round, and the edge reads that differently",
+            "default": true
+          },
+          {
+            "name": "wire_pace",
+            "shape": {
+              "kind": "bool"
+            },
+            "summary": "Hold each live request until the wall clock reaches the time the sandbox believes it is. The edge does not read a payload against when it arrives, so this is off by default and a session finishes in the time the work takes rather than the time the page would have spent",
+            "default": false
+          },
+          {
+            "name": "rounds",
+            "shape": {
+              "kind": "int"
+            },
+            "summary": "Payloads posted per solve",
+            "default": 2
+          },
+          {
+            "name": "timeout_ms",
+            "shape": {
+              "kind": "int"
+            },
+            "summary": "Cap on one http request the session makes",
+            "default": 90000
+          },
+          {
+            "name": "seed",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "int"
+              }
+            },
+            "summary": "Seed the behaviour stream and the random source"
+          },
+          {
+            "name": "workers",
+            "shape": {
+              "kind": "int"
+            },
+            "summary": "Threads the proof of work search uses, 0 picks four",
+            "default": 0
+          },
+          {
+            "name": "max_attempts",
+            "shape": {
+              "kind": "int"
+            },
+            "summary": "Highest nonce the proof of work search tries per round",
+            "default": 5000000
+          }
+        ]
+      },
+      "ops": [
+        {
+          "name": "info",
+          "summary": "What this build is carrying",
+          "params": {
+            "kind": "object",
+            "name": "InfoInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Info",
+            "fields": [
+              {
+                "name": "target",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "version",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "profile",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Sandbox profile this session mounted"
+              },
+              {
+                "name": "profiles",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Every profile id the workspace library holds"
+              },
+              {
+                "name": "user_agent",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "fingerprint",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Transport fingerprint, or where it is being derived from"
+              },
+              {
+                "name": "open",
+                "shape": {
+                  "kind": "bool"
+                },
+                "summary": "Whether a page session is open"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "discover",
+          "summary": "Report the Akamai surface of a page without running anything",
+          "params": {
+            "kind": "object",
+            "name": "DiscoverInput",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Page to fetch, defaults to page_url from the config"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Discovered",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Url after redirects"
+              },
+              {
+                "name": "status",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "protected",
+                "shape": {
+                  "kind": "bool"
+                },
+                "summary": "Whether the page carries an Akamai sensor"
+              },
+              {
+                "name": "surface",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Script urls, the collection endpoint and the challenge page when there is one"
+              },
+              {
+                "name": "cookies",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Jar after the fetch, with _abck and sec_cpt broken out"
+              },
+              {
+                "name": "set_cookie",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Cookie names the navigation response set"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 45000
+        },
+        {
+          "name": "solve",
+          "summary": "Load the page, run its sensor and post what it builds",
+          "params": {
+            "kind": "object",
+            "name": "SolveInput",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Page to load, defaults to page_url from the config"
+              },
+              {
+                "name": "rounds",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                },
+                "summary": "How many payloads to post before returning"
+              },
+              {
+                "name": "wait_ms",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                },
+                "summary": "Overrides how long the sensor is left running after load"
+              },
+              {
+                "name": "post",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "bool"
+                  }
+                },
+                "summary": "Post the payload, on by default"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Solved",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Page the session loaded"
+              },
+              {
+                "name": "telemetry",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Value for the akamai-bm-telemetry header"
+              },
+              {
+                "name": "payload",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Sensor payload as posted, sensor_data and all"
+              },
+              {
+                "name": "endpoint",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Collection endpoint the script named"
+              },
+              {
+                "name": "posts",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "One entry per post, with its status and response"
+              },
+              {
+                "name": "cookies",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Jar after the run, with _abck and sec_cpt broken out"
+              },
+              {
+                "name": "challenge",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Proof of work items and challenge page, when the edge asked for either"
+              },
+              {
+                "name": "run",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "What the sandbox did: scripts, timers, requests and misses"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 180000
+        },
+        {
+          "name": "payload",
+          "summary": "Build a fresh payload from the session that is already open",
+          "params": {
+            "kind": "object",
+            "name": "PayloadInput",
+            "fields": [
+              {
+                "name": "nudge_ms",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                },
+                "summary": "Advance the page clock this far first, so the payload is not a repeat"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Payload",
+            "fields": [
+              {
+                "name": "telemetry",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Value for the akamai-bm-telemetry header"
+              },
+              {
+                "name": "payload",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Sensor payload, ready to post"
+              },
+              {
+                "name": "endpoint",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Collection endpoint the script named"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 60000
+        },
+        {
+          "name": "post",
+          "summary": "Post a payload to the collection endpoint",
+          "params": {
+            "kind": "object",
+            "name": "PostInput",
+            "fields": [
+              {
+                "name": "payload",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Payload to send, defaults to a fresh one from the session"
+              },
+              {
+                "name": "endpoint",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Where to send it, defaults to the endpoint the script named"
+              },
+              {
+                "name": "rounds",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                },
+                "summary": "Posts to make, one by default"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Posted",
+            "fields": [
+              {
+                "name": "posts",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "One entry per post, with its status and response"
+              },
+              {
+                "name": "cookies",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Jar after the posts"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 90000
+        },
+        {
+          "name": "request",
+          "summary": "Send a request carrying the session this client warmed",
+          "params": {
+            "kind": "object",
+            "name": "RequestInput",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "method",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "GET by default"
+              },
+              {
+                "name": "headers",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "map",
+                    "of": {
+                      "kind": "str"
+                    }
+                  }
+                },
+                "summary": "Added on top of the ones the session already sends"
+              },
+              {
+                "name": "body",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Raw body, which wins over form and json"
+              },
+              {
+                "name": "telemetry",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "bool"
+                  }
+                },
+                "summary": "Attach a fresh akamai-bm-telemetry header"
+              },
+              {
+                "name": "form",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "map",
+                    "of": {
+                      "kind": "str"
+                    }
+                  }
+                },
+                "summary": "Form encode these fields as the body"
+              },
+              {
+                "name": "json",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "json"
+                  }
+                },
+                "summary": "Send this as a json body"
+              },
+              {
+                "name": "kind",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "form sends it the way the page submits a form, otherwise it goes as an XHR"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Answered",
+            "fields": [
+              {
+                "name": "status",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Url after redirects"
+              },
+              {
+                "name": "headers",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Response headers as name and value pairs, without set-cookie"
+              },
+              {
+                "name": "body",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "cookies",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Jar after the request"
+              },
+              {
+                "name": "refused",
+                "shape": {
+                  "kind": "bool"
+                },
+                "summary": "True on 403, 429, an access denied body or a challenge redirect"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 90000
+        },
+        {
+          "name": "relay",
+          "summary": "Relay a request byte for byte through this session's transport and jar",
+          "params": {
+            "kind": "object",
+            "name": "RelayInput",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "method",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "GET by default"
+              },
+              {
+                "name": "headers",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "json"
+                  }
+                },
+                "summary": "Name and value pairs sent verbatim, in this order, with nothing added"
+              },
+              {
+                "name": "body_b64",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Request body, base64"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Relayed",
+            "fields": [
+              {
+                "name": "status",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Url after redirects"
+              },
+              {
+                "name": "headers",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Every response header, set-cookie included"
+              },
+              {
+                "name": "body_b64",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Response body, base64"
+              },
+              {
+                "name": "cookies",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Jar after the request"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 90000
+        },
+        {
+          "name": "page",
+          "summary": "The page this session last loaded, with the form fields it declares",
+          "params": {
+            "kind": "object",
+            "name": "PageInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "object",
+            "name": "PageState",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "html",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "fields",
+                "shape": {
+                  "kind": "map",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Every input the page declares, by name, with its value"
+              },
+              {
+                "name": "bytes",
+                "shape": {
+                  "kind": "int"
+                },
+                "summary": "Size of the html"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "cookies",
+          "summary": "What the jar is holding for this session",
+          "params": {
+            "kind": "object",
+            "name": "CookiesInput",
+            "fields": [
+              {
+                "name": "set",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "A Cookie header to seed the jar with before reading it back"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Cookies",
+            "fields": [
+              {
+                "name": "header",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "The jar as a Cookie header, ready to send elsewhere"
+              },
+              {
+                "name": "summary",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "_abck and sec_cpt read out, with the work items they carry"
+              },
+              {
+                "name": "names",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "pow",
+          "summary": "Solve the proof of work the _abck cookie asks for",
+          "params": {
+            "kind": "object",
+            "name": "PowInput",
+            "fields": [
+              {
+                "name": "abck",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Cookie to read the work items from, defaults to the session's"
+              },
+              {
+                "name": "challenge",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "A single challenge string, id-token-salt-difficulty-delay-slice"
+              },
+              {
+                "name": "start_ts",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                },
+                "summary": "Page start timestamp the hash is built from, taken from the open session otherwise"
+              },
+              {
+                "name": "rounds",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                },
+                "summary": "Nonces to find, one per slice"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "PowAnswer",
+            "fields": [
+              {
+                "name": "challenge",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Work item as parsed: id, token, salt, difficulty, delay and slice"
+              },
+              {
+                "name": "prefix",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "String each nonce is appended to"
+              },
+              {
+                "name": "nonces",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "attempts",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "int"
+                  }
+                },
+                "summary": "Hashes tried per round"
+              },
+              {
+                "name": "elapsed_ms",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              },
+              {
+                "name": "answer",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Formatted answer, what the sec_cpt endpoint expects"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 120000
+        },
+        {
+          "name": "pixel",
+          "summary": "Run the pixel challenge client in the session that is open",
+          "params": {
+            "kind": "object",
+            "name": "PixelInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Pixel",
+            "fields": [
+              {
+                "name": "pixel",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "What the pixel client sent and what came back, or why it was skipped"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 60000
+        },
+        {
+          "name": "script",
+          "summary": "Hand back the sensor script this session actually ran",
+          "params": {
+            "kind": "object",
+            "name": "ScriptInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Script",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Where the sensor script came from"
+              },
+              {
+                "name": "bytes",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "source",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "The exact body the sandbox ran, which the edge varies per fetch"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "eval",
+          "summary": "Evaluate an expression inside the sandbox the sensor is running in",
+          "params": {
+            "kind": "object",
+            "name": "EvalInput",
+            "fields": [
+              {
+                "name": "expression",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "JavaScript evaluated in the mounted realm, result serialised as JSON"
+              },
+              {
+                "name": "nudge_ms",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                },
+                "summary": "Advance the page clock this far before evaluating"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Evaluated",
+            "fields": [
+              {
+                "name": "value",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "What the expression returned"
+              },
+              {
+                "name": "error",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Set instead of value when the expression threw"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 60000
+        },
+        {
+          "name": "reset",
+          "summary": "Drop the sandbox, and the cookies when asked",
+          "params": {
+            "kind": "object",
+            "name": "ResetInput",
+            "fields": [
+              {
+                "name": "cookies",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "bool"
+                  }
+                },
+                "summary": "Empty the jar too, off by default"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Reset",
+            "fields": [
+              {
+                "name": "open",
+                "shape": {
+                  "kind": "bool"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        }
+      ],
+      "events": [],
+      "types": {
+        "AkamaiConfig": {
+          "kind": "object",
+          "name": "AkamaiConfig",
+          "fields": [
+            {
+              "name": "page_url",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Page the session warms against when an op does not name one"
+            },
+            {
+              "name": "profile",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Sandbox profile id, from `wre sandbox list`"
+            },
+            {
+              "name": "random_profile",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Pick a captured profile at random",
+              "default": false
+            },
+            {
+              "name": "random_machine",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Put every session on a different Mac: the chip, its core count and its memory, picked together so they agree. What the machine renders is left as captured, because two Macs running the same macOS draw the same canvas",
+              "default": true
+            },
+            {
+              "name": "proxy",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Proxy url the session and the sandbox both go through, http or socks5"
+            },
+            {
+              "name": "fingerprint",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Transport fingerprint as profile[:platform], defaults to the sandbox profile's user agent"
+            },
+            {
+              "name": "user_agent",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Overrides the user agent the sandbox profile carries"
+            },
+            {
+              "name": "wait_ms",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Ceiling on the wait after the input stream. It ends as soon as the edge has validated the jar and the page has nothing left in flight, so a session that is believed early pays none of it",
+              "default": 6000
+            },
+            {
+              "name": "init_cost_ms",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Clock charge applied when the sensor writes bmak.startTs",
+              "default": 25
+            },
+            {
+              "name": "friction_ms",
+              "shape": {
+                "kind": "float"
+              },
+              "summary": "Virtual cost of one DOM operation",
+              "default": 0.12
+            },
+            {
+              "name": "script_rate",
+              "shape": {
+                "kind": "float"
+              },
+              "summary": "How much of a script's own run time the page's clock counts. The interpreter is slower than V8, so counting all of it puts the sensor's own timings an order out",
+              "default": 0.07
+            },
+            {
+              "name": "behaviour",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Play a pointer, click and key stream into the page",
+              "default": true
+            },
+            {
+              "name": "pixel",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Run the pixel challenge client when the page serves one",
+              "default": true
+            },
+            {
+              "name": "keep_payloads",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Carry the sensor payload of every post in the answer, for diffing",
+              "default": false
+            },
+            {
+              "name": "prelude",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Source run in the realm before the sensor script, for recorders"
+            },
+            {
+              "name": "load_posts_ms",
+              "shape": {
+                "kind": "float"
+              },
+              "summary": "How long to let the script's own load-time posts land before input starts",
+              "default": 4000.0
+            },
+            {
+              "name": "warp",
+              "shape": {
+                "kind": "float"
+              },
+              "summary": "How much faster the page's clock runs than the wall while the session waits. The scripts schedule their posts seconds apart and the edge reads the payload, not the wall, so 1 spends every one of those seconds and 12 spends a twelfth of them",
+              "default": 16.0
+            },
+            {
+              "name": "typed",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Text typed into the page's first text field. Empty picks a short word from the session seed",
+              "default": ""
+            },
+            {
+              "name": "live_xhr",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Let the sensor's own requests leave the sandbox, which is what the script does in a browser. Turning it off has the host post what the sandbox builds instead, one payload per round, and the edge reads that differently",
+              "default": true
+            },
+            {
+              "name": "wire_pace",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Hold each live request until the wall clock reaches the time the sandbox believes it is. The edge does not read a payload against when it arrives, so this is off by default and a session finishes in the time the work takes rather than the time the page would have spent",
+              "default": false
+            },
+            {
+              "name": "rounds",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Payloads posted per solve",
+              "default": 2
+            },
+            {
+              "name": "timeout_ms",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Cap on one http request the session makes",
+              "default": 90000
+            },
+            {
+              "name": "seed",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Seed the behaviour stream and the random source"
+            },
+            {
+              "name": "workers",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Threads the proof of work search uses, 0 picks four",
+              "default": 0
+            },
+            {
+              "name": "max_attempts",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Highest nonce the proof of work search tries per round",
+              "default": 5000000
+            }
+          ]
+        },
+        "InfoInput": {
+          "kind": "object",
+          "name": "InfoInput",
+          "fields": []
+        },
+        "Info": {
+          "kind": "object",
+          "name": "Info",
+          "fields": [
+            {
+              "name": "target",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "version",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "profile",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Sandbox profile this session mounted"
+            },
+            {
+              "name": "profiles",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Every profile id the workspace library holds"
+            },
+            {
+              "name": "user_agent",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "fingerprint",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Transport fingerprint, or where it is being derived from"
+            },
+            {
+              "name": "open",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Whether a page session is open"
+            }
+          ]
+        },
+        "DiscoverInput": {
+          "kind": "object",
+          "name": "DiscoverInput",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Page to fetch, defaults to page_url from the config"
+            }
+          ]
+        },
+        "Discovered": {
+          "kind": "object",
+          "name": "Discovered",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Url after redirects"
+            },
+            {
+              "name": "status",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "protected",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Whether the page carries an Akamai sensor"
+            },
+            {
+              "name": "surface",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Script urls, the collection endpoint and the challenge page when there is one"
+            },
+            {
+              "name": "cookies",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Jar after the fetch, with _abck and sec_cpt broken out"
+            },
+            {
+              "name": "set_cookie",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Cookie names the navigation response set"
+            }
+          ]
+        },
+        "SolveInput": {
+          "kind": "object",
+          "name": "SolveInput",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Page to load, defaults to page_url from the config"
+            },
+            {
+              "name": "rounds",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "How many payloads to post before returning"
+            },
+            {
+              "name": "wait_ms",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Overrides how long the sensor is left running after load"
+            },
+            {
+              "name": "post",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "bool"
+                }
+              },
+              "summary": "Post the payload, on by default"
+            }
+          ]
+        },
+        "Solved": {
+          "kind": "object",
+          "name": "Solved",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Page the session loaded"
+            },
+            {
+              "name": "telemetry",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Value for the akamai-bm-telemetry header"
+            },
+            {
+              "name": "payload",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Sensor payload as posted, sensor_data and all"
+            },
+            {
+              "name": "endpoint",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Collection endpoint the script named"
+            },
+            {
+              "name": "posts",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "One entry per post, with its status and response"
+            },
+            {
+              "name": "cookies",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Jar after the run, with _abck and sec_cpt broken out"
+            },
+            {
+              "name": "challenge",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Proof of work items and challenge page, when the edge asked for either"
+            },
+            {
+              "name": "run",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "What the sandbox did: scripts, timers, requests and misses"
+            }
+          ]
+        },
+        "PayloadInput": {
+          "kind": "object",
+          "name": "PayloadInput",
+          "fields": [
+            {
+              "name": "nudge_ms",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Advance the page clock this far first, so the payload is not a repeat"
+            }
+          ]
+        },
+        "Payload": {
+          "kind": "object",
+          "name": "Payload",
+          "fields": [
+            {
+              "name": "telemetry",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Value for the akamai-bm-telemetry header"
+            },
+            {
+              "name": "payload",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Sensor payload, ready to post"
+            },
+            {
+              "name": "endpoint",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Collection endpoint the script named"
+            }
+          ]
+        },
+        "PostInput": {
+          "kind": "object",
+          "name": "PostInput",
+          "fields": [
+            {
+              "name": "payload",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Payload to send, defaults to a fresh one from the session"
+            },
+            {
+              "name": "endpoint",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Where to send it, defaults to the endpoint the script named"
+            },
+            {
+              "name": "rounds",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Posts to make, one by default"
+            }
+          ]
+        },
+        "Posted": {
+          "kind": "object",
+          "name": "Posted",
+          "fields": [
+            {
+              "name": "posts",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "One entry per post, with its status and response"
+            },
+            {
+              "name": "cookies",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Jar after the posts"
+            }
+          ]
+        },
+        "RequestInput": {
+          "kind": "object",
+          "name": "RequestInput",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "method",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "GET by default"
+            },
+            {
+              "name": "headers",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "map",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              "summary": "Added on top of the ones the session already sends"
+            },
+            {
+              "name": "body",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Raw body, which wins over form and json"
+            },
+            {
+              "name": "telemetry",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "bool"
+                }
+              },
+              "summary": "Attach a fresh akamai-bm-telemetry header"
+            },
+            {
+              "name": "form",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "map",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              "summary": "Form encode these fields as the body"
+            },
+            {
+              "name": "json",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "json"
+                }
+              },
+              "summary": "Send this as a json body"
+            },
+            {
+              "name": "kind",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "form sends it the way the page submits a form, otherwise it goes as an XHR"
+            }
+          ]
+        },
+        "Answered": {
+          "kind": "object",
+          "name": "Answered",
+          "fields": [
+            {
+              "name": "status",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Url after redirects"
+            },
+            {
+              "name": "headers",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Response headers as name and value pairs, without set-cookie"
+            },
+            {
+              "name": "body",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "cookies",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Jar after the request"
+            },
+            {
+              "name": "refused",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "True on 403, 429, an access denied body or a challenge redirect"
+            }
+          ]
+        },
+        "RelayInput": {
+          "kind": "object",
+          "name": "RelayInput",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "method",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "GET by default"
+            },
+            {
+              "name": "headers",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "json"
+                }
+              },
+              "summary": "Name and value pairs sent verbatim, in this order, with nothing added"
+            },
+            {
+              "name": "body_b64",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Request body, base64"
+            }
+          ]
+        },
+        "Relayed": {
+          "kind": "object",
+          "name": "Relayed",
+          "fields": [
+            {
+              "name": "status",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Url after redirects"
+            },
+            {
+              "name": "headers",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Every response header, set-cookie included"
+            },
+            {
+              "name": "body_b64",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Response body, base64"
+            },
+            {
+              "name": "cookies",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Jar after the request"
+            }
+          ]
+        },
+        "PageInput": {
+          "kind": "object",
+          "name": "PageInput",
+          "fields": []
+        },
+        "PageState": {
+          "kind": "object",
+          "name": "PageState",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "html",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "fields",
+              "shape": {
+                "kind": "map",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Every input the page declares, by name, with its value"
+            },
+            {
+              "name": "bytes",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Size of the html"
+            }
+          ]
+        },
+        "CookiesInput": {
+          "kind": "object",
+          "name": "CookiesInput",
+          "fields": [
+            {
+              "name": "set",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "A Cookie header to seed the jar with before reading it back"
+            }
+          ]
+        },
+        "Cookies": {
+          "kind": "object",
+          "name": "Cookies",
+          "fields": [
+            {
+              "name": "header",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "The jar as a Cookie header, ready to send elsewhere"
+            },
+            {
+              "name": "summary",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "_abck and sec_cpt read out, with the work items they carry"
+            },
+            {
+              "name": "names",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            }
+          ]
+        },
+        "PowInput": {
+          "kind": "object",
+          "name": "PowInput",
+          "fields": [
+            {
+              "name": "abck",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Cookie to read the work items from, defaults to the session's"
+            },
+            {
+              "name": "challenge",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "A single challenge string, id-token-salt-difficulty-delay-slice"
+            },
+            {
+              "name": "start_ts",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Page start timestamp the hash is built from, taken from the open session otherwise"
+            },
+            {
+              "name": "rounds",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Nonces to find, one per slice"
+            }
+          ]
+        },
+        "PowAnswer": {
+          "kind": "object",
+          "name": "PowAnswer",
+          "fields": [
+            {
+              "name": "challenge",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Work item as parsed: id, token, salt, difficulty, delay and slice"
+            },
+            {
+              "name": "prefix",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "String each nonce is appended to"
+            },
+            {
+              "name": "nonces",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "attempts",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Hashes tried per round"
+            },
+            {
+              "name": "elapsed_ms",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            },
+            {
+              "name": "answer",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Formatted answer, what the sec_cpt endpoint expects"
+            }
+          ]
+        },
+        "PixelInput": {
+          "kind": "object",
+          "name": "PixelInput",
+          "fields": []
+        },
+        "Pixel": {
+          "kind": "object",
+          "name": "Pixel",
+          "fields": [
+            {
+              "name": "pixel",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "What the pixel client sent and what came back, or why it was skipped"
+            }
+          ]
+        },
+        "ScriptInput": {
+          "kind": "object",
+          "name": "ScriptInput",
+          "fields": []
+        },
+        "Script": {
+          "kind": "object",
+          "name": "Script",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Where the sensor script came from"
+            },
+            {
+              "name": "bytes",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "source",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "The exact body the sandbox ran, which the edge varies per fetch"
+            }
+          ]
+        },
+        "EvalInput": {
+          "kind": "object",
+          "name": "EvalInput",
+          "fields": [
+            {
+              "name": "expression",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "JavaScript evaluated in the mounted realm, result serialised as JSON"
+            },
+            {
+              "name": "nudge_ms",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Advance the page clock this far before evaluating"
+            }
+          ]
+        },
+        "Evaluated": {
+          "kind": "object",
+          "name": "Evaluated",
+          "fields": [
+            {
+              "name": "value",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "What the expression returned"
+            },
+            {
+              "name": "error",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Set instead of value when the expression threw"
+            }
+          ]
+        },
+        "ResetInput": {
+          "kind": "object",
+          "name": "ResetInput",
+          "fields": [
+            {
+              "name": "cookies",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "bool"
+                }
+              },
+              "summary": "Empty the jar too, off by default"
+            }
+          ]
+        },
+        "Reset": {
+          "kind": "object",
+          "name": "Reset",
+          "fields": [
+            {
+              "name": "open",
+              "shape": {
+                "kind": "bool"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "altcha",
+      "version": "0.1.0",
+      "summary": "Solves ALTCHA proof-of-work challenges without a browser",
+      "primary": "solve",
+      "capabilities": {
+        "needs_v8": false,
+        "needs_chrome": false,
+        "needs_network": true,
+        "stateful": true,
+        "concurrency": "per_session",
+        "warmup_ms": 0
+      },
+      "config": {
+        "kind": "object",
+        "name": "AltchaConfig",
+        "fields": [
+          {
+            "name": "challenge_url",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Endpoint the widget fetches its challenge from"
+          },
+          {
+            "name": "verify_url",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Endpoint used by submit"
+          },
+          {
+            "name": "hmac_secret",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Server secret, only needed by verify and create_challenge"
+          },
+          {
+            "name": "workers",
+            "shape": {
+              "kind": "int"
+            },
+            "summary": "Solver threads, 0 picks one per core",
+            "default": 0
+          },
+          {
+            "name": "max_counter",
+            "shape": {
+              "kind": "int"
+            },
+            "summary": "Highest counter the solver will try before giving up",
+            "default": 5000000
+          },
+          {
+            "name": "his",
+            "shape": {
+              "kind": "bool"
+            },
+            "summary": "Answer an interaction signature request when the server asks for one",
+            "default": true
+          },
+          {
+            "name": "proxy",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            }
+          },
+          {
+            "name": "fingerprint",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Client to emulate as profile[:platform], for example chrome_141:windows"
+          },
+          {
+            "name": "user_agent",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "User agent to send, which also picks the matching transport fingerprint"
+          },
+          {
+            "name": "clock_ms",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "int"
+              }
+            },
+            "summary": "Freeze the clock, which fixes the expiry checks"
+          },
+          {
+            "name": "seed",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "int"
+              }
+            },
+            "summary": "Seed the random source, which fixes the his samples"
+          },
+          {
+            "name": "timeout_ms",
+            "shape": {
+              "kind": "int"
+            },
+            "default": 30000
+          }
+        ]
+      },
+      "ops": [
+        {
+          "name": "info",
+          "summary": "What this build supports",
+          "params": {
+            "kind": "object",
+            "name": "InfoInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Info",
+            "fields": [
+              {
+                "name": "target",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "version",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "algorithms",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "workers",
+                "shape": {
+                  "kind": "int"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "challenge",
+          "summary": "Fetch a challenge, answering an interaction signature request if asked",
+          "params": {
+            "kind": "object",
+            "name": "ChallengeInput",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Overrides challenge_url from the session config"
+              },
+              {
+                "name": "his",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "bool"
+                  }
+                },
+                "summary": "Answer a human interaction signature request"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Challenge",
+            "fields": [
+              {
+                "name": "challenge",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "The challenge exactly as the server sent it"
+              },
+              {
+                "name": "format",
+                "shape": {
+                  "kind": "int"
+                },
+                "summary": "1 for the legacy format, 3 otherwise"
+              },
+              {
+                "name": "algorithm",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "cost",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "key_length",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "expires_at",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 30000
+        },
+        {
+          "name": "solve",
+          "summary": "Fetch or take a challenge, solve it, and return the form payload",
+          "params": {
+            "kind": "object",
+            "name": "SolveInput",
+            "fields": [
+              {
+                "name": "challenge",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "json"
+                  }
+                },
+                "summary": "A challenge object, otherwise one is fetched"
+              },
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Challenge endpoint, overrides challenge_url"
+              },
+              {
+                "name": "his",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "bool"
+                  }
+                }
+              },
+              {
+                "name": "max_counter",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              },
+              {
+                "name": "workers",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Solved",
+            "fields": [
+              {
+                "name": "payload",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Base64 form value for the altcha field"
+              },
+              {
+                "name": "field",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "counter",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "derived_key",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "algorithm",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "format",
+                "shape": {
+                  "kind": "int"
+                },
+                "summary": "Challenge format, 1 or 3"
+              },
+              {
+                "name": "attempts",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "took_ms",
+                "shape": {
+                  "kind": "float"
+                }
+              }
+            ]
+          },
+          "streams": [
+            "progress"
+          ],
+          "deadline_ms": 120000
+        },
+        {
+          "name": "derive_key",
+          "summary": "Run one derivation, the unit the solver loops over",
+          "params": {
+            "kind": "object",
+            "name": "DeriveKeyInput",
+            "fields": [
+              {
+                "name": "algorithm",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "nonce",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Hex, or plain text in string mode"
+              },
+              {
+                "name": "salt",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Hex",
+                "default": ""
+              },
+              {
+                "name": "counter",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "cost",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 1
+              },
+              {
+                "name": "key_length",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 32
+              },
+              {
+                "name": "memory_cost",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              },
+              {
+                "name": "parallelism",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              },
+              {
+                "name": "counter_mode",
+                "shape": {
+                  "kind": "str"
+                },
+                "default": "uint32"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "DerivedKey",
+            "fields": [
+              {
+                "name": "key",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "password",
+                "shape": {
+                  "kind": "str"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "verify",
+          "summary": "Check a payload the way an altcha server does",
+          "params": {
+            "kind": "object",
+            "name": "VerifyInput",
+            "fields": [
+              {
+                "name": "payload",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "challenge",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "json"
+                  }
+                }
+              },
+              {
+                "name": "solution",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "json"
+                  }
+                }
+              },
+              {
+                "name": "secret",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "HMAC secret, overrides hmac_secret from the config"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Verified",
+            "fields": [
+              {
+                "name": "verified",
+                "shape": {
+                  "kind": "bool"
+                }
+              },
+              {
+                "name": "expired",
+                "shape": {
+                  "kind": "bool"
+                }
+              },
+              {
+                "name": "invalid_signature",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "bool"
+                  }
+                }
+              },
+              {
+                "name": "invalid_solution",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "bool"
+                  }
+                }
+              },
+              {
+                "name": "format",
+                "shape": {
+                  "kind": "int"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "create_challenge",
+          "summary": "Build a signed challenge, for tests and for measuring solve cost",
+          "params": {
+            "kind": "object",
+            "name": "CreateChallengeInput",
+            "fields": [
+              {
+                "name": "algorithm",
+                "shape": {
+                  "kind": "str"
+                },
+                "default": "SHA-256"
+              },
+              {
+                "name": "cost",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 100000
+              },
+              {
+                "name": "counter",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                },
+                "summary": "The counter the solver is meant to find"
+              },
+              {
+                "name": "key_length",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 32
+              },
+              {
+                "name": "key_prefix_length",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              },
+              {
+                "name": "nonce",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "salt",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "expires_in_s",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              },
+              {
+                "name": "memory_cost",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              },
+              {
+                "name": "parallelism",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              },
+              {
+                "name": "secret",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "format",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 3
+              }
+            ]
+          },
+          "returns": {
+            "kind": "ref",
+            "name": "Challenge"
+          },
+          "streams": [],
+          "deadline_ms": 60000
+        },
+        {
+          "name": "his",
+          "summary": "Synthesise the pointer, scroll and focus samples the collector exports",
+          "params": {
+            "kind": "object",
+            "name": "HisInput",
+            "fields": [
+              {
+                "name": "width",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 1280
+              },
+              {
+                "name": "height",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 800
+              },
+              {
+                "name": "target_x",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              },
+              {
+                "name": "target_y",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              },
+              {
+                "name": "duration_ms",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 1400
+              },
+              {
+                "name": "start_ms",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 900
+              },
+              {
+                "name": "touch",
+                "shape": {
+                  "kind": "bool"
+                },
+                "default": false
+              },
+              {
+                "name": "scroll",
+                "shape": {
+                  "kind": "bool"
+                },
+                "default": true
+              }
+            ]
+          },
+          "returns": {
+            "kind": "json"
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "deobfuscate",
+          "summary": "Solve and decrypt text hidden by the obfuscation plugin",
+          "params": {
+            "kind": "object",
+            "name": "DeobfuscateInput",
+            "fields": [
+              {
+                "name": "data",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "The data-obfuscated attribute from the widget"
+              },
+              {
+                "name": "max_counter",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Deobfuscated",
+            "fields": [
+              {
+                "name": "text",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "counter",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "took_ms",
+                "shape": {
+                  "kind": "float"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 120000
+        },
+        {
+          "name": "server_signature",
+          "summary": "Parse and check a Sentinel server signature payload",
+          "params": {
+            "kind": "object",
+            "name": "ServerSignatureInput",
+            "fields": [
+              {
+                "name": "payload",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "secret",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "fields",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "map",
+                    "of": {
+                      "kind": "json"
+                    }
+                  }
+                },
+                "summary": "Form values, checked against fieldsHash when present"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "ServerSignature",
+            "fields": [
+              {
+                "name": "verified",
+                "shape": {
+                  "kind": "bool"
+                }
+              },
+              {
+                "name": "expired",
+                "shape": {
+                  "kind": "bool"
+                }
+              },
+              {
+                "name": "invalid_signature",
+                "shape": {
+                  "kind": "bool"
+                }
+              },
+              {
+                "name": "invalid_solution",
+                "shape": {
+                  "kind": "bool"
+                }
+              },
+              {
+                "name": "fields_valid",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "bool"
+                  }
+                }
+              },
+              {
+                "name": "verification_data",
+                "shape": {
+                  "kind": "json"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "submit",
+          "summary": "Post a payload to a server verification endpoint",
+          "params": {
+            "kind": "object",
+            "name": "SubmitInput",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Overrides verify_url from the session config"
+              },
+              {
+                "name": "payload",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "code",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "fields",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "map",
+                    "of": {
+                      "kind": "json"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Submitted",
+            "fields": [
+              {
+                "name": "status",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "ok",
+                "shape": {
+                  "kind": "bool"
+                }
+              },
+              {
+                "name": "body",
+                "shape": {
+                  "kind": "json"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 30000
+        }
+      ],
+      "events": [
+        {
+          "name": "progress",
+          "summary": "Step counter for solve",
+          "data": {
+            "kind": "object",
+            "name": "Progress",
+            "fields": [
+              {
+                "name": "done",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "total",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "note",
+                "shape": {
+                  "kind": "str"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "types": {
+        "AltchaConfig": {
+          "kind": "object",
+          "name": "AltchaConfig",
+          "fields": [
+            {
+              "name": "challenge_url",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Endpoint the widget fetches its challenge from"
+            },
+            {
+              "name": "verify_url",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Endpoint used by submit"
+            },
+            {
+              "name": "hmac_secret",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Server secret, only needed by verify and create_challenge"
+            },
+            {
+              "name": "workers",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Solver threads, 0 picks one per core",
+              "default": 0
+            },
+            {
+              "name": "max_counter",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Highest counter the solver will try before giving up",
+              "default": 5000000
+            },
+            {
+              "name": "his",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Answer an interaction signature request when the server asks for one",
+              "default": true
+            },
+            {
+              "name": "proxy",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "fingerprint",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Client to emulate as profile[:platform], for example chrome_141:windows"
+            },
+            {
+              "name": "user_agent",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "User agent to send, which also picks the matching transport fingerprint"
+            },
+            {
+              "name": "clock_ms",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Freeze the clock, which fixes the expiry checks"
+            },
+            {
+              "name": "seed",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Seed the random source, which fixes the his samples"
+            },
+            {
+              "name": "timeout_ms",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 30000
+            }
+          ]
+        },
+        "InfoInput": {
+          "kind": "object",
+          "name": "InfoInput",
+          "fields": []
+        },
+        "Info": {
+          "kind": "object",
+          "name": "Info",
+          "fields": [
+            {
+              "name": "target",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "version",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "algorithms",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "workers",
+              "shape": {
+                "kind": "int"
+              }
+            }
+          ]
+        },
+        "ChallengeInput": {
+          "kind": "object",
+          "name": "ChallengeInput",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Overrides challenge_url from the session config"
+            },
+            {
+              "name": "his",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "bool"
+                }
+              },
+              "summary": "Answer a human interaction signature request"
+            }
+          ]
+        },
+        "Challenge": {
+          "kind": "object",
+          "name": "Challenge",
+          "fields": [
+            {
+              "name": "challenge",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "The challenge exactly as the server sent it"
+            },
+            {
+              "name": "format",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "1 for the legacy format, 3 otherwise"
+            },
+            {
+              "name": "algorithm",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "cost",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "key_length",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "expires_at",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            }
+          ]
+        },
+        "SolveInput": {
+          "kind": "object",
+          "name": "SolveInput",
+          "fields": [
+            {
+              "name": "challenge",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "json"
+                }
+              },
+              "summary": "A challenge object, otherwise one is fetched"
+            },
+            {
+              "name": "url",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Challenge endpoint, overrides challenge_url"
+            },
+            {
+              "name": "his",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "bool"
+                }
+              }
+            },
+            {
+              "name": "max_counter",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            },
+            {
+              "name": "workers",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            }
+          ]
+        },
+        "Solved": {
+          "kind": "object",
+          "name": "Solved",
+          "fields": [
+            {
+              "name": "payload",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Base64 form value for the altcha field"
+            },
+            {
+              "name": "field",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "counter",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "derived_key",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "algorithm",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "format",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Challenge format, 1 or 3"
+            },
+            {
+              "name": "attempts",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "took_ms",
+              "shape": {
+                "kind": "float"
+              }
+            }
+          ]
+        },
+        "DeriveKeyInput": {
+          "kind": "object",
+          "name": "DeriveKeyInput",
+          "fields": [
+            {
+              "name": "algorithm",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "nonce",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Hex, or plain text in string mode"
+            },
+            {
+              "name": "salt",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Hex",
+              "default": ""
+            },
+            {
+              "name": "counter",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "cost",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 1
+            },
+            {
+              "name": "key_length",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 32
+            },
+            {
+              "name": "memory_cost",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            },
+            {
+              "name": "parallelism",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            },
+            {
+              "name": "counter_mode",
+              "shape": {
+                "kind": "str"
+              },
+              "default": "uint32"
+            }
+          ]
+        },
+        "DerivedKey": {
+          "kind": "object",
+          "name": "DerivedKey",
+          "fields": [
+            {
+              "name": "key",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "password",
+              "shape": {
+                "kind": "str"
+              }
+            }
+          ]
+        },
+        "VerifyInput": {
+          "kind": "object",
+          "name": "VerifyInput",
+          "fields": [
+            {
+              "name": "payload",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "challenge",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "json"
+                }
+              }
+            },
+            {
+              "name": "solution",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "json"
+                }
+              }
+            },
+            {
+              "name": "secret",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "HMAC secret, overrides hmac_secret from the config"
+            }
+          ]
+        },
+        "Verified": {
+          "kind": "object",
+          "name": "Verified",
+          "fields": [
+            {
+              "name": "verified",
+              "shape": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "expired",
+              "shape": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "invalid_signature",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "bool"
+                }
+              }
+            },
+            {
+              "name": "invalid_solution",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "bool"
+                }
+              }
+            },
+            {
+              "name": "format",
+              "shape": {
+                "kind": "int"
+              }
+            }
+          ]
+        },
+        "CreateChallengeInput": {
+          "kind": "object",
+          "name": "CreateChallengeInput",
+          "fields": [
+            {
+              "name": "algorithm",
+              "shape": {
+                "kind": "str"
+              },
+              "default": "SHA-256"
+            },
+            {
+              "name": "cost",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 100000
+            },
+            {
+              "name": "counter",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "The counter the solver is meant to find"
+            },
+            {
+              "name": "key_length",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 32
+            },
+            {
+              "name": "key_prefix_length",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            },
+            {
+              "name": "nonce",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "salt",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "expires_in_s",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            },
+            {
+              "name": "memory_cost",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            },
+            {
+              "name": "parallelism",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            },
+            {
+              "name": "secret",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "format",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 3
+            }
+          ]
+        },
+        "HisInput": {
+          "kind": "object",
+          "name": "HisInput",
+          "fields": [
+            {
+              "name": "width",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 1280
+            },
+            {
+              "name": "height",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 800
+            },
+            {
+              "name": "target_x",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            },
+            {
+              "name": "target_y",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            },
+            {
+              "name": "duration_ms",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 1400
+            },
+            {
+              "name": "start_ms",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 900
+            },
+            {
+              "name": "touch",
+              "shape": {
+                "kind": "bool"
+              },
+              "default": false
+            },
+            {
+              "name": "scroll",
+              "shape": {
+                "kind": "bool"
+              },
+              "default": true
+            }
+          ]
+        },
+        "DeobfuscateInput": {
+          "kind": "object",
+          "name": "DeobfuscateInput",
+          "fields": [
+            {
+              "name": "data",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "The data-obfuscated attribute from the widget"
+            },
+            {
+              "name": "max_counter",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            }
+          ]
+        },
+        "Deobfuscated": {
+          "kind": "object",
+          "name": "Deobfuscated",
+          "fields": [
+            {
+              "name": "text",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "counter",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "took_ms",
+              "shape": {
+                "kind": "float"
+              }
+            }
+          ]
+        },
+        "ServerSignatureInput": {
+          "kind": "object",
+          "name": "ServerSignatureInput",
+          "fields": [
+            {
+              "name": "payload",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "secret",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "fields",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "map",
+                  "of": {
+                    "kind": "json"
+                  }
+                }
+              },
+              "summary": "Form values, checked against fieldsHash when present"
+            }
+          ]
+        },
+        "ServerSignature": {
+          "kind": "object",
+          "name": "ServerSignature",
+          "fields": [
+            {
+              "name": "verified",
+              "shape": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "expired",
+              "shape": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "invalid_signature",
+              "shape": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "invalid_solution",
+              "shape": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "fields_valid",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "bool"
+                }
+              }
+            },
+            {
+              "name": "verification_data",
+              "shape": {
+                "kind": "json"
+              }
+            }
+          ]
+        },
+        "SubmitInput": {
+          "kind": "object",
+          "name": "SubmitInput",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Overrides verify_url from the session config"
+            },
+            {
+              "name": "payload",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "code",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "fields",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "map",
+                  "of": {
+                    "kind": "json"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Submitted": {
+          "kind": "object",
+          "name": "Submitted",
+          "fields": [
+            {
+              "name": "status",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "ok",
+              "shape": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "body",
+              "shape": {
+                "kind": "json"
+              }
+            }
+          ]
+        },
+        "Progress": {
+          "kind": "object",
+          "name": "Progress",
+          "fields": [
+            {
+              "name": "done",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "total",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "note",
+              "shape": {
+                "kind": "str"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "example",
+      "version": "0.1.0",
+      "summary": "Seals a payload with the demo collector's own primitives",
+      "capabilities": {
+        "needs_v8": true,
+        "needs_chrome": false,
+        "needs_network": true,
+        "stateful": true,
+        "concurrency": "per_session",
+        "warmup_ms": 150
+      },
+      "config": {
+        "kind": "object",
+        "name": "ExampleConfig",
+        "fields": [
+          {
+            "name": "script",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Script source to mount, overrides the bundled copy"
+          },
+          {
+            "name": "script_path",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Path to a script to mount, read by the host process"
+          },
+          {
+            "name": "key",
+            "shape": {
+              "kind": "str"
+            },
+            "summary": "Seed the collector derives its seal table from",
+            "default": "example"
+          },
+          {
+            "name": "expect_build",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Fail with target_drift when the mounted build tag differs"
+          },
+          {
+            "name": "clock_ms",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "int"
+              }
+            },
+            "summary": "Freeze the realm clock for reproducible payloads"
+          },
+          {
+            "name": "seed",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "int"
+              }
+            },
+            "summary": "Seed the realm random source"
+          },
+          {
+            "name": "proxy",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Proxy used by submit, scheme://user:pass@host:port"
+          },
+          {
+            "name": "tolerate_throw",
+            "shape": {
+              "kind": "bool"
+            },
+            "default": true
+          },
+          {
+            "name": "timeout_ms",
+            "shape": {
+              "kind": "int"
+            },
+            "default": 30000
+          }
+        ]
+      },
+      "ops": [
+        {
+          "name": "roles",
+          "summary": "Which primitives were found in the mounted build",
+          "params": {
+            "kind": "object",
+            "name": "RolesInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "list",
+            "of": {
+              "kind": "str"
+            }
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "build",
+          "summary": "The build tag and source digest this session mounted",
+          "params": {
+            "kind": "object",
+            "name": "BuildInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "object",
+            "name": "BuildInfo",
+            "fields": [
+              {
+                "name": "build",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "source_sha",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "roles",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "hash",
+          "summary": "Run the target's own string hash",
+          "params": {
+            "kind": "object",
+            "name": "HashInput",
+            "fields": [
+              {
+                "name": "text",
+                "shape": {
+                  "kind": "str"
+                }
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "HashOutput",
+            "fields": [
+              {
+                "name": "value",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "hex",
+                "shape": {
+                  "kind": "str"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "encode",
+          "summary": "Run the target's own json encoder",
+          "params": {
+            "kind": "object",
+            "name": "EncodeInput",
+            "fields": [
+              {
+                "name": "value",
+                "shape": {
+                  "kind": "json"
+                }
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "EncodeOutput",
+            "fields": [
+              {
+                "name": "text",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "bytes",
+                "shape": {
+                  "kind": "int"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "seal",
+          "summary": "Encode and seal a value into a wire body",
+          "params": {
+            "kind": "object",
+            "name": "SealInput",
+            "fields": [
+              {
+                "name": "value",
+                "shape": {
+                  "kind": "json"
+                }
+              },
+              {
+                "name": "key",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Overrides the key seed from the session config"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "SealOutput",
+            "fields": [
+              {
+                "name": "body",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "digest",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "bytes",
+                "shape": {
+                  "kind": "int"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "payload",
+          "summary": "Build the payload object the collector would send",
+          "params": {
+            "kind": "object",
+            "name": "Facts",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "title",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "width",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 1920
+              },
+              {
+                "name": "height",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 1080
+              },
+              {
+                "name": "depth",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 24
+              },
+              {
+                "name": "language",
+                "shape": {
+                  "kind": "str"
+                },
+                "default": "en-US"
+              },
+              {
+                "name": "timezone",
+                "shape": {
+                  "kind": "str"
+                },
+                "default": "UTC"
+              },
+              {
+                "name": "webdriver",
+                "shape": {
+                  "kind": "bool"
+                },
+                "default": false
+              },
+              {
+                "name": "extra",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "map",
+                    "of": {
+                      "kind": "json"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "returns": {
+            "kind": "json"
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "solve",
+          "summary": "Build, encode and seal a payload in one call",
+          "params": {
+            "kind": "ref",
+            "name": "Facts"
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Solved",
+            "fields": [
+              {
+                "name": "body",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "digest",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "headers",
+                "shape": {
+                  "kind": "map",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "build",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "took_ms",
+                "shape": {
+                  "kind": "int"
+                }
+              }
+            ]
+          },
+          "streams": [
+            "progress"
+          ],
+          "deadline_ms": 20000
+        },
+        {
+          "name": "stall",
+          "summary": "Block so deadline and cancel paths can be exercised",
+          "params": {
+            "kind": "object",
+            "name": "StallInput",
+            "fields": [
+              {
+                "name": "ms",
+                "shape": {
+                  "kind": "int"
+                },
+                "summary": "How long to block for",
+                "default": 100
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "StallOutput",
+            "fields": [
+              {
+                "name": "slept_ms",
+                "shape": {
+                  "kind": "int"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 60000
+        },
+        {
+          "name": "submit",
+          "summary": "Post a sealed body through the host's http client",
+          "params": {
+            "kind": "object",
+            "name": "SubmitInput",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "body",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "headers",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "map",
+                    "of": {
+                      "kind": "str"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "SubmitOutput",
+            "fields": [
+              {
+                "name": "status",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "ok",
+                "shape": {
+                  "kind": "bool"
+                }
+              },
+              {
+                "name": "body_sha",
+                "shape": {
+                  "kind": "str"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 30000
+        }
+      ],
+      "events": [
+        {
+          "name": "progress",
+          "summary": "Step counter for solve",
+          "data": {
+            "kind": "object",
+            "name": "Progress",
+            "fields": [
+              {
+                "name": "done",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "total",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "note",
+                "shape": {
+                  "kind": "str"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "log",
+          "summary": "Free text from the client",
+          "data": {
+            "kind": "object",
+            "name": "LogLine",
+            "fields": [
+              {
+                "name": "level",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "text",
+                "shape": {
+                  "kind": "str"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "types": {
+        "ExampleConfig": {
+          "kind": "object",
+          "name": "ExampleConfig",
+          "fields": [
+            {
+              "name": "script",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Script source to mount, overrides the bundled copy"
+            },
+            {
+              "name": "script_path",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Path to a script to mount, read by the host process"
+            },
+            {
+              "name": "key",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Seed the collector derives its seal table from",
+              "default": "example"
+            },
+            {
+              "name": "expect_build",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Fail with target_drift when the mounted build tag differs"
+            },
+            {
+              "name": "clock_ms",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Freeze the realm clock for reproducible payloads"
+            },
+            {
+              "name": "seed",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Seed the realm random source"
+            },
+            {
+              "name": "proxy",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Proxy used by submit, scheme://user:pass@host:port"
+            },
+            {
+              "name": "tolerate_throw",
+              "shape": {
+                "kind": "bool"
+              },
+              "default": true
+            },
+            {
+              "name": "timeout_ms",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 30000
+            }
+          ]
+        },
+        "RolesInput": {
+          "kind": "object",
+          "name": "RolesInput",
+          "fields": []
+        },
+        "BuildInput": {
+          "kind": "object",
+          "name": "BuildInput",
+          "fields": []
+        },
+        "BuildInfo": {
+          "kind": "object",
+          "name": "BuildInfo",
+          "fields": [
+            {
+              "name": "build",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "source_sha",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "roles",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            }
+          ]
+        },
+        "HashInput": {
+          "kind": "object",
+          "name": "HashInput",
+          "fields": [
+            {
+              "name": "text",
+              "shape": {
+                "kind": "str"
+              }
+            }
+          ]
+        },
+        "HashOutput": {
+          "kind": "object",
+          "name": "HashOutput",
+          "fields": [
+            {
+              "name": "value",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "hex",
+              "shape": {
+                "kind": "str"
+              }
+            }
+          ]
+        },
+        "EncodeInput": {
+          "kind": "object",
+          "name": "EncodeInput",
+          "fields": [
+            {
+              "name": "value",
+              "shape": {
+                "kind": "json"
+              }
+            }
+          ]
+        },
+        "EncodeOutput": {
+          "kind": "object",
+          "name": "EncodeOutput",
+          "fields": [
+            {
+              "name": "text",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "bytes",
+              "shape": {
+                "kind": "int"
+              }
+            }
+          ]
+        },
+        "SealInput": {
+          "kind": "object",
+          "name": "SealInput",
+          "fields": [
+            {
+              "name": "value",
+              "shape": {
+                "kind": "json"
+              }
+            },
+            {
+              "name": "key",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Overrides the key seed from the session config"
+            }
+          ]
+        },
+        "SealOutput": {
+          "kind": "object",
+          "name": "SealOutput",
+          "fields": [
+            {
+              "name": "body",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "digest",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "bytes",
+              "shape": {
+                "kind": "int"
+              }
+            }
+          ]
+        },
+        "Facts": {
+          "kind": "object",
+          "name": "Facts",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "title",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "width",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 1920
+            },
+            {
+              "name": "height",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 1080
+            },
+            {
+              "name": "depth",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 24
+            },
+            {
+              "name": "language",
+              "shape": {
+                "kind": "str"
+              },
+              "default": "en-US"
+            },
+            {
+              "name": "timezone",
+              "shape": {
+                "kind": "str"
+              },
+              "default": "UTC"
+            },
+            {
+              "name": "webdriver",
+              "shape": {
+                "kind": "bool"
+              },
+              "default": false
+            },
+            {
+              "name": "extra",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "map",
+                  "of": {
+                    "kind": "json"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Solved": {
+          "kind": "object",
+          "name": "Solved",
+          "fields": [
+            {
+              "name": "body",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "digest",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "headers",
+              "shape": {
+                "kind": "map",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "build",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "took_ms",
+              "shape": {
+                "kind": "int"
+              }
+            }
+          ]
+        },
+        "StallInput": {
+          "kind": "object",
+          "name": "StallInput",
+          "fields": [
+            {
+              "name": "ms",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "How long to block for",
+              "default": 100
+            }
+          ]
+        },
+        "StallOutput": {
+          "kind": "object",
+          "name": "StallOutput",
+          "fields": [
+            {
+              "name": "slept_ms",
+              "shape": {
+                "kind": "int"
+              }
+            }
+          ]
+        },
+        "SubmitInput": {
+          "kind": "object",
+          "name": "SubmitInput",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "body",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "headers",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "map",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "SubmitOutput": {
+          "kind": "object",
+          "name": "SubmitOutput",
+          "fields": [
+            {
+              "name": "status",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "ok",
+              "shape": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "body_sha",
+              "shape": {
+                "kind": "str"
+              }
+            }
+          ]
+        },
+        "Progress": {
+          "kind": "object",
+          "name": "Progress",
+          "fields": [
+            {
+              "name": "done",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "total",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "note",
+              "shape": {
+                "kind": "str"
+              }
+            }
+          ]
+        },
+        "LogLine": {
+          "kind": "object",
+          "name": "LogLine",
+          "fields": [
+            {
+              "name": "level",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "text",
+              "shape": {
+                "kind": "str"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "kasada",
+      "version": "0.1.0",
+      "summary": "Runs a Kasada interrogation headlessly and carries the token the edge issues",
+      "notes": "## How a run works\n\n`solve` is the whole flow. It fetches the url, and if the edge answers with the interrogation page instead of the page you asked for, it reads the `ips.js` the page names, runs that script unmodified in the sandbox, and lets the script post its own payload to `/tl`. The token the edge answers with comes back as `token`.\n\nThe token is bound to the `KP_UIDz` cookie the interstitial set, so solve against the url you actually want. `request` then sends your request through the same jar, transport fingerprint and user agent, which is the point.\n\n`discover` is the cheap look: it fetches the page and reports the tenant path, the build version and whether an interrogation is being served, without running anything.\n\n## The proof of work\n\nSites that turn it on want an `x-kpsdk-cd` header on every stamped request. Two ways to get one. `pow` computes it in Rust from a token and one of the loader's salts. `loader` mounts the site's own `p.js` in the same realm and `request` with `stamped` set sends through it, so the loader builds the header itself and a rebuild cannot drift from it.\n\n## Sessions\n\nA session is a client: one jar, one realm, one transport fingerprint. Keep it open across calls rather than opening one per call. `reset` drops the realm.\n\n## Profiles\n\nThe interrogation enumerates the whole global surface, so this client mounts a graph profile: a captured object graph rather than a table of readings. Capture one with `wre sandbox capture --graph`, list them with `wre sandbox list`, then name one in `profile`. Without one, `solve` fails and says so; `discover`, `request` and `pow` still work, because none of them mount anything.\n\n`misses` reports what the run asked for and the graph could not answer, separately from the receiver checks that fired on purpose.",
+      "primary": "solve",
+      "capabilities": {
+        "needs_v8": true,
+        "needs_chrome": false,
+        "needs_network": true,
+        "stateful": true,
+        "concurrency": "per_session",
+        "warmup_ms": 0
+      },
+      "config": {
+        "kind": "object",
+        "name": "KasadaConfig",
+        "fields": [
+          {
+            "name": "page_url",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Page the session solves for when an op does not name one"
+          },
+          {
+            "name": "profile",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Graph profile id, from `wre sandbox list`"
+          },
+          {
+            "name": "proxy",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Proxy url the session and the sandbox both go through, http or socks5"
+          },
+          {
+            "name": "fingerprint",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Transport fingerprint as profile[:platform], defaults to the sandbox profile's user agent"
+          },
+          {
+            "name": "user_agent",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "str"
+              }
+            },
+            "summary": "Overrides the user agent the sandbox profile carries"
+          },
+          {
+            "name": "wait_ms",
+            "shape": {
+              "kind": "int"
+            },
+            "summary": "How long to let the agent run before giving up on a token",
+            "default": 20000
+          },
+          {
+            "name": "step_ms",
+            "shape": {
+              "kind": "int"
+            },
+            "summary": "How often the timer queue is drained while the agent runs",
+            "default": 100
+          },
+          {
+            "name": "paced",
+            "shape": {
+              "kind": "bool"
+            },
+            "summary": "Spend the wait in real time so the payload's clock matches the edge's",
+            "default": true
+          },
+          {
+            "name": "friction_ms",
+            "shape": {
+              "kind": "float"
+            },
+            "summary": "Virtual cost of one DOM operation",
+            "default": 0.12
+          },
+          {
+            "name": "report",
+            "shape": {
+              "kind": "bool"
+            },
+            "summary": "Let the agent's self report reach reporting.cdndex.io. Off by default: it is held back and decoded locally, which is what the report op reads",
+            "default": false
+          },
+          {
+            "name": "version",
+            "shape": {
+              "kind": "str"
+            },
+            "summary": "Build version to claim when the page names none",
+            "default": "j-1.2.661"
+          },
+          {
+            "name": "timeout_ms",
+            "shape": {
+              "kind": "int"
+            },
+            "summary": "Cap on one http request the session makes",
+            "default": 90000
+          },
+          {
+            "name": "frames",
+            "shape": {
+              "kind": "int"
+            },
+            "summary": "Child realms opened up front for the iframes the agent creates",
+            "default": 4
+          },
+          {
+            "name": "capture_vector",
+            "shape": {
+              "kind": "bool"
+            },
+            "summary": "Keep the signal vector the agent built before it sealed it, for the vector op",
+            "default": false
+          },
+          {
+            "name": "seed",
+            "shape": {
+              "kind": "optional",
+              "of": {
+                "kind": "int"
+              }
+            },
+            "summary": "Seed the random source"
+          }
+        ]
+      },
+      "ops": [
+        {
+          "name": "info",
+          "summary": "What this build is carrying",
+          "params": {
+            "kind": "object",
+            "name": "InfoInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Info",
+            "fields": [
+              {
+                "name": "target",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "version",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "profile",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Graph profile this session mounts"
+              },
+              {
+                "name": "profiles",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Every graph profile id the workspace holds"
+              },
+              {
+                "name": "user_agent",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "fingerprint",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Transport fingerprint, or where it is being derived from"
+              },
+              {
+                "name": "open",
+                "shape": {
+                  "kind": "bool"
+                },
+                "summary": "Whether a session is open"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "discover",
+          "summary": "Report the Kasada wiring of a page without running anything",
+          "params": {
+            "kind": "object",
+            "name": "DiscoverInput",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Page to fetch, defaults to page_url from the config"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Discovered",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Url after redirects"
+              },
+              {
+                "name": "status",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "protected",
+                "shape": {
+                  "kind": "bool"
+                },
+                "summary": "Whether the edge answered with an interrogation"
+              },
+              {
+                "name": "surface",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Tenant path, build version, the agent script and whether the page configures endpoints"
+              },
+              {
+                "name": "cookies",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Jar after the fetch"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 45000
+        },
+        {
+          "name": "solve",
+          "summary": "Run the interrogation and carry the token the edge issues",
+          "params": {
+            "kind": "object",
+            "name": "SolveInput",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Page to solve for, defaults to page_url from the config"
+              },
+              {
+                "name": "wait_ms",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                },
+                "summary": "Overrides how long the agent is left running"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Solved",
+            "fields": [
+              {
+                "name": "verdict",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "solved, unsolved or none"
+              },
+              {
+                "name": "token",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "The x-kpsdk-ct the edge issued"
+              },
+              {
+                "name": "clearance",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "The x-kpsdk-r the edge answered with"
+              },
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "agent",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "The script that ran, and its size"
+              },
+              {
+                "name": "payload_bytes",
+                "shape": {
+                  "kind": "int"
+                },
+                "summary": "Size of the body the agent posted to /tl"
+              },
+              {
+                "name": "sent",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Every request the sandbox made"
+              },
+              {
+                "name": "misses",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Surfaces the run asked for that the graph could not answer"
+              },
+              {
+                "name": "cookies",
+                "shape": {
+                  "kind": "json"
+                }
+              },
+              {
+                "name": "ms",
+                "shape": {
+                  "kind": "int"
+                }
+              }
+            ]
+          },
+          "streams": [
+            "progress"
+          ],
+          "deadline_ms": 120000
+        },
+        {
+          "name": "request",
+          "summary": "Send a request carrying the session's token, cookies and transport",
+          "params": {
+            "kind": "object",
+            "name": "RequestInput",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "method",
+                "shape": {
+                  "kind": "str"
+                },
+                "default": "GET"
+              },
+              {
+                "name": "headers",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "map",
+                    "of": {
+                      "kind": "str"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "body",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "token",
+                "shape": {
+                  "kind": "bool"
+                },
+                "summary": "Carry the solved token as headers and as the KP_UIDz cookie",
+                "default": true
+              },
+              {
+                "name": "stamped",
+                "shape": {
+                  "kind": "bool"
+                },
+                "summary": "Send from inside the realm so the mounted loader stamps it, proof of work included",
+                "default": false
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Answered",
+            "fields": [
+              {
+                "name": "status",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "headers",
+                "shape": {
+                  "kind": "map",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "bytes",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "body",
+                "shape": {
+                  "kind": "str"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 60000
+        },
+        {
+          "name": "loader",
+          "summary": "Mount the site's own p.js so it stamps requests the way a page does",
+          "params": {
+            "kind": "object",
+            "name": "LoaderInput",
+            "fields": [
+              {
+                "name": "endpoints",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "list",
+                    "of": {
+                      "kind": "json"
+                    }
+                  }
+                },
+                "summary": "KPSDK.configure entries, defaults to every path on the page's host"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Loaded",
+            "fields": [
+              {
+                "name": "url",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "bytes",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "threw",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 45000
+        },
+        {
+          "name": "pow",
+          "summary": "Build an x-kpsdk-cd header for a token",
+          "params": {
+            "kind": "object",
+            "name": "PowInput",
+            "fields": [
+              {
+                "name": "salt",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "One of the 64 character hex constants in the loader"
+              },
+              {
+                "name": "token",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Token to bind to, defaults to the solved one"
+              },
+              {
+                "name": "difficulty",
+                "shape": {
+                  "kind": "float"
+                },
+                "default": 10.0
+              },
+              {
+                "name": "count",
+                "shape": {
+                  "kind": "int"
+                },
+                "default": 2
+              },
+              {
+                "name": "st",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "int"
+                  }
+                },
+                "summary": "Server clock sample, defaults to the one /tl answered with"
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Proof",
+            "fields": [
+              {
+                "name": "header",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Ready for x-kpsdk-cd"
+              },
+              {
+                "name": "answers",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "int"
+                  }
+                }
+              },
+              {
+                "name": "work_time",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "id",
+                "shape": {
+                  "kind": "str"
+                }
+              },
+              {
+                "name": "duration",
+                "shape": {
+                  "kind": "float"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 30000
+        },
+        {
+          "name": "payload",
+          "summary": "The encrypted body the agent posted",
+          "params": {
+            "kind": "object",
+            "name": "PayloadInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Payload",
+            "fields": [
+              {
+                "name": "bytes",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "body",
+                "shape": {
+                  "kind": "optional",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "The /tl body the agent built, base64"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "vector",
+          "summary": "The signal vector behind the payload, when capture_vector is on",
+          "params": {
+            "kind": "object",
+            "name": "VectorInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Vector",
+            "fields": [
+              {
+                "name": "slots",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "vector",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "The signal array, as the agent built it"
+              },
+              {
+                "name": "agent",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "The build that produced it, so a replay lines up slot for slot"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "report",
+          "summary": "Decode the report the agent writes about itself",
+          "params": {
+            "kind": "object",
+            "name": "ReportInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Report",
+            "fields": [
+              {
+                "name": "posted",
+                "shape": {
+                  "kind": "int"
+                },
+                "summary": "How many self reports the agent tried to send"
+              },
+              {
+                "name": "about",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Build tag, version and origin"
+              },
+              {
+                "name": "flagged",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "Checks the agent flagged, with what each said"
+              },
+              {
+                "name": "raw",
+                "shape": {
+                  "kind": "json"
+                },
+                "summary": "The decoded report in full"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "cookies",
+          "summary": "Read the session jar",
+          "params": {
+            "kind": "object",
+            "name": "CookiesInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Cookies",
+            "fields": [
+              {
+                "name": "pairs",
+                "shape": {
+                  "kind": "map",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              },
+              {
+                "name": "header",
+                "shape": {
+                  "kind": "str"
+                },
+                "summary": "Ready for a Cookie header"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "misses",
+          "summary": "What the sandbox could not answer, and what it refused on purpose",
+          "params": {
+            "kind": "object",
+            "name": "MissesInput",
+            "fields": []
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Misses",
+            "fields": [
+              {
+                "name": "misses",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Asked for and not answered"
+              },
+              {
+                "name": "guards",
+                "shape": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "str"
+                  }
+                },
+                "summary": "Receiver checks that fired, which is a browser's answer too"
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        },
+        {
+          "name": "reset",
+          "summary": "Drop the realm and start a new session",
+          "params": {
+            "kind": "object",
+            "name": "ResetInput",
+            "fields": [
+              {
+                "name": "cookies",
+                "shape": {
+                  "kind": "bool"
+                },
+                "summary": "Empty the jar as well",
+                "default": false
+              }
+            ]
+          },
+          "returns": {
+            "kind": "object",
+            "name": "Reset",
+            "fields": [
+              {
+                "name": "ok",
+                "shape": {
+                  "kind": "bool"
+                }
+              }
+            ]
+          },
+          "streams": [],
+          "deadline_ms": 0
+        }
+      ],
+      "events": [
+        {
+          "name": "progress",
+          "summary": "Where a solve has got to",
+          "data": {
+            "kind": "object",
+            "name": "Progress",
+            "fields": [
+              {
+                "name": "done",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "total",
+                "shape": {
+                  "kind": "int"
+                }
+              },
+              {
+                "name": "note",
+                "shape": {
+                  "kind": "str"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "types": {
+        "KasadaConfig": {
+          "kind": "object",
+          "name": "KasadaConfig",
+          "fields": [
+            {
+              "name": "page_url",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Page the session solves for when an op does not name one"
+            },
+            {
+              "name": "profile",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Graph profile id, from `wre sandbox list`"
+            },
+            {
+              "name": "proxy",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Proxy url the session and the sandbox both go through, http or socks5"
+            },
+            {
+              "name": "fingerprint",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Transport fingerprint as profile[:platform], defaults to the sandbox profile's user agent"
+            },
+            {
+              "name": "user_agent",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Overrides the user agent the sandbox profile carries"
+            },
+            {
+              "name": "wait_ms",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "How long to let the agent run before giving up on a token",
+              "default": 20000
+            },
+            {
+              "name": "step_ms",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "How often the timer queue is drained while the agent runs",
+              "default": 100
+            },
+            {
+              "name": "paced",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Spend the wait in real time so the payload's clock matches the edge's",
+              "default": true
+            },
+            {
+              "name": "friction_ms",
+              "shape": {
+                "kind": "float"
+              },
+              "summary": "Virtual cost of one DOM operation",
+              "default": 0.12
+            },
+            {
+              "name": "report",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Let the agent's self report reach reporting.cdndex.io. Off by default: it is held back and decoded locally, which is what the report op reads",
+              "default": false
+            },
+            {
+              "name": "version",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Build version to claim when the page names none",
+              "default": "j-1.2.661"
+            },
+            {
+              "name": "timeout_ms",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Cap on one http request the session makes",
+              "default": 90000
+            },
+            {
+              "name": "frames",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Child realms opened up front for the iframes the agent creates",
+              "default": 4
+            },
+            {
+              "name": "capture_vector",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Keep the signal vector the agent built before it sealed it, for the vector op",
+              "default": false
+            },
+            {
+              "name": "seed",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Seed the random source"
+            }
+          ]
+        },
+        "InfoInput": {
+          "kind": "object",
+          "name": "InfoInput",
+          "fields": []
+        },
+        "Info": {
+          "kind": "object",
+          "name": "Info",
+          "fields": [
+            {
+              "name": "target",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "version",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "profile",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Graph profile this session mounts"
+            },
+            {
+              "name": "profiles",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Every graph profile id the workspace holds"
+            },
+            {
+              "name": "user_agent",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "fingerprint",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Transport fingerprint, or where it is being derived from"
+            },
+            {
+              "name": "open",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Whether a session is open"
+            }
+          ]
+        },
+        "DiscoverInput": {
+          "kind": "object",
+          "name": "DiscoverInput",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Page to fetch, defaults to page_url from the config"
+            }
+          ]
+        },
+        "Discovered": {
+          "kind": "object",
+          "name": "Discovered",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Url after redirects"
+            },
+            {
+              "name": "status",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "protected",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Whether the edge answered with an interrogation"
+            },
+            {
+              "name": "surface",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Tenant path, build version, the agent script and whether the page configures endpoints"
+            },
+            {
+              "name": "cookies",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Jar after the fetch"
+            }
+          ]
+        },
+        "SolveInput": {
+          "kind": "object",
+          "name": "SolveInput",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Page to solve for, defaults to page_url from the config"
+            },
+            {
+              "name": "wait_ms",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Overrides how long the agent is left running"
+            }
+          ]
+        },
+        "Solved": {
+          "kind": "object",
+          "name": "Solved",
+          "fields": [
+            {
+              "name": "verdict",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "solved, unsolved or none"
+            },
+            {
+              "name": "token",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "The x-kpsdk-ct the edge issued"
+            },
+            {
+              "name": "clearance",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "The x-kpsdk-r the edge answered with"
+            },
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "agent",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "The script that ran, and its size"
+            },
+            {
+              "name": "payload_bytes",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "Size of the body the agent posted to /tl"
+            },
+            {
+              "name": "sent",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Every request the sandbox made"
+            },
+            {
+              "name": "misses",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Surfaces the run asked for that the graph could not answer"
+            },
+            {
+              "name": "cookies",
+              "shape": {
+                "kind": "json"
+              }
+            },
+            {
+              "name": "ms",
+              "shape": {
+                "kind": "int"
+              }
+            }
+          ]
+        },
+        "RequestInput": {
+          "kind": "object",
+          "name": "RequestInput",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "method",
+              "shape": {
+                "kind": "str"
+              },
+              "default": "GET"
+            },
+            {
+              "name": "headers",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "map",
+                  "of": {
+                    "kind": "str"
+                  }
+                }
+              }
+            },
+            {
+              "name": "body",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "token",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Carry the solved token as headers and as the KP_UIDz cookie",
+              "default": true
+            },
+            {
+              "name": "stamped",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Send from inside the realm so the mounted loader stamps it, proof of work included",
+              "default": false
+            }
+          ]
+        },
+        "Answered": {
+          "kind": "object",
+          "name": "Answered",
+          "fields": [
+            {
+              "name": "status",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "headers",
+              "shape": {
+                "kind": "map",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "bytes",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "body",
+              "shape": {
+                "kind": "str"
+              }
+            }
+          ]
+        },
+        "LoaderInput": {
+          "kind": "object",
+          "name": "LoaderInput",
+          "fields": [
+            {
+              "name": "endpoints",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "list",
+                  "of": {
+                    "kind": "json"
+                  }
+                }
+              },
+              "summary": "KPSDK.configure entries, defaults to every path on the page's host"
+            }
+          ]
+        },
+        "Loaded": {
+          "kind": "object",
+          "name": "Loaded",
+          "fields": [
+            {
+              "name": "url",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "bytes",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "threw",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            }
+          ]
+        },
+        "PowInput": {
+          "kind": "object",
+          "name": "PowInput",
+          "fields": [
+            {
+              "name": "salt",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "One of the 64 character hex constants in the loader"
+            },
+            {
+              "name": "token",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Token to bind to, defaults to the solved one"
+            },
+            {
+              "name": "difficulty",
+              "shape": {
+                "kind": "float"
+              },
+              "default": 10.0
+            },
+            {
+              "name": "count",
+              "shape": {
+                "kind": "int"
+              },
+              "default": 2
+            },
+            {
+              "name": "st",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "int"
+                }
+              },
+              "summary": "Server clock sample, defaults to the one /tl answered with"
+            }
+          ]
+        },
+        "Proof": {
+          "kind": "object",
+          "name": "Proof",
+          "fields": [
+            {
+              "name": "header",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Ready for x-kpsdk-cd"
+            },
+            {
+              "name": "answers",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "int"
+                }
+              }
+            },
+            {
+              "name": "work_time",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "id",
+              "shape": {
+                "kind": "str"
+              }
+            },
+            {
+              "name": "duration",
+              "shape": {
+                "kind": "float"
+              }
+            }
+          ]
+        },
+        "PayloadInput": {
+          "kind": "object",
+          "name": "PayloadInput",
+          "fields": []
+        },
+        "Payload": {
+          "kind": "object",
+          "name": "Payload",
+          "fields": [
+            {
+              "name": "bytes",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "body",
+              "shape": {
+                "kind": "optional",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "The /tl body the agent built, base64"
+            }
+          ]
+        },
+        "VectorInput": {
+          "kind": "object",
+          "name": "VectorInput",
+          "fields": []
+        },
+        "Vector": {
+          "kind": "object",
+          "name": "Vector",
+          "fields": [
+            {
+              "name": "slots",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "vector",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "The signal array, as the agent built it"
+            },
+            {
+              "name": "agent",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "The build that produced it, so a replay lines up slot for slot"
+            }
+          ]
+        },
+        "ReportInput": {
+          "kind": "object",
+          "name": "ReportInput",
+          "fields": []
+        },
+        "Report": {
+          "kind": "object",
+          "name": "Report",
+          "fields": [
+            {
+              "name": "posted",
+              "shape": {
+                "kind": "int"
+              },
+              "summary": "How many self reports the agent tried to send"
+            },
+            {
+              "name": "about",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Build tag, version and origin"
+            },
+            {
+              "name": "flagged",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "Checks the agent flagged, with what each said"
+            },
+            {
+              "name": "raw",
+              "shape": {
+                "kind": "json"
+              },
+              "summary": "The decoded report in full"
+            }
+          ]
+        },
+        "CookiesInput": {
+          "kind": "object",
+          "name": "CookiesInput",
+          "fields": []
+        },
+        "Cookies": {
+          "kind": "object",
+          "name": "Cookies",
+          "fields": [
+            {
+              "name": "pairs",
+              "shape": {
+                "kind": "map",
+                "of": {
+                  "kind": "str"
+                }
+              }
+            },
+            {
+              "name": "header",
+              "shape": {
+                "kind": "str"
+              },
+              "summary": "Ready for a Cookie header"
+            }
+          ]
+        },
+        "MissesInput": {
+          "kind": "object",
+          "name": "MissesInput",
+          "fields": []
+        },
+        "Misses": {
+          "kind": "object",
+          "name": "Misses",
+          "fields": [
+            {
+              "name": "misses",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Asked for and not answered"
+            },
+            {
+              "name": "guards",
+              "shape": {
+                "kind": "list",
+                "of": {
+                  "kind": "str"
+                }
+              },
+              "summary": "Receiver checks that fired, which is a browser's answer too"
+            }
+          ]
+        },
+        "ResetInput": {
+          "kind": "object",
+          "name": "ResetInput",
+          "fields": [
+            {
+              "name": "cookies",
+              "shape": {
+                "kind": "bool"
+              },
+              "summary": "Empty the jar as well",
+              "default": false
+            }
+          ]
+        },
+        "Reset": {
+          "kind": "object",
+          "name": "Reset",
+          "fields": [
+            {
+              "name": "ok",
+              "shape": {
+                "kind": "bool"
+              }
+            }
+          ]
+        },
+        "Progress": {
+          "kind": "object",
+          "name": "Progress",
+          "fields": [
+            {
+              "name": "done",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "total",
+              "shape": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "note",
+              "shape": {
+                "kind": "str"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

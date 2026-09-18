@@ -99,6 +99,10 @@ func sameScriptData(a, b ScriptData) bool {
 	if a.Dvc != b.Dvc || a.Key != b.Key || a.Ver != b.Ver || len(a.Din) != len(b.Din) {
 		return false
 	}
+	// An entry that gains its ajr format must be rewritten, not skipped as unchanged.
+	if (a.Ajr == nil) != (b.Ajr == nil) || (a.Ajr != nil && *a.Ajr != *b.Ajr) {
+		return false
+	}
 	for i := range a.Din {
 		if a.Din[i] != b.Din[i] {
 			return false
@@ -122,6 +126,11 @@ func ImportScriptData(script string, sd ScriptData) error {
 	return PersistScriptData(hash, sd)
 }
 
+// ForgetScriptDataMemory drops the in-process cache layer, for tests that point the disk cache elsewhere.
+func ForgetScriptDataMemory() {
+	scriptDataMem.Range(func(k, _ any) bool { scriptDataMem.Delete(k); return true })
+}
+
 // ScriptDataFor returns a delivery's ScriptData from cache ONLY — no network. Use this on the
 // request path so serving a sensor never depends on a third-party API being reachable.
 func ScriptDataFor(script string) (ScriptData, bool) {
@@ -142,25 +151,29 @@ func ScriptDataForSection0(section0 string) (ScriptData, bool) {
 	if section0 == "" {
 		return ScriptData{}, false
 	}
+	// Several scripts can share one section0 (the obfuscation re-randomises per fetch). Prefer an entry
+	// that carries the ajr format, since /sensor cannot derive it otherwise.
 	found := false
 	var out ScriptData
 	scriptDataMem.Range(func(_, v any) bool {
 		if sd := v.(ScriptData); sd.Ver == section0 {
-			out, found = sd, true
-			return false
+			if !found || (out.Ajr == nil && sd.Ajr != nil) {
+				out, found = sd, true
+			}
+			return out.Ajr == nil
 		}
 		return true
 	})
-	if found {
+	if found && out.Ajr != nil {
 		return out, true
 	}
 	raw, err := os.ReadFile(scriptDataCachePath())
 	if err != nil {
-		return ScriptData{}, false
+		return out, found
 	}
 	var m map[string]ScriptData
 	if json.Unmarshal(raw, &m) != nil {
-		return ScriptData{}, false
+		return out, found
 	}
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -169,10 +182,12 @@ func ScriptDataForSection0(section0 string) (ScriptData, bool) {
 	sort.Strings(keys) // deterministic pick if a ver somehow appears twice
 	for _, k := range keys {
 		if m[k].Ver == section0 && m[k].Valid() == nil {
-			return m[k], true
+			if !found || (out.Ajr == nil && m[k].Ajr != nil) {
+				out, found = m[k], true
+			}
 		}
 	}
-	return ScriptData{}, false
+	return out, found
 }
 
 // ParseScript fetches the delivery's ScriptData from RooLink's /parse, caching the result in memory
