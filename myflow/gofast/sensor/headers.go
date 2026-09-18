@@ -9,7 +9,7 @@ import (
 
 // headers.go derives the client-hint HTTP headers that MUST accompany a generated login sensor. akamai cross-checks
 // the request's Sec-CH-UA / Sec-CH-UA-Full-Version-List against the sensor grid's userAgentData brands (sww.s047 /
-// s048). Because we normalize the replayed capture to one Chrome build, the caller can't hardcode these — they must
+// s065). Because we normalize the replayed capture to one Chrome build, the caller can't hardcode these — they must
 // match the sensor byte-for-byte (grease brand + version included). So the API returns them from the sensor it built.
 
 var brandArrRe = func(field string) *regexp.Regexp {
@@ -21,7 +21,7 @@ type brandEntry struct {
 	Version string `json:"version"`
 }
 
-// brandsHeader extracts the userAgentData brand array `field` (s047 low-entropy or s048 full-version) from a decoded
+// brandsHeader extracts the userAgentData brand array `field` (s047 low-entropy or s065 full-version) from a decoded
 // canonical grid and formats it as an HTTP Sec-CH-UA(-Full-Version-List) header value:
 //
 //	`"Not;A=Brand";v="8", "Chromium";v="146", "Google Chrome";v="146"`
@@ -63,5 +63,8 @@ func SecChUaHeaders(sensorData, ctx string) (secChUa, fullVersionList string) {
 	if s047 := brandsHeader(canon, "s047"); s047 == "" {
 		return c.Brands, c.BrandsFull
 	}
-	return brandsHeader(canon, "s047"), brandsHeader(canon, "s048")
+	// Both the cleared Windows capture and the older vendor fixture put full
+	// versions in s065. The older s048 is a duplicate of the low-entropy s047;
+	// the current generation omits s048 entirely.
+	return brandsHeader(canon, "s047"), brandsHeader(canon, "s065")
 }

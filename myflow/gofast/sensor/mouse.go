@@ -23,9 +23,9 @@ import (
 // it could report LESS total than its own visible rows), and an independently drawn ajr tail. Each is
 // a contradiction inside one request, which is the class of evidence this project trusts.
 //
-// Placement is by SESSION TIME, seeded from the anchor, so the stream needs nothing carried between
-// calls: any caller that knows the anchor — serve through its context, the accept/bisect harnesses per
-// post — regenerates the same trajectory and emits the rows that have happened by its own ssts.
+// The anchor seeds a reproducible trajectory. GenerateLoginSensor offsets its
+// times by the end of the opening idle phase, carried in LoginActivity, before
+// selecting the rows that have happened by the current snapshot's ssts.
 
 // mouseRow is one sampled move event: `idx,1,t,x,y`.
 //
@@ -35,25 +35,25 @@ import (
 // 2.7s, 122/442 at 7.5s).
 type mouseRow struct{ idx, t, x, y, ev int }
 
-// maxMouseRows caps the whole session's stream.
+// maxMouseRows is the COLLECTOR's limit on recorded move rows (type 1), not a modelling choice.
 //
-// RAISED from 24, 2026-09-13. The 24 came from wred sandbox sessions (21 rows at ssts=67507, 24 at
-// 67878) and the conclusion drawn from them — "the count does NOT keep growing with the clock" — is an
-// artifact of that input driver, which moves the pointer briefly and stops. A REAL-HUMAN session that
-// CLEARED (captures/human_win153_short.json, Windows Chrome 153, webdriver false) accrues steadily:
+// 2026-09-16: the 122-row count this constant was once raised to (140) was a misread. It counted every
+// mev row, but rows past the first hundred are clicks (types 2/3/4), not moves. By type,
+// captures/human_win153_short.json (a real human, CLEARED) is:
 //
-//	ssts 596   21 rows     ssts 1760  104 rows
-//	ssts 1129  92 rows      ssts 4303  119 rows
-//	ssts 1280  101 rows     ssts 7509  122 rows
+//	ssts 596   moves 21   mc 21        ssts 1760  moves 100 (+4 clicks)  mc 174
+//	ssts 1129  moves 92   mc 92        ssts 4303  moves 100 (+19)        mc 413
+//	ssts 1280  moves 100 (+1 click) mc 116     ssts 7509  moves 100 (+22) mc 442
 //
-// 122 rows is above both the old 24 and the 103 that mcinvariant_test asserted as an observed ceiling.
-// 140 sits above everything measured without letting a long session run away: the stream is bounded by
-// the session's own movement, not by this constant.
-const maxMouseRows = 140
+// and hyper's payload that cleared on 2026-09-16 carries exactly 100 moves plus one type-3 row at
+// index 120 (mc 121). A row's index is the GLOBAL event counter. Below the cap every move is recorded,
+// so mc == moves; past it, moves still count toward mc but get no row. gofast emitted 119-129 move
+// rows with mc up to 256 at 9s, which the real script cannot produce.
+const maxMouseRows = 100
 
 // sessionMouseRows returns the session's full trajectory: bursts of movement between form fields,
-// separated by pauses (typing, reading). The first burst starts 1.5-3.0 s into the session — the
-// fixture's first event is at 2947 ms — and every time is a session age in ms, comparable to ssts.
+// separated by pauses (typing, reading). Times are relative to the activity
+// origin; GenerateLoginSensor adds the idle-phase offset to obtain session ages.
 // NOTE, 2026-09-13: this deliberately does NOT take the session age. Four attempts to pin the newest row
 // to the post by extending the trajectory to a requested age all failed, each on a different binding
 // constraint (budget vs cap, cap vs horizon, loop condition vs the row-append guard), the last of them
@@ -61,6 +61,13 @@ const maxMouseRows = 140
 // The captures describe a movement PROFILE, not a clock-driven stream, and that is where the next
 // attempt should start rather than re-patching these bounds.
 func sessionMouseRows(anchorMs int64) []mouseRow {
+	rows, _ := sessionMouseStream(anchorMs)
+	return rows
+}
+
+// sessionMouseStream returns the recorded rows plus the time of EVERY move event, recorded or not.
+// mc at a session age is the number of event times at or before it.
+func sessionMouseStream(anchorMs int64) ([]mouseRow, []int) {
 	rng := rand.New(rand.NewSource(anchorMs ^ 0x6d6f757365)) // "mouse": independent of other session draws
 	cur := cpt{float64(200 + rng.Intn(1200)), float64(150 + rng.Intn(650))}
 	// First movement at ~400ms. The old 1500-3000ms came from a wred fixture whose first event is at
@@ -68,6 +75,7 @@ func sessionMouseRows(anchorMs int64) []mouseRow {
 	// posts (captures/human_win153_short.json).
 	t := 350 + rng.Intn(150)
 	var rows []mouseRow
+	var eventTimes []int
 	events := 0
 	// The stream is bounded by how much the visitor MOVED, not by the clock. That distinction is the one
 	// the two captures force:
@@ -90,7 +98,8 @@ func sessionMouseRows(anchorMs int64) []mouseRow {
 	// alternative of evicting old rows to stay under a ceiling: the human session's first row stays at
 	// t=404 across all eleven posts while the count grows 21 -> 122, so real streams never drop history.
 	// maxMouseRows survives as a backstop on the DENSE phase (below), not as a reason to stop early.
-	for burst := 0; burst < 400 && len(rows) < maxMouseRows && t < mouseHorizonMs; burst++ {
+	// The row cap no longer ends generation: moves past it still advance mc.
+	for burst := 0; burst < 400 && t < mouseHorizonMs; burst++ {
 		ang := rng.Float64() * 2 * math.Pi
 		// 150-450px: a move between neighbouring form fields.
 		reach := 150.0 + rng.Float64()*300.0
@@ -105,12 +114,13 @@ func sessionMouseRows(anchorMs int64) []mouseRow {
 			if burst > 0 && i == 0 {
 				continue // the burst starts where the last one stopped; don't repeat the join point
 			}
-			if len(rows) == maxMouseRows {
-				break
-			}
 			events++
+			eventTimes = append(eventTimes, t+tim[i])
+			if len(rows) == maxMouseRows {
+				continue // counted in mc, not recorded
+			}
 			rows = append(rows, mouseRow{
-				idx: len(rows),
+				idx: events - 1, // the global event counter; equals len(rows) below the cap
 				t:   t + tim[i],
 				x:   clampI(int(pts[i][0]+0.5), 0, 1900),
 				y:   clampI(int(pts[i][1]+0.5), 0, 940),
@@ -129,8 +139,8 @@ func sessionMouseRows(anchorMs int64) []mouseRow {
 		// rows per movement, seconds apart, plateauing near 122. An earlier attempt kept the fast phase
 		// running to 2000ms and hit the row cap at every session age, which reproduced the original defect
 		// (a stale tail) at a higher ceiling.
-		last := rows[len(rows)-1].t
-		if last < 1100 && len(rows) < budget {
+		last := eventTimes[len(eventTimes)-1]
+		if last < 1100 && events < budget {
 			t = last + 40 + rng.Intn(90) // opening sweep across the form, ~110-130 rows/s
 		} else {
 			// FIFTH ATTEMPT AT THE LONG-AGE GAP, REVERTED — do not retry this shape either. Spacing the
@@ -150,13 +160,22 @@ func sessionMouseRows(anchorMs int64) []mouseRow {
 			t = last + 900 + rng.Intn(2400) // read, type, then one short corrective movement
 
 		}
-		// Raw movement EVENTS continue during the pause even though the sampler emits no row: mc counts
-		// those, mev does not. That is why mc outruns the row count as a session ages (human capture:
-		// 92/92 at 1.1s, 107/317 at 2.7s, 122/442 at 7.5s).
-		events += int(float64(t-last) * (0.02 + rng.Float64()*0.03))
+		// No events during the pause. mc outruns the row count only because moves past the cap go
+		// unrecorded (and clicks); below the cap the human capture has mc == moves (21/21, 92/92).
+		// Draw anyway so the trajectory stream keeps its previous order.
+		_ = rng.Float64()
 		cur = end
 	}
-	return rows
+	return rows, eventTimes
+}
+
+// mouseEventsUpTo counts the move events that have happened by session age tMax.
+func mouseEventsUpTo(eventTimes []int, tMax int) int {
+	n := 0
+	for n < len(eventTimes) && eventTimes[n] <= tMax {
+		n++
+	}
+	return n
 }
 
 // mouseHorizonMs bounds trajectory generation. Nothing observed runs this long; it exists so a caller

@@ -92,15 +92,11 @@ func TestMouseCountExceedsMevSamples(t *testing.T) {
 			if mc < mevN {
 				t.Errorf("seed %d post %d: mc=%d must be >= mev samples=%d", seed, post, mc, mevN)
 			}
-			// CORRECTED 2026-09-13: the "observed cap of 103" was fitted to sandbox and hyper captures.
-			// A real-human Windows session that CLEARED carries 122 sampled rows
-			// (captures/human_win153_short.json, ssts 7509), so 103 is not a ceiling the script enforces.
-			// The bound kept here is the one that is actually load-bearing: a stream far beyond anything
-			// observed would inflate the payload past what a clearing post sends (real active posts run
-			// 6439-8050 bytes).
-			if mevN > 140 {
-				t.Errorf("seed %d post %d: mev=%d exceeds 140, above every captured session "+
-					"(human capture peaks at 122)", seed, post, mevN)
+			// The collector records at most 100 move rows (TestMoveRowsRespectCollectorCap). The 122
+			// once read off the human capture included click rows.
+			if mevN > maxMouseRows {
+				t.Errorf("seed %d post %d: mev=%d move rows exceeds the collector's %d",
+					seed, post, mevN, maxMouseRows)
 			}
 			if r := float64(mc) / float64(mevN); r < worstRatio {
 				worstRatio = r

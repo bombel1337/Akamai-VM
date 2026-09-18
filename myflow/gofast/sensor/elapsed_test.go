@@ -109,12 +109,13 @@ func TestMouseRelationshipsHoldAcrossTheSession(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			prevMev := ""
 			active := 0
+			activity := &LoginActivity{}
 			for post := 0; post < 6; post++ {
 				sendMs := anchor + int64(post)*tc.gap + 300
 				rng := rand.New(rand.NewSource(anchor + int64(post)*7919))
 				wire := GenerateLoginSensor(fx.Posts[0].CipherSeed, sd.Key, sd, fx.Section0,
 					"https://accounts.zalando.com/authenticate", fx.Endpoint, ua, "pl-PL,pl;q=0.9",
-					sendMs, anchor, post, rng)
+					sendMs, anchor, post, rng, activity)
 				r := DecodeV3(wire)
 				if !r.OK {
 					t.Fatalf("post%d: DecodeV3: %s", post, r.Reason)

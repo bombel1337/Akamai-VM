@@ -33,6 +33,17 @@ type Context struct {
 	// the SAME ones for the rest of the session.
 	Brands     string `json:"b,omitempty"`
 	BrandsFull string `json:"bf,omitempty"`
+	// Activity carries the end of the opening idle phase and the last snapshot
+	// age. Moving the activity origin after it has been emitted would rewrite history.
+	Activity *LoginActivity `json:"activity,omitempty"`
+}
+
+// LoginActivity is the event clock for a synthesized login session. Reuse it
+// across calls to GenerateLoginSensor, or let GenerateSession carry it in Context.
+// Ages are milliseconds relative to AnchorMs, not epoch timestamps.
+type LoginActivity struct {
+	IdleUntilMs   int64 `json:"idleUntilMs"`
+	LastElapsedMs int64 `json:"lastElapsedMs"`
 }
 
 func encodeContext(c Context) string {
@@ -158,6 +169,18 @@ func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, e
 		if sendMs < c.AnchorMs {
 			sendMs = c.AnchorMs
 		}
+		if c.Activity == nil {
+			// An old opening context is still idle, so its next idle snapshot can
+			// establish the origin. After that, the missing boundary cannot be
+			// recovered without changing an already reported event history.
+			if c.Seq >= 2 {
+				return "", "", fmt.Errorf("context lacks login activity timing; start a new session without context")
+			}
+			c.Activity = &LoginActivity{}
+		}
+		if elapsed := sendMs - c.AnchorMs; elapsed < c.Activity.LastElapsedMs {
+			return "", "", fmt.Errorf("sendTimeMs precedes the previous login snapshot")
+		}
 		rng := rand.New(rand.NewSource(c.AnchorMs + int64(c.Seq)*7919)) // per-POST variation, session-reproducible
 		// transpose seed = the per-delivery baked constant (RE_STATE Session 7), extracted once via ExtractSeed
 		// and carried in Context. Fall back to the cipher seed if unset; GOFAST_TSEED force-overrides (for tests).
@@ -174,7 +197,7 @@ func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, e
 				tseed = n
 			}
 		}
-		sd := GenerateLoginSensor(c.Seed, tseed, in.ScriptData, in.Section0, in.PageUrl, in.ScriptUrl, in.UserAgent, in.AcceptLanguage, sendMs, c.AnchorMs, c.Seq, rng)
+		sd := GenerateLoginSensor(c.Seed, tseed, in.ScriptData, in.Section0, in.PageUrl, in.ScriptUrl, in.UserAgent, in.AcceptLanguage, sendMs, c.AnchorMs, c.Seq, rng, c.Activity)
 		// The opening sensor carries a REDUCED sww (`{"s024":-1}`, matching the vendor), so it has no
 		// userAgentData brands for SecChUaHeaders to read — yet the caller must send Sec-CH-UA on that very
 		// first request, and it must not change later in the session. Generate the seq-1 sensor once, purely
@@ -185,7 +208,7 @@ func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, e
 				in.UserAgent, in.AcceptLanguage, sendMs, c.AnchorMs, 1, rand.New(rand.NewSource(c.AnchorMs+7919)))
 			if canon, ok := decodeWithSeed(probe, tseed); ok {
 				c.Brands = brandsHeader(canon, "s047")
-				c.BrandsFull = brandsHeader(canon, "s048")
+				c.BrandsFull = brandsHeader(canon, "s065")
 			}
 		}
 		return sd, encodeContext(c), nil

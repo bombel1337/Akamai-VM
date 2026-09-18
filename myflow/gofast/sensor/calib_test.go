@@ -180,8 +180,15 @@ func TestCalibration(t *testing.T) {
 		if strings.Contains(canon, `"tid":""`) {
 			t.Errorf("post%d tid is empty; the cleared session carries a uuid", post)
 		}
-		if m["kc"] != 0 {
-			t.Errorf("post%d kc=%v, want 0", post, m["kc"])
+		// kc counts THIS post's keystrokes. It was asserted to be 0 on every post, fitted to a fixture
+		// whose session typed nothing; the current script's sessions do report typing (keyboard.go), so
+		// what is checked here is the opening post staying silent and kc agreeing with the rows beside it.
+		kevRowCount := strings.Count(fmt.Sprint(g["kev"]), ";")
+		switch {
+		case post == 0 && m["kc"] != 0:
+			t.Errorf("post0 kc=%v, want 0 — the opening sensor fires before the visitor can type", m["kc"])
+		case int(m["kc"]) != kevRowCount:
+			t.Errorf("post%d kc=%v but kev carries %d rows", post, m["kc"], kevRowCount)
 		}
 		if mevN > 0 {
 			if cadence < 12 || cadence > 32 {

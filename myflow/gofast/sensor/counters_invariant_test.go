@@ -39,14 +39,23 @@ func TestTovlGapConstantAcrossPosts(t *testing.T) {
 			t.Errorf("post%d: tovl %d is BELOW mevl %d — a total smaller than the component it contains",
 				post, tovl, mevl)
 		}
-		if gap == -1 {
-			gap = tovl - mevl
-			continue
+		// RETRACTED 2026-09-18: "tovl-mevl is constant within a session" was fitted to sessions that typed
+		// nothing, where kevl stays 1 and the gap is just dmvl+devl. It is FALSE once the visitor uses the
+		// keyboard, and both references say so — hyper's session that cleared 8 of 8 moves it 44872 ->
+		// 91023, and the real browser capture moves it 175437 -> 11151490.
+		//
+		// What actually holds on every reference post is the SUM: tovl is its components, which is the
+		// relation the edge recomputes (login.go). Assert that instead of the artifact.
+		kevl, err3 := strconv.Atoi(strings.Trim(f["mst.kevl"], `"`))
+		dmvl, err4 := strconv.Atoi(strings.Trim(f["mst.dmvl"], `"`))
+		devl, err5 := strconv.Atoi(strings.Trim(f["mst.devl"], `"`))
+		if err3 != nil || err4 != nil || err5 != nil {
+			t.Fatalf("post%d: could not read kevl/dmvl/devl from the grid", post)
 		}
-		if d := tovl - mevl; d != gap {
-			t.Errorf("post%d: tovl-mevl = %d, but earlier posts held %d — the gap must not move within a session",
-				post, d, gap)
+		if want := (mevl - 32) + (kevl - 1) + dmvl + devl; tovl != want {
+			t.Errorf("post%d: tovl = %d, want (mevl-32)+(kevl-1)+dmvl+devl = %d", post, tovl, want)
 		}
+		gap = tovl - mevl
 	}
-	t.Logf("tovl-mevl held constant at %d across posts 1..5", gap)
+	t.Logf("tovl equals its components on posts 1..5 (last gap %d)", gap)
 }

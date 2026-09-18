@@ -173,7 +173,11 @@ func loginMeta(postIdx, b, f int) string {
 //     rewrite and emit the canonical's baked ordering — which is another delivery's, so pass a real one.
 //   - section0/pageURL/scriptURL/ua: per-session identity. sendMs/anchorMs: timing. postIdx: POST index.
 //   - acceptLanguage: the request's Accept-Language, so the grid's locale (navigator.language/languages) agrees.
-func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0, pageURL, scriptURL, ua, acceptLanguage string, sendMs, anchorMs int64, postIdx int, rng *rand.Rand) string {
+//
+// For a sequence of snapshots, pass the same LoginActivity on every call.
+// Omitting it retains the standalone historical-fixture behavior; GenerateSession
+// always supplies it and persists it in the continuation context.
+func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0, pageURL, scriptURL, ua, acceptLanguage string, sendMs, anchorMs int64, postIdx int, rng *rand.Rand, activity ...*LoginActivity) string {
 	// DEFAULT = fresh SYNTHESIS calibrated to hyper's WORKING sensors. A same-session A/B (sensor/hyper.json vs
 	// our.json, RE_STATE) proved hyper GENERATES fresh, self-consistent, per-post-evolving sensors — its mouse is
 	// synthesized, not real — while replaying a captured session's stale aggregates (frozen dme/doe/fct, mc≠mev, wrong
@@ -321,14 +325,34 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		// IS the session start would otherwise claim a zero-age session.
 		ssts = 5 + rng.Intn(24)
 	}
-	// NO interaction on the first TWO posts. The vendor's post 0 fires within a few ms of page load, and
-	// its first FULL post is still idle — mc=0, mev empty — with real activity only from post 2.
-	//
-	// From post 2 the post reveals the session's ONE mouse trajectory up to its own age (mouse.go). It
-	// replaces a fresh trajectory per post, which showed the server a different history on every request
-	// where the vendor's post3 repeats post2's rows byte-for-byte and extends them.
+	// Keep the two opening snapshots idle, then place activity after the LAST
+	// idle snapshot. Previously the post-number gate hid events scheduled from
+	// ~400ms: post1 could claim mc=0 at 4010ms and post2 reveal those older events.
+	// The offset is fixed after post1; later sends only reveal more of that stream.
+	var timeline *LoginActivity
+	activityOffset := 0
+	// The previous post's snapshot, which bounds this post's KEYBOARD window (keyboard.go): each post
+	// carries only the keystrokes since the last one. Without a timeline the caller has no session state,
+	// so the window opens at 0 and a fixture post reports everything typed so far.
+	prevSnapshotMs := 0
+	if len(activity) > 0 && activity[0] != nil {
+		timeline = activity[0]
+		prevSnapshotMs = int(timeline.LastElapsedMs)
+		if postIdx < 2 {
+			timeline.IdleUntilMs = int64(ssts)
+		}
+		timeline.LastElapsedMs = int64(ssts)
+		activityOffset = int(timeline.IdleUntilMs)
+	}
+	moveEvents := 0
 	if postIdx >= 2 {
-		rows = mouseRowsUpTo(sessionMouseRows(anchorMs), ssts)
+		var eventTimes []int
+		rows, eventTimes = sessionMouseStream(anchorMs)
+		for i := range rows {
+			rows[i].t += activityOffset
+		}
+		rows = mouseRowsUpTo(rows, ssts)
+		moveEvents = mouseEventsUpTo(eventTimes, ssts-activityOffset)
 		mev = formatMev(rows)
 	}
 
@@ -345,11 +369,11 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// mcinvariant_test guards (mc >= sample count), and elapsed_test asserted the equality outright —
 	// both fitted to the same sandbox sessions.
 	//
-	// mouse.go accumulates the raw events on each row as it builds the trajectory, so take the count from
-	// the last revealed row rather than re-deriving it here.
+	// 2026-09-16: the divergence is the collector's 100-move cap, not sampling (mouse.go maxMouseRows).
+	// mc counts every move event that has happened, recorded or not.
 	mc := len(rows)
-	if n := len(rows); n > 0 && rows[n-1].ev > mc {
-		mc = rows[n-1].ev
+	if moveEvents > mc {
+		mc = moveEvents
 	}
 
 	// movement accumulators. These are CUMULATIVE SESSION totals, not per-post quantities: the cleared
@@ -506,24 +530,26 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		g = replaceBetween(g, `"ffs":"`, `"`, "")
 		g = replaceBetween(g, `"inf":"`, `"`, "")
 	}
-	// vev: empty until post 2, then one entry held constant for the rest of the session
-	// (vendor: "", "3,2187;", "3,2187;", "3,2187;").
-	if postIdx >= 2 {
-		g = replaceBetween(g, `"vev":"`, `"`, fmt.Sprintf("3,%d;", sc.VevMs))
+	// Visibility uses the same activity origin. Do not announce it before its
+	// scheduled time or backdate it into a snapshot that reported no such event.
+	vevMs := activityOffset + sc.VevMs
+	if postIdx >= 2 && (timeline == nil || vevMs <= ssts) {
+		g = replaceBetween(g, `"vev":"`, `"`, fmt.Sprintf("3,%d;", vevMs))
 	} else {
 		g = replaceBetween(g, `"vev":"`, `"`, "")
 	}
 
-	// TYPING. From the submit post onward the visitor has filled the form, so the sensor carries the
-	// keyboard block. gofast previously emitted kc=0, kev/if empty and tcd {} on every post — a login
-	// submitted without a single keystroke. Modelled on the vendor's cleared session (synthKeyboard).
+	// TYPING. The visitor types into the form from post 1 on, and each post reports only what was typed since the
+	// last one (keyboard.go). te/pte/if/tcd stay empty: that is what hyper carries alongside its
+	// keystrokes on the session that cleared 8 of 8, and the one capture that fills them is its SUBMIT
+	// post, which this three-post flow does not reach.
 	kc, kevl, te := 0, 1, 0
-	if emitSynthKeyboard && postIdx >= 2 {
-		kb := synthKeyboard(rng, layoutW, 3800+rng.Intn(600), sc.FieldHash)
-		g = replaceBetween(g, `"kev":"`, `"`, kb.Kev)
-		g = replaceBetween(g, `"if":"`, `"`, kb.If)
-		g = replaceBetween(g, `"tcd":`, `,"`, kb.Tcd)
-		kc, kevl, te = kb.Kc, kb.Kevl, kb.Te
+	if postIdx >= 1 {
+		typed := keyRowsBetween(sessionKeyRows(anchorMs, sc.KeyStartMs, sc.KeyChars), prevSnapshotMs, ssts)
+		if len(typed) > 0 {
+			g = replaceBetween(g, `"kev":"`, `"`, formatKev(typed, layoutW))
+			kc, kevl = len(typed), kevlOf(typed, layoutW)
+		}
 	}
 	g = SetGridField(g, "kc", strconv.Itoa(kc))
 	g = SetGridField(g, "kevl", strconv.Itoa(kevl))
@@ -531,7 +557,7 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	g = SetGridField(g, "pte", strconv.Itoa(te))
 	g = SetGridField(g, "dme", strconv.Quote(fmt.Sprintf("0,%d,-1,-1,-1,-1,-1,-1,-1,-1,-1;", dmvl)))
 	g = SetGridField(g, "doe", strconv.Quote(fmt.Sprintf("0,%d,-1,-1,-1;", devl)))
-	ajrVal := synthAjr(rng, postIdx, rows) // captured: dvc's phase-2 hash (w5) is this exact ajr string
+	ajrVal := synthAjr(rng, postIdx, rows, sd.Ajr) // dvc hashes this exact ajr string below
 	g = SetGridField(g, "ajr", strconv.Quote(ajrVal))
 	// ajt = "<a>,<postIdx>". Vendor's cleared session: 0,0 | 10,1 | 11,2 | 1,3 | 1,4. Second field is the
 	// post index; the first is 0 on the idle first post, ~10-11 on the next two, then 1. The old
@@ -1011,7 +1037,10 @@ func synthMevCal(rng *rand.Rand, M, endT int) (mev string, lastT int) {
 // the uniform row pick, and the server recomputes the digest from parts 2 and 3, which we send it.
 //
 // GOFAST_AJR=numeric restores the legacy pair form for a delivery still using it.
-func ajrHead(rng *rand.Rand, postIdx int, tail []int) string {
+func ajrHead(rng *rand.Rand, postIdx int, tail []int, encoding ...*AjrEncoding) string {
+	if len(encoding) > 0 && encoding[0] != nil {
+		return encoding[0].head(tail)
+	}
 	if os.Getenv("GOFAST_AJR") == "numeric" {
 		// K is the ajax-request count of the login flow, and it is CONSTANT at 3 on deliveries using this
 		// form. V sits in a bounded band — idle ~4-8M, active ~2.5-11B — and does not compound.
@@ -1055,7 +1084,7 @@ func ztRange(rng *rand.Rand, lo, hi int) int { return lo + rng.Intn(hi-lo+1) }
 //
 // HONEST SCOPE: the SHAPE and the internal V/2, V/K and N-repeat relations are read directly off three
 // samples and are solid; what V actually measures is unknown, so its magnitude is modelled, not derived.
-func synthAjr(rng *rand.Rand, postIdx int, rows []mouseRow) string {
+func synthAjr(rng *rand.Rand, postIdx int, rows []mouseRow, encoding ...*AjrEncoding) string {
 	// Decomposed from the vendor session that CLEARED:
 	//
 	//	post V              K  N    tail
@@ -1089,12 +1118,12 @@ func synthAjr(rng *rand.Rand, postIdx int, rows []mouseRow) string {
 	// 3,1,50,132,224 (canon_post0), 1,1,28,131,147 and 1,1,23,233,300 (res_good0/1), 2,1,43,236,152 and
 	// 3,1,46,279,277 (session_full): 6 of 6. The previous ranges here were narrower than the script's on
 	// three of the four columns, so they could not produce some of the rows the vendor really sends.
-	if postIdx <= 1 || len(rows) == 0 {
+	if len(rows) == 0 {
 		tail := []int{
 			ztRange(rng, 1, 5), 1, ztRange(rng, 20, 70),
 			ztRange(rng, 100, 300), ztRange(rng, 100, 300),
 		}
-		return ajrHead(rng, postIdx, tail) + fmt.Sprintf("|-1|%d,%d,%d,%d,%d",
+		return ajrHead(rng, postIdx, tail, encoding...) + fmt.Sprintf("|-1|%d,%d,%d,%d,%d",
 			tail[0], tail[1], tail[2], tail[3], tail[4])
 	}
 	// active: `N|<row N of this request's mev>`, verbatim.
@@ -1112,7 +1141,7 @@ func synthAjr(rng *rand.Rand, postIdx int, rows []mouseRow) string {
 	// that empty final element, so the index space is exactly the rows we emit.
 	r := rows[rng.Intn(len(rows))]
 	tail := []int{r.idx, 1, r.t, r.x, r.y}
-	return ajrHead(rng, postIdx, tail) + fmt.Sprintf("|%d|%s", r.idx, r.String())
+	return ajrHead(rng, postIdx, tail, encoding...) + fmt.Sprintf("|%d|%s", r.idx, r.String())
 }
 
 // dvcAlphabet is the VM's device-token alphabet (decompiled from the login VM's _Xv function).
@@ -1202,6 +1231,10 @@ type sessionConstants struct {
 	WslTotal  int
 	FieldHash string
 	VevMs     int
+	// KeyStartMs is when the visitor starts filling the form, and KeyChars how much they type across the
+	// session (an address plus a password). Both are session-scoped so every post windows ONE timeline.
+	KeyStartMs int
+	KeyChars   int
 	// MetaB / MetaF are the two session-constant meta fields (observed 6/211 and 5/164).
 	MetaB int
 	MetaF int
@@ -1232,6 +1265,10 @@ func drawSessionConstants(sessRng *rand.Rand) sessionConstants {
 		WslTotal:  wslTotal,
 		FieldHash: sessionFieldHash(sessRng),
 		VevMs:     1800 + sessRng.Intn(900),
+		// Typing begins once the page is usable — the references' first keystroke lands 0.6-1.3 s in —
+		// and an address plus a password is roughly 20-32 characters.
+		KeyStartMs: 600 + sessRng.Intn(700),
+		KeyChars:   20 + sessRng.Intn(13),
 		MetaB:     4 + sessRng.Intn(4),
 		MetaF:     150 + sessRng.Intn(90),
 	}
@@ -1265,65 +1302,6 @@ func sessionFieldHash(sessRng *rand.Rand) string {
 	return string(b)
 }
 
-// keyboardBlock is the typing evidence a login sensor carries once the visitor has filled the form.
-type keyboardBlock struct {
-	Kev  string // key-event stream
-	If   string // input-field summary
-	Tcd  string // per-field counters
-	Kc   int    // total key EVENTS (3 per character)
-	Kevl int    // keyboard time accumulator
-	Te   int    // text-event count
-}
-
-// synthKeyboard models the vendor's typing block, decoded from the session that cleared:
-//
-//	kc   = 63                                     (21 characters x 3 events each)
-//	kev  = "0,1,4049,-2,0,0,864;1,3,4050,…"       idx,type,t,-2,0,0,<layoutW> with type cycling 1,3,2
-//	if   = "864,username,21,3,18,0,11997,1;"      layoutW, field name, chars typed, …, time, 1
-//	tcd  = {"<h>_k":[21,0,0],"<h>_i":[21,0,0],"<h>_c":[1,0,0]}
-//	te   = pte = 43
-//
-// gofast emitted NONE of this: every sensor claimed the login form was submitted with no keystrokes,
-// which is not a thing a human session can look like. 864 is a page-layout width, not a device value —
-// it appears identically in our own captured canonical's ffs — so it carries over unchanged.
-//
-// HONEST SCOPE: one cleared session. The stream's SHAPE and the kc = 3 x chars and tcd = [chars,chars,1]
-// relations are read straight off it; the exact meaning of the fixed 3/18/0/1 columns in `if` is not
-// established, so they are reproduced as observed rather than derived.
-func synthKeyboard(rng *rand.Rand, layoutW, startT int, fieldHash string) keyboardBlock {
-	chars := 18 + rng.Intn(8) // cleared session typed 21
-	var b strings.Builder
-	t := startT
-	for i := 0; i < chars; i++ {
-		// keydown, keypress, keyup — the 1,3,2 cycle the vendor emits per character. The index column is
-		// filled in by the renumbering pass below, so a placeholder is fine here.
-		for _, typ := range []int{1, 3, 2} {
-			fmt.Fprintf(&b, "0,%d,%d,-2,0,0,%d;", typ, t, layoutW)
-			t += rng.Intn(3)
-		}
-		t += 90 + rng.Intn(180) // inter-keystroke gap
-	}
-	// renumber sequentially: the index column counts EVENTS, not characters
-	entries := strings.Split(strings.TrimSuffix(b.String(), ";"), ";")
-	for i, e := range entries {
-		f := strings.Split(e, ",")
-		if len(f) > 0 {
-			f[0] = strconv.Itoa(i)
-			entries[i] = strings.Join(f, ",")
-		}
-	}
-	kev := strings.Join(entries, ";") + ";"
-
-	return keyboardBlock{
-		Kev:  kev,
-		If:   fmt.Sprintf("%d,username,%d,3,18,0,%d,1;", layoutW, chars, t+2000+rng.Intn(4000)),
-		Tcd:  fmt.Sprintf(`{"%s_k":[%d,0,0],"%s_i":[%d,0,0],"%s_c":[1,0,0]}`, fieldHash, chars, fieldHash, chars, fieldHash),
-		Kc:   chars * 3,
-		Kevl: chars * (24000 + rng.Intn(6000)), // cleared: 572463 for 21 chars ~= 27k each
-		Te:   chars*2 + rng.Intn(4),            // cleared: te = pte = 43 for 21 chars
-	}
-}
-
 // fieldValue reads a top-level string field's current value out of the grid text.
 func fieldValue(g, name string) (string, bool) {
 	key := `"` + name + `":"`
@@ -1346,17 +1324,6 @@ func fieldValue(g, name string) (string, bool) {
 // fixture (sensor/vendor/), where post 0 has 39 keys and every later post has exactly the 55 our
 // canonical carries. gofast emitted all 55 on every post, so its opening sensor claimed measurements
 // the script could not yet have taken.
-// emitSynthKeyboard controls whether the submit post carries a synthesized keyboard block.
-//
-// Measured OFF against the reference: in a live session where the browser really did type an address into
-// the form, the vendor's script still posted `kev:""`, `if:""`, `tcd:{}`, `te:0`, `pte:0`, `kc:0` on every
-// post — and that session cleared on post 2. We were emitting 1189 bytes of keystrokes, the largest single
-// discrepancy on the post where the clear happens. Matching the thing that clears beats reasoning about
-// what a "realistic" login ought to contain.
-//
-// Flip to true to restore synthKeyboard if a flow is found whose real script does populate the block.
-const emitSynthKeyboard = false
-
 var firstPostOmits = []string{
 	"dsi", "wsl", "hls", "s017", "s148", "s151", "s153",
 	"s003", "s002", "s150", "s157", "s158", "s127", "s162", "s163", "s173",
