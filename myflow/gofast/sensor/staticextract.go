@@ -56,8 +56,9 @@ func ExtractStatic(script string) ExtractedScriptData {
 		return res
 	}
 
-	// The three stages below are independent pure functions of the same script — the section0 table crack,
-	// the numeric-table decode, and the check solve share no state and none reads the others' output — so
+	// The four stages below are independent pure functions of the same script — the section0 table crack,
+	// the numeric-table decode, the check solve and the ajr format read share no state and none reads the
+	// others' output — so
 	// they RUN CONCURRENTLY and the cold-start cost becomes the slowest of them rather than their sum.
 	//
 	// Worth doing because this is a request path with a ~2s budget, and the stages are individually
@@ -72,11 +73,14 @@ func ExtractStatic(script string) ExtractedScriptData {
 		valsOK  bool
 		solve   *pipeline.CheckSolve
 		solveEr error
+		ajr     pipeline.AjrFormat
+		ajrEr   error
 	)
-	wg.Add(3)
+	wg.Add(4)
 	go func() { defer wg.Done(); ver, verOK = pipeline.ExtractSection0Static(script) }()
 	go func() { defer wg.Done(); vals, valsOK = pipeline.AllNumberConstants(script) }()
 	go func() { defer wg.Done(); solve, solveEr = pipeline.SolveChecks(script) }()
+	go func() { defer wg.Done(); ajr, ajrEr = pipeline.PredictAjrFormat(script) }()
 	wg.Wait()
 
 	if verOK {
@@ -113,6 +117,19 @@ func ExtractStatic(script string) ExtractedScriptData {
 		// Ambiguity here is not something to guess through: the wrong seed makes the grid unparseable.
 		res.Notes = append(res.Notes,
 			fmt.Sprintf("static: transpose seed ambiguous, %d candidates in the seed band: %v", len(cands), cands))
+	}
+
+	// The ajr head format is read off the head builder (pipeline/ajrformat.go). It is not one of the four
+	// constants MissingConstants reports: only the login flow needs it, and serve checks it there.
+	if ajrEr != nil {
+		res.Notes = append(res.Notes, "static: ajr format not recovered: "+ajrEr.Error())
+	} else if enc := (AjrEncoding{Kind: ajr.Kind, Rotate: ajr.Rotate}); enc.Valid() == nil {
+		res.Data.Ajr = &enc
+		if ajr.StartFromGetter {
+			res.Notes = append(res.Notes, "static: ajr rotation start is a getter call, read as 0")
+		}
+	} else {
+		res.Notes = append(res.Notes, "static: ajr format rejected: "+enc.Valid().Error())
 	}
 
 	// din and dvc are two traces of ONE run of the delivery's integrity checks (cont.128), so the checks
@@ -198,6 +215,10 @@ func (e ExtractedScriptData) Merge(other ScriptData) ExtractedScriptData {
 	}
 	if !e.Confidence.Dvc && other.Dvc != "" && validDvcPerm(other.Dvc) == nil {
 		e.Data.Dvc, e.Confidence.Dvc = other.Dvc, true
+	}
+	if e.Data.Ajr == nil && other.Ajr != nil && other.Ajr.Valid() == nil {
+		a := *other.Ajr
+		e.Data.Ajr = &a
 	}
 	return e
 }

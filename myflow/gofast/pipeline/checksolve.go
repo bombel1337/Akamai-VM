@@ -229,6 +229,8 @@ type CheckSolve struct {
 	// (aqalign.go). Set only on a probe copy after the shipped table landed nowhere, so it can never change
 	// a delivery that resolves today.
 	aqCorroborated bool
+	// forwardAq reads the Aq table with the forward parser (aqforward.go) instead of the backward scan.
+	forwardAq bool
 }
 
 // ProgramTables is one VM program's Aq keys (in push order) and Ht candidates (in VM order).
@@ -300,6 +302,47 @@ func findAccumulatorInit(src, acc string) (init float64, off int, assumed bool, 
 		ErrNoAccumulatorDecl, acc, describeOccurrences(src, acc, 3))
 }
 
+// minChecksForTableInit gates the table-read init on the check shape it has been verified on.
+//
+// Measured 2026-09-16: live delivery u8lZT1bL… (`var rwI = Xr[1]`, 11 checks) resolves to exactly the din
+// the wred sandbox solved in a real browser. captures/vendor_f3_dump (`var GIM = B2[1]`, 10 checks)
+// lands confidently on the WRONG Aq key with the same init; that is the ten-check class whose check SET
+// is incomplete (RE_STATE cont.39), not an init problem. So the ten- and nine-check shapes stay refused.
+const minChecksForTableInit = 11
+
+// countRealChecks counts checks the solve uses (it skips the nested try/if artifact the same way).
+func countRealChecks(checks []IntegrityCheck) int {
+	n := 0
+	for _, c := range checks {
+		if c.ElseArm != nil || c.CatchArm != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// tableInit reads an accumulator declared as `var ACC = Tbl[N];` from the decoded number table Tbl.
+// Every table carrying that name must agree on the entry, as for check operands.
+func tableInit(src, acc string, tables []namedNumberTable) (float64, bool) {
+	m := regexp.MustCompile(`var\s+` + regexp.QuoteMeta(acc) + `\s*=\s*([A-Za-z_$][\w$]*)\[(\d+)\]\s*;`).FindStringSubmatch(src)
+	if m == nil {
+		return 0, false
+	}
+	idx, _ := strconv.Atoi(m[2])
+	var value float64
+	have := false
+	for _, table := range tables {
+		if table.name != m[1] || idx >= len(table.values) || math.IsNaN(table.values[idx]) {
+			continue
+		}
+		if have && value != table.values[idx] {
+			return 0, false
+		}
+		value, have = table.values[idx], true
+	}
+	return value, have
+}
+
 // defaultAccInit is the accumulator's starting value on every delivery that states it literally
 // (RE_STATE cont.122-125). Used only when a delivery computes its initialiser, and always verified
 // downstream by the Aq landing.
@@ -347,10 +390,20 @@ func SolveChecks(raw string) (*CheckSolve, error) {
 	if derr != nil {
 		return nil, derr
 	}
+	// `var ACC = Tbl[N];` is still a STATED init when Tbl is a decoded number table: the value is read
+	// from the script, not derived from the Aq keys. Resolved exactly like a check's table operand, and
+	// only trusted on the full check shape (see minChecksForTableInit) — applied after extraction below.
+	tableInitValue, tableInitOK := 0.0, false
+	if initAssumed {
+		tableInitValue, tableInitOK = tableInit(src, acc, namedTables)
+	}
 
 	checks, err := ExtractIntegrityChecks(src, acc)
 	if err != nil {
 		return nil, err
+	}
+	if tableInitOK && countRealChecks(checks) >= minChecksForTableInit {
+		init, initAssumed = tableInitValue, false
 	}
 
 	// Candidate divisors for a division check whose arms are both call results. Such a check cannot be
@@ -498,24 +551,43 @@ func (s *CheckSolve) ProgramTables() []ProgramTables {
 		if len(hits) == 0 {
 			continue
 		}
-		// Aq in push order, mixed encodings handled (cont.123).
-		aq := ExtractAqTable(code, hits[0].Op)
+		// Aq in push order, offered as CANDIDATE readings rather than one answer.
+		//
+		// The forward reader (aqforward.go, 2026-09-17) parses the run as contiguous entries, so it cannot
+		// drop the first key and append a junk one — the shift that made vendor_f3_dump select Ht[3] where
+		// its truth is Ht[2]. It is tried FIRST because where both readings land, it is the one that lands
+		// correctly. But it is not universally better: on probe8b it finds no run at all while the backward
+		// scan resolves that delivery, so replacing the scan outright trades one delivery for another.
+		//
+		// Both are therefore offered, and the Aq LANDING decides — the same self-verifying mechanism the
+		// check arms already use. Din/Dvc walk these in order and keep the first that lands.
+		var candidates [][]float64
+		if fwd := extractAqTableForward(code, hits[0].Op, len(hits)); fwd != nil {
+			candidates = append(candidates, fwd)
+		}
+		if back := ExtractAqTable(code, hits[0].Op); back != nil && !sameFloats(candidates, back) {
+			candidates = append(candidates, back)
+		}
 		if s.aqCorroborated {
-			if alt := extractAqTableCorroborated(code, hits[0].Op); alt != nil {
-				aq = alt
+			// The corroborated alignment is a LAST resort (cont.42c), so it goes after the others.
+			if alt := extractAqTableCorroborated(code, hits[0].Op); alt != nil && !sameFloats(candidates, alt) {
+				candidates = append(candidates, alt)
 			}
 		}
-		pt := ProgramTables{Aq: aq}
-		// Ht in the VM's order (the outer MKARRAY reverses, hence both loops run backwards).
+		// Ht in the VM's order (the outer MKARRAY reverses, hence both loops run backwards). The same
+		// candidate list serves every Aq reading: only the keys are in question, never the permutations.
+		var cands [][]int
 		for i := len(hits) - 1; i >= 0; i-- {
 			pv := hits[i].Vals
 			r := make([]int, len(pv))
 			for j, v := range pv {
 				r[len(pv)-1-j] = v
 			}
-			pt.Cands = append(pt.Cands, r)
+			cands = append(cands, r)
 		}
-		out = append(out, pt)
+		for _, aq := range candidates {
+			out = append(out, ProgramTables{Aq: aq, Cands: cands})
+		}
 	}
 	return out
 }

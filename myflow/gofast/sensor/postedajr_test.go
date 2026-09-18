@@ -3,6 +3,7 @@ package sensor
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -61,6 +62,11 @@ func TestPostedAjrCommitsToItsTail(t *testing.T) {
 			continue
 		}
 		ajr := strings.Trim(v, `"`)
+		// The head's encoding is per delivery (ajr_encoding.go); a rotate-tail delivery has no digest.
+		if rot := rotateTailMatch(ajr); rot >= 0 {
+			t.Logf("%s: ajr OK (rotate-tail %d)  %s", filepath.Base(paths[i]), rot, ajr)
+			continue
+		}
 		emitted, recomputed, shaped := ajrRecompute(ajr)
 		if !shaped {
 			t.Errorf("%s: ajr is not in <b64 digest>|N|tail shape: %q", filepath.Base(paths[i]), ajr)
@@ -73,6 +79,31 @@ func TestPostedAjrCommitsToItsTail(t *testing.T) {
 		}
 		t.Logf("%s: ajr OK  %s", filepath.Base(paths[i]), ajr)
 	}
+}
+
+// rotateTailMatch returns the rotation whose rotate-tail head matches ajr, or -1.
+func rotateTailMatch(ajr string) int {
+	parts := strings.Split(ajr, "|")
+	if len(parts) != 3 {
+		return -1
+	}
+	var tail []int
+	for _, c := range strings.Split(parts[2], ",") {
+		n, err := strconv.Atoi(c)
+		if err != nil {
+			return -1
+		}
+		tail = append(tail, n)
+	}
+	if len(tail) != 5 {
+		return -1
+	}
+	for rot := 0; rot < 5; rot++ {
+		if (AjrEncoding{Kind: "rotate-tail", Rotate: rot}).head(tail) == parts[0] {
+			return rot
+		}
+	}
+	return -1
 }
 
 // sameDeliveryGroup keeps the largest set of payloads sharing one section0 (wire field 5), with their

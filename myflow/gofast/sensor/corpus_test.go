@@ -44,6 +44,26 @@ type corpusCapture struct {
 	TransposeSeed int    `json:"transposeSeed"`
 	Din           []int  `json:"din"`
 	Dvc           string `json:"dvc"`
+	// ajr truth: stated, or read off payloads akamai's own script built (vendor / sandbox payloads).
+	Ajr      *AjrEncoding `json:"ajr"`
+	Vendor   []string     `json:"vendor"`
+	Payloads []string     `json:"payloads"`
+}
+
+// ajrTruth is the capture's ajr format, or nil when it records none.
+func (c corpusCapture) ajrTruth() *AjrEncoding {
+	if c.Ajr != nil {
+		return c.Ajr
+	}
+	for _, list := range [][]string{c.Vendor, c.Payloads} {
+		if len(list) == 0 || c.TransposeSeed == 0 || c.Section0 == "" {
+			continue
+		}
+		if enc, err := AjrEncodingFromPayloads(list, c.TransposeSeed, c.Section0); err == nil {
+			return enc
+		}
+	}
+	return nil
 }
 
 // findCorpus discovers capture files without a hardcoded list, so new deliveries are covered by dropping
@@ -51,7 +71,8 @@ type corpusCapture struct {
 func findCorpus(t *testing.T) []string {
 	t.Helper()
 	var out []string
-	for _, pat := range []string{"../*.json", "../captures/*.json"} {
+	// captures/sandbox/ is what /sensor-sandbox harvests: every solve is a static-extraction case.
+	for _, pat := range []string{"../*.json", "../captures/*.json", "../captures/sandbox/*.json"} {
 		hits, err := filepath.Glob(pat)
 		if err != nil {
 			continue
@@ -105,8 +126,8 @@ func TestCorpusNeverWrong(t *testing.T) {
 	}
 
 	type row struct {
-		name               string
-		ver, key, din, dvc verdict
+		name                    string
+		ver, key, din, dvc, ajr verdict
 		took               time.Duration
 		notes              []string
 	}
@@ -159,7 +180,17 @@ func TestCorpusNeverWrong(t *testing.T) {
 		default:
 			r.din = vWrong
 		}
-		for _, v := range []verdict{r.ver, r.key, r.din, r.dvc} {
+		switch want := c.ajrTruth(); {
+		case got.Data.Ajr == nil:
+			r.ajr = vRefused
+		case want == nil:
+			r.ajr = vUnknown
+		case *got.Data.Ajr == *want:
+			r.ajr = vOK
+		default:
+			r.ajr = vWrong
+		}
+		for _, v := range []verdict{r.ver, r.key, r.din, r.dvc, r.ajr} {
 			if v == vWrong {
 				wrong++
 			}
@@ -167,11 +198,11 @@ func TestCorpusNeverWrong(t *testing.T) {
 		rows = append(rows, r)
 	}
 
-	t.Logf("%-26s %-9s %-9s %-9s %-9s %s", "DELIVERY", "ver", "key", "din", "dvc", "time")
+	t.Logf("%-26s %-9s %-9s %-9s %-9s %-9s %s", "DELIVERY", "ver", "key", "din", "dvc", "ajr", "time")
 	okAll := 0
 	for _, r := range rows {
-		t.Logf("%-26s %-9s %-9s %-9s %-9s %v",
-			r.name, r.ver, r.key, r.din, r.dvc, r.took.Round(time.Millisecond))
+		t.Logf("%-26s %-9s %-9s %-9s %-9s %-9s %v",
+			r.name, r.ver, r.key, r.din, r.dvc, r.ajr, r.took.Round(time.Millisecond))
 		if r.ver == vOK && r.key == vOK && r.din == vOK && r.dvc == vOK {
 			okAll++
 		}

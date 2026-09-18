@@ -1,6 +1,9 @@
 package pipeline
 
-import "math"
+import (
+	"fmt"
+	"math"
+)
 
 // din.go predicts a delivery's `din` field order from the script source alone — no browser, no JS
 // executed (RE_STATE cont.122-125, verified on 7 captures across 4 deliveries).
@@ -38,18 +41,40 @@ func PredictDin(raw string) ([]int, int, float64, error) {
 // SOLVED from the Aq keys first (DeriveInits) instead of being assumed. Every derived value already
 // reproduces a key exactly, so this widens what can be resolved without weakening what a resolution means.
 func (s *CheckSolve) Din() ([]int, int, float64, error) {
-	// A derived init cannot be trusted to VERIFY itself: the Aq landing is the only check, and on the one
-	// corpus delivery where a derived init landed it landed on the wrong key (ErrInitNotReadable).
-	if s.InitLiteralAbsent {
-		return nil, -1, 0, ErrInitNotReadable
-	}
+	// A DERIVED init is verified only by the Aq landing, so it is accepted only when that landing is
+	// UNANIMOUS: every starting value DeriveInits offers that lands must select the same din.
+	//
+	// ErrInitNotReadable used to refuse this class outright, on the evidence that a derived init had once
+	// produced a confidently wrong din (vendor_f3_dump: computed Aq[1], truth Aq[2]). That was the
+	// BACKWARD Aq reader dropping the first key and shifting every index by one, not the derivation:
+	// with the forward reading offered (checksolve.go) the same delivery derives its true din. The
+	// unanimity rule keeps the protection the old guard was reaching for — a coincidental landing that
+	// disagrees with another derivation is refused rather than shipped.
 	if s.InitAssumed {
+		var (
+			din   []int
+			idx   int
+			z6d   float64
+			found bool
+		)
 		for _, init := range s.DeriveInits(64) {
 			probe := *s
-			probe.Init, probe.InitAssumed = init, false
-			if din, idx, z6d, err := probe.Din(); err == nil {
-				return din, idx, z6d, nil
+			probe.Init, probe.InitAssumed, probe.InitLiteralAbsent = init, false, false
+			got, gotIdx, gotZ, err := probe.Din()
+			if err != nil {
+				continue
 			}
+			if found && gotIdx != idx {
+				return nil, -1, 0, fmt.Errorf("%w: derived initialisers disagree (Ht %d and %d)",
+					ErrInitNotReadable, idx, gotIdx)
+			}
+			din, idx, z6d, found = got, gotIdx, gotZ, true
+		}
+		if found {
+			return din, idx, z6d, nil
+		}
+		if s.InitLiteralAbsent {
+			return nil, -1, 0, ErrInitNotReadable
 		}
 	}
 	perms := permutations(s.nestedIndices())

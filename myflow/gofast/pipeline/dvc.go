@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -71,20 +72,31 @@ func PredictDvc(raw string) (string, []string, error) {
 // nested-permutation × divisor-candidate search, which is the bulk of a delivery's extraction time, and
 // on a delivery that fits the rule none of it is needed.
 func (s *CheckSolve) Dvc() (string, []string, error) {
-	// Same as Din: a computed initialiser is solved from the Aq keys, not assumed. The init that yields
-	// din is the one that yields dvc — they are two traces of one run — so this keeps them consistent.
-	// Same guard as Din: dvc is the letter trace of the same run, so an init that cannot be verified
-	// produces an unverifiable dvc too. Guarding only Din would leave this path shipping one.
-	if s.InitLiteralAbsent {
-		return "", nil, ErrInitNotReadable
-	}
+	// Same as Din: a computed initialiser is solved from the Aq keys, not assumed, and accepted only when
+	// every derivation that resolves AGREES. dvc is the letter trace of the same run, so an init that
+	// cannot be verified produces an unverifiable dvc too — the unanimity has to hold on both.
 	if s.InitAssumed {
+		token := ""
+		var cands []string
+		found := false
 		for _, init := range s.DeriveInits(64) {
 			probe := *s
-			probe.Init, probe.InitAssumed = init, false
-			if tok, cands, err := probe.Dvc(); err == nil {
-				return tok, cands, nil
+			probe.Init, probe.InitAssumed, probe.InitLiteralAbsent = init, false, false
+			got, gotCands, err := probe.Dvc()
+			if err != nil {
+				continue
 			}
+			if found && got != token {
+				return "", nil, fmt.Errorf("%w: derived initialisers disagree (%q and %q)",
+					ErrInitNotReadable, token, got)
+			}
+			token, cands, found = got, gotCands, true
+		}
+		if found {
+			return token, cands, nil
+		}
+		if s.InitLiteralAbsent {
+			return "", nil, ErrInitNotReadable
 		}
 	}
 	if seq, ok := s.forcedOrder(); ok {
