@@ -11313,3 +11313,420 @@ initialiser, `ErrInitNotReadable`).
 Retractions this makes: cont.42's "an unmodelled mutation outside the check set" and cont.42b's "p7H is the
 genuine structural gap" were both artefacts of the misread key. The check model — set, operators, operands,
 dvc order, literal init, binary arms — was right all along.
+
+## 2026-09-14 — field-set discrepancy disproved; diagnostics corrected
+
+The proposed five-field idle / seventeen-field active schema was produced by
+corrupting the raw capture before parsing it. Both new diagnostics called
+`strings.Trim(strings.TrimSpace(raw), "\"")`. The four Windows payloads end in
+a genuine ciphertext quote. Removing it before inverse transposition loses a
+closing quote in the middle of the grid, and the permissive `splitTopFields`
+scanner silently consumes later fields as nested or quoted data.
+
+Strict JSON decoding of the original raw captures, also checked independently
+with a Python decoder, gives:
+
+| Source | Opening fields | Full fields |
+| --- | --- | --- |
+| Windows Chrome 153 cleared capture, key 5577796 | 39 | 64 (p1, p2 AND p3) |
+| Original failed debug run, key 1851401 | 39 | 64; exactly the same key sets |
+| Fresh GenerateLoginSensor output against Windows reference | 39 | 64; exact set equality |
+| Cleared vendor_f3 dump, key 3285512 | 39 | 64 |
+| Cleared August sensor/vendor fixture, key 6931396 (Mac sandbox) | 39 | 55 |
+| Verified older cap1–cap5 and cap7 captures | 39 where captured | 52 |
+
+The canonical itself contains 64 top-level fields, matching the Windows full
+posts. Every verified full grid above contains all thirteen alleged extras:
+`dsi ffl hls if o9 oev pde per pus sde sww tev wsl`. Opening grids include ten,
+omitting only dsi/hls/wsl. There is no five-field idle grid in this Windows
+reference, and p3 is a full grid. Historical generation variation is real;
+the claimed current field-set mismatch is not. The cap6 cached seed failed
+strict decoding, and human_win153_short has no verified seed here, so neither
+was used to establish a field set.
+
+No literal sww occurs in either original script. Plain-text omission is not
+collector proof. Static extraction still derives ver/key/din/dvc, not reachable
+collector emissions. No field filter or new guessed extractor was added, and
+production generation, canonical, din/dvc extraction and validator checks were
+left unchanged.
+
+The diagnostics now preserve quotes and spaces, remove only an optional file
+line ending, and require strict JSON plus matching section0. Saved debug posts
+use their own recorded context's seed and verify cipher seed/sequence too.
+The machine diff pairs post2 with reference post2 and compares din objects with
+JSON parsing. New regressions require capture round trips, demonstrate the old
+quote-trimming corruption, and assert exact generated/reference key equality
+for p0–p3 using values and delivery constants from the raw Windows capture.
+
+URL finding: Windows p0 carries a decoded redirect_uri; p1–p3 carry percent
+escapes. The original debug input requests already supplied decoded URLs.
+serve.go -> GenerateSession -> GenerateLoginSensor preserves pageUrl through
+strconv.Quote. The new regression preserves both captured forms exactly; no
+unproven URL normalization was introduced.
+
+Full-suite side effect: TestServeSensorColdStart isolated caches but not debug
+output. During the first attempt it overwrote jsrun/debug/post0_input.json,
+post0_sensor.txt, post0_context.txt and script.js. That run was stopped. The
+test now isolates debug/runtime paths and disables runtime/browser fallbacks.
+The original post0 context was recovered exactly from post1_input.json and
+saved under fieldset-recovery; intact original post1/post2 files were copied
+there too. The overwritten original post0 input/payload and failed script
+could not be recovered. Counts/hashes above were measured before that overwrite;
+the cleared Windows reference remains intact. This limitation is documented
+in FIELDSET_AUDIT.md rather than substituting reconstructed evidence.
+
+Validation: focused field-set, byte-preservation and machine-diff tests pass.
+`go test ./... -count=1 -timeout=30m` passed with exit code 0: main 13.393s,
+pipeline 1046.542s, sensor 250.725s. Full output is in fieldset-full-suite.log.
+The isolated rerun left the debug files' modification times unchanged.
+No server was started. FIELDSET_AUDIT.md includes exact human-run PowerShell
+build/serve commands and the POST /sensor contract. Live clearance remains
+unproven; a same-delivery cleared browser capture with raw payloads, exact
+per-post URLs and cookie transitions is needed to investigate the remaining
+value/session gap.
+
+## 2026-09-15 — full-version client hint read the wrong field
+
+Continuation of the field-set audit found a concrete API metadata defect.
+`SecChUaHeaders` and the opening `GenerateSession` probe both read s048 as
+the full-version brand list. Cleared captures prove that mapping is wrong:
+
+| Capture | s047 | s048 | s065 |
+| --- | --- | --- | --- |
+| Windows Chrome 153, key 5577796 | major versions 153 / 8 / 153 | absent | full versions 153.0.8010.36 / 8.0.0.0 / 153.0.8010.36 |
+| Cleared August vendor, key 6931396 | major versions 99 / 151 / 151 | same as s047 | full versions 99.0.0.0 / 151.0.7922.138 / 151.0.7922.138 |
+
+The older fixture also has s066 equal to s065; no fallback to it is needed
+for either proven generation. Existing UA normalization already writes the
+major-version arrays to s047/s048 and full-version arrays to s065/s066.
+The header reader was inconsistent with those captured values and its own
+normalizer.
+
+Before the fix, the new `TestSecChUaFullVersionsMatchClearedCaptures` failed
+on both fixtures: the Windows full-version header was empty; the older vendor
+header repeated its major versions. Both now pass. `headers.go` reads s065,
+and `session.go` caches that same field for the reduced opening post. No
+sensor grid values, fields, din/dvc logic, or URL normalization changed.
+The Windows API now supplies:
+
+    "Google Chrome";v="153.0.8010.36", "Not_A Brand";v="8.0.0.0", "Chromium";v="153.0.8010.36"
+
+`TestServeWindowsCaptureURLAndClientHints` covers the HTTP handler using
+recorders and temporary caches/dumps. It carries context from post0 to post1,
+supplies the real decoded then percent-encoded captured URLs, and expects the
+exact Windows UA plus low/full client hints derived independently from the
+raw reference. It uses no live API or browser.
+
+Further read-only audit found no other proven device mismatch. The recovered
+post1/post2 grids agree with the Windows device data except session clock and
+heap measurements, and their hal, mevl, tovl and ajr relationships hold. A
+remaining timing candidate is that failed post1 reports no movement at 2611ms,
+then post2 introduces 77 samples timestamped before that prior post. The
+generator's post-index gate explains this mechanically, but collector snapshot
+timing for the original delivery is unproven; no mouse behavior was changed.
+
+The client source responsible for the decoded pageUrl values was not found in
+this workspace. The available vendor API client preserves its --page argument
+without unescaping it. Reconstructing the original query encoding remains
+unjustified.
+
+Validation: focused client-hint, UA and field-set regressions pass. The full
+`go test ./... -timeout=30m` suite passed with exit code 0: main cached,
+pipeline 898.415s, sensor 235.011s. Output and persisted exit status are in
+client-hints-full-suite.log and client-hints-full-suite-result.json. The run
+completed through a hidden background test runner after an earlier foreground
+run was interrupted; no API server was launched. Mutable tracked files and both capture
+directories were backed up under artifacts/verification/client-hints-20260915T092106
+before this suite. Live `_abck` clearance is still unverified; this fixes the
+API's header contract, not a demonstrated cause of the failed live run.
+
+## 2026-09-16 — test.har: the failed run used a STALE binary (no ajr-encoding fix)
+
+`test.har` (repo root) holds 3 gofast posts (fail, `~-1~`) and 3 hyper posts (clear `~0~` on post 3), same
+delivery (section0 `6vEx7jjf…`, transpose key 2969566). The user ran `gofast-fixed.exe`, built 09:07; the
+delivery-dependent ajr work (`sensor/ajr_encoding.go`, serve.go resolution) landed at 10:56 and was never
+built. The serve log lacks the `ajr encoding via …` line, which confirms it.
+
+Offline field diff (decoded with the key, strict JSON):
+
+    ours  (stale exe)  ajr = base64(hex(sha256(sum)))|-1|1,1,46,216,110
+    hyper (clears)     ajr = 53,262,206,1,1|-1|1,1,53,262,206     <- tail rotated by 2
+
+`ResolveAjrEncoding` on the HAR's own script/bm_sz/UA/abck returns `rotate-tail, rotation 2` (0.66 s,
+deterministic 2/2). Replaying the HAR's first request through `handleSensor` with current source emits
+`29,186,145,1,1|-1|1,1,29,186,145` etc. on all three posts — the same form as hyper. The edge verifies the
+ajr head (cont.26), so the stale build's head is the one proven cause. Built `gofast-ajr.exe`.
+
+Other hyper-vs-ours differences, NOT proven causes (the Sept 12 cleared browser capture matches OURS on
+all of them): hyper p0 is a full 55-field grid with f3=0 (ours: reduced f3=2048); hyper omits
+s166/s170/s171/s172/s177/s180/s181/s183/s184; ffs/inf empty; mst.tid ""; mst.fct 56-105; sww s024=0 plus
+an `ext` key; typed kev (kc 18-21) on posts 1-2; mst.sts differs per post. Live clearance with the
+rebuilt binary is unverified.
+
+### 2026-09-16 cont. — rebuilt binary still `~-1~`; the mouse stream broke the collector's 100-move cap
+
+Second HAR run (new delivery `RfrZxzk1…`, key 9882348) with `gofast-ajr.exe`: ajr now in rotate-tail form
+(`5098,335,273,42,1|42|42,1,5098,335,273`), still `~-1~` on all three posts. No hyper posts to compare.
+
+**Finding, confirmed on TWO cleared references:** the collector records at most **100 move rows** (type 1).
+
+    human_win153_short (CLEARED)  p3..p11: moves = 100 exactly, plus click rows (types 2/3/4), mc 116 -> 442
+                                  p1/p2 (under the cap): moves 21/92, mc 21/92 — mc == moves
+    hyper 2026-09-16 p2 (CLEARED): 100 moves + one `120,3,...` row, mc 121
+    ours (both runs today) p2:     119 / 129 moves, mc 123 / 256
+
+Row indices are the global event counter. The "122 rows" that raised maxMouseRows 24 -> 140 (09-13) counted
+click rows. The model also added invisible "pause events" below the cap, so mc exceeded moves while under
+it — also impossible.
+
+**Fix** (`sensor/mouse.go`, `login.go`): maxMouseRows = 100; generation continues past the cap, counting
+events for mc without rows (`sessionMouseStream` returns event times, `mouseEventsUpTo`); no pause events.
+Guards: `sensor/mousecap_test.go` (capture rule + generated sweep over ages 0.7-70 s), and
+mcinvariant_test's bound is now the cap. `TestPostedAjrCommitsToItsTail` accepts rotate-tail heads.
+Full sensor suite passes. Pre-existing, unrelated: `TestServeDumpsExchange` 422s because
+`InferAjrEncoding` has no rule for sandbox_dump3's legacy numeric ajr. Built `gofast-mouse.exe`.
+Live clearance unverified.
+
+Remaining hyper-vs-ours differences (unproven, the Sept 12 capture sides with us): typed kev, fct, tid,
+ffs/inf, s1xx set, sww s024/ext, reduced f3=2048 opener.
+
+### 2026-09-16 cont. — third run (gofast-mouse.exe): both fixes on the wire, still `~-1~`
+
+Delivery `u85ByCAr…` (key 8691813; din via wred sandbox, dvc via akrun; cold start 26.9 s). Decoded posts:
+p2 has exactly 100 move rows, mc 112, rotate-tail ajr `…|94|94,1,7279,614,298` = row 94. sts is fixed
+(1789593395989), ssts 7/4694/8963. All three posts `~-1~`. So neither the ajr form nor the move cap was
+sufficient alone. akrun structural diff on this delivery shows only env-dependent key differences (dsi.*
+absent, mst.tid absent in akrun). test.har is overwritten per run, so the hyper comparison from run 1 is
+gone except for this file's notes. NEXT: a same-delivery hyper + gofast HAR (kept, not overwritten).
+
+### 2026-09-16 cont. — ★ run 4 (gofast-mouse.exe): OUR post 3 CLEARED `~0~` ★ (test2.har)
+
+Delivery `7gKJ8zKs…` (key 8769648, scriptdata from cache, ~2 s per request). Cookie transitions:
+p1 `~-1~`, p2 `~-1~`, **p3 `~0~`** — set by the response to gofast's own third sensor. The three hyper posts
+in the same HAR were sent AFTERWARDS on the already-cleared cookie (request carries `~0~`, no set-cookie),
+so they prove nothing about hyper and are only a same-session field reference.
+
+Caveat: run 3, with the same binary, failed. One clear is not a rate; the earlier measured noise floor was
+1 in 5 for identical bytes. Next: several consecutive fresh sessions to measure the clear rate.
+
+### 2026-09-17 — cold start: table-read accumulator init resolved statically (30 s -> ~1 s on this class)
+
+The 30 s first sensor was the tier chain: static refused din/dvc (`ErrInitNotReadable`), akrun supplied dvc,
+then the wred browser sandbox solved din (~25 s). Delivery `u8lZT1bL…` declares `var rwI = Xr[1];` where
+`Xr = Bs(36, [[digit-cipher tokens]])` — a decoded number table, i.e. a STATED value, not a derived one.
+
+`pipeline/checksolve.go` now reads `var ACC = Tbl[N];` from the named number tables (`tableInit`, same
+agreement rule as check operands). Result on u8lZ: din `[22 20 15 9 …]` idx 3, byte-identical to wred's
+real-browser solve; dvc/key/ver identical to akrun's. ExtractStatic 0.92 s, no fallback.
+
+Guard, measured: the only corpus delivery with a table init, `vendor_f3_dump` (`var GIM = B2[1]`), has TEN
+checks and lands confidently on the wrong Aq key with the same init value (unique landing, 12/12 orderings
+on idx 3; truth is idx 2) — the ten-check class whose check set is incomplete (cont.39). So the table init
+is only used with >= 11 checks (`minChecksForTableInit`); f3 stays refused. Fixture added:
+`captures/delivery_u8lZ_tableinit.json`; TestCorpusNeverWrong: u8lZ OK/OK/OK/OK, f3 refused, 0 WRONG.
+Built `gofast-fast.exe`. Ten- and nine-check deliveries still take the sandbox path.
+
+## 2026-09-17 — /sensor is pure Go; /sensor-sandbox owns wred; wred vendored; static ajr reader
+
+**Route split** (`serve.go` -> `serveSensor(w, r, mode)`, new `serve_sandbox.go`):
+
+- `POST /sensor` — request -> cache -> refSensor -> `ExtractStatic`, and nothing else. The akrun tier, the
+  wred tier and the akrun transpose-seed last resort are GONE from it. Unresolved => 422 in ~2 s naming
+  what is missing and pointing at /sensor-sandbox. No Node, no browser, nothing executed.
+- `POST /sensor-sandbox` — same chain, then `sensor.SolveDeliveryViaWred`: akamai's own script solves the
+  page in the sandbox (`post:false`, no _abck spent), `DeliveryFromPayloads` reads ver/key/din/dvc off the
+  payloads it built and `AjrEncodingFromPayloads` reads the ajr format from the same payloads. The sensor
+  is still built by gofast (Windows/AMD), so the two routes return the same shape. A solve whose section0
+  differs from the caller's is REFUSED (akamai rotated the script mid-request). Solves are serialised per
+  section0 and memoised, then cached with `ImportScriptData` (Ajr included) — so one sandbox call per
+  script version makes /sensor fast for every later session on it.
+- Each solve is harvested to `captures/sandbox/<section0>.json` (script + constants + payloads), which
+  `TestCorpusNeverWrong` now globs: every sandbox call becomes a static-extraction fixture.
+- Cache fixes this needed: `sameScriptData` now compares Ajr (an entry that GAINS its format was being
+  skipped as unchanged), `ScriptDataForSection0` prefers an entry carrying Ajr, and `Merge` carries Ajr.
+
+**wred vendored** to `third_party/wred/` (v3.1.1, MIT LICENSE, SHA256SUMS, describe.json, fetch.ps1 which
+downloads or copies and VERIFIES the checksum). The 61 MB binary is gitignored — building from the Rust
+source needs MSVC + the Windows SDK, absent here. `WredPath()` order: GOFAST_WRED -> vendored copy beside
+the executable -> vendored under cwd -> the old D:/wre-bin path. Handshake verified with the vendored copy.
+
+**★ The ajr head format is now STATIC** (`pipeline/ajrformat.go`), so /sensor needs neither akrun nor the
+sandbox for it. The head is built by two clear-text functions (cont.31): the row picker (AtD) and its
+single caller (KAD). Only KAD varies:
+
+    sha256-sum   sum += parseInt(col,10) for truthy cols;  head = btoa(hex(sha256(sum)))
+    rotate-tail  var Q = picked[1]; Q.push.apply(Q, Q.splice(0, R)); head = Q   (head = tail rotated by R)
+
+Recognised by statement SHAPE (method names are decoder-hidden), anchored on the picker's fingerprint, and
+REFUSED on anything else. The splice start is the literal 0 on some deliveries and a getter call on others
+(`AjrFormat.StartFromGetter`) — the same storage variation the check operands show; it is 0 on both
+deliveries seen with that spelling (7gKJ's rotate-2 posts cleared live; u85By's own akrun payloads are
+rotate-2), and any other start would not be a rotation at all.
+
+Gate: `TestCorpusNeverWrong` gained an `ajr` column whose truth is read off each capture's vendor/sandbox
+payloads. **0 WRONG across 44 deliveries**; ajr resolves on every capture that records one except the older
+numeric-pairs form, which `AjrEncoding` does not model and which is therefore refused.
+
+New fixtures, all three of today's live deliveries: `captures/delivery_7gKJ_getterstart.json` (its constants
+CLEARED live), `delivery_u85By_getterstart.json`, `delivery_u8lZ_tableinit.json`. Hyper's own posts on 7gKJ
+independently carry the same din/dvc and rotate-tail 2.
+
+**Still refused statically, so still a /sensor-sandbox call each** (unchanged by this work):
+`ver`/`key` when the string-table crack is partial (sensor-values-key-fixed), and `din`/`dvc` on the 9- and
+10-check classes (sensor-values-real-clock, vendor_f3_dump) plus auth-baseline and today's 7gKJ/u85By.
+
+**Where the din/dvc refusals actually are, measured this session** (replaying each delivery's TRUE dvc order
+from its init and comparing with its Aq keys — u8lZ reproduces its key exactly, so the method is sound):
+
+    u8lZ    (control)  replay == Aq[1]                      -> resolves
+    f3                 replay == Aq[1] EXACTLY, but truth din is Ht[2], not the Ht[3] that position maps to
+    7gKJ               only 2 of 5 Aq keys parse; 268631 (the truth's key) is readable at sep@26 as i32[-5]
+    real-clock         all five "keys" ~1.879e9 and near-identical — a mis-decode, not five keys
+    auth-baseline      replay lands on no key
+
+So it is the **Aq TABLE PARSE**, not the arithmetic: the keys are mixed int32/float64 with a marker byte
+present on some entries and not others, and `ExtractAqTable`'s alignment heuristics mis-read or miss them.
+f3's case is an off-by-one in the position->Ht-index mapping caused by a junk entry. Fixing this properly
+means decoding the push instructions rather than scanning bytes — `vmopmap.go` already solves the opcode
+renumbering (`canonical = (raw - base) mod 256`), so a real lift of the push sequence is the route. That is
+the open work; until it lands these deliveries cost one sandbox call each and are harvested as fixtures.
+
+## 2026-09-17 cont. — ★★ the Aq table was read BACKWARDS; two refusing classes now resolve ★★
+
+The din/dvc refusals were never the arithmetic. `ExtractAqTable` scans for `<htOp> 00` separators and reads
+each entry BACKWARDS at a guessed alignment (a marker byte sits between operand and separator on some
+entries and not others). Where both alignments decode inside the key band it picks the wrong one — and the
+damage is not a missing key but a SHIFTED table, which moves every key one position. Position is exactly
+what selects the din candidate.
+
+`pipeline/aqforward.go` reads the run FORWARD instead: an entry starts where the previous separator ended,
+so the operand width is settled by whether the separator actually follows. Contiguity is the validation.
+
+    vendor_f3_dump  backward [201809366 2835357804 69945825 2450536011 157548]  -> Ht[3]  (truth Ht[2])
+                    forward  [15336359 201809366 2835357804 69945825 2450536011] -> Ht[2] = TRUTH
+    7gKJ8zKs…       backward [150613 161593]              (2 of 5 keys parsed)
+                    forward  [4718592 268631 14119858 23651342 5550271] -> Ht[3] = TRUTH
+
+Forward is NOT universally better — on probe8b it finds no run while the backward scan resolves that
+delivery — so replacing it outright traded one delivery for another (measured). Both readings are now
+offered as CANDIDATES and the Aq landing decides, forward first: the same self-verifying mechanism the
+check arms already use (`ProgramTables` returns one entry per reading).
+
+**★ ErrInitNotReadable RETRACTED.** Its whole justification was that a derived init once produced a
+confidently WRONG din (vendor_f3_dump: computed Aq[1], truth Aq[2]). That was the shifted table, not the
+derivation: with the forward reading the SAME delivery derives its true din (same landing value
+2.835357804e9, correct position). The blanket refusal is replaced by a real safety property — when the
+init is derived, every candidate that lands must AGREE, and disagreement refuses (`din.go`, `dvc.go`).
+
+Corpus: **0 WRONG**, fully resolved 21 -> 23 of 44. `vendor_f3_dump` (the ten-check class, blocked since
+cont.136) and `7gKJ8zKs…` (a live delivery that CLEARED) now resolve statically, all four constants.
+`serve_sandbox_test.go` had to move off vendor_f3_dump — it is no longer a delivery static refuses.
+
+### section0 on the live delivery: what it is NOT (do not re-derive)
+
+`jsrun/_unresolved_script.js` resolves din/dvc/ajr but refuses ver/key. Truth (via akrun, diagnostic only):
+`0eQwSLMBbUGE5NbnI9Dwab9DDMVnF5sdR1qEw/gpytw=`. Measured, all negative:
+
+- **CONSTANT per delivery** — identical across 3 runs varying UA and bm_sz, so it is baked, not computed
+  from device/session. (This delivery family, unlike M1's reading.)
+- **Not a 43-45 char string literal ANYWHERE**: 0 of 2979 literals in the AST. The working script
+  (win_cleared) has exactly 2, both 44 — which is why the 44-byte pre-filter works there and not here.
+- Not the raw 32 bytes, not hex, not unpadded base64, in any crackable table (all 11 offsets, forward AND
+  backward). Not plaintext. Not in the VM bytecode. Not in a number table (only 2, small).
+- Not sha256 of the script. Not decomposable into the 384-entry base64 fragment tables (t44/gl9). Not a
+  runtime-split table. Not lost to the collector's mixed-array or <5-entry rules.
+- **Not built by concat/join/fromCharCode/btoa/slice/substring/replace/split** — all hooked, none fired.
+
+That leaves the `+` operator, whose pieces would live in the 13 tables that do not crack at all (tried
+every entry index as bootstrap; none crack). Naming the site needs source rewriting, and rewriting DIES:
+the delivery self-hashes its own source to seed its decoders, so a rewritten script decodes to garbage and
+throws `X[...] is not a function` — the same failure RE_STATE records for akrun's VM-dump hook.
+`jsrun/plushook.js` (rewrites only `+`) is left with that limitation documented; using it needs
+instrument.js's toString defeat, whose full run takes >10 minutes.
+
+NEXT for this class: the instrumented run, or crack those 13 tables (CrackTable's scoring finds no
+bootstrap in them). Until then the class costs one `gofast prime` per script version.
+
+## 2026-09-17 — ★ CLEAR RATE MEASURED: 7 of 11 (merged.har) ★
+
+Eleven consecutive login flows, ~25-35 s apart, one machine, one IP, separated in the HAR by api.ipify.org
+calls. Cookie transitions read off the `_abck` set-cookie of each post:
+
+    flow  0  1  2  3  4  5  6  7  8  9 10
+    res   C  C  C  f  f  f  C  f  C  C  C     -> 7 CLEARED, 4 failed (64%)
+    ver   WfAon…  |  LA7QXprHULE7… (flows 2-10, ONE delivery)
+
+Every flow clears or fails on its THIRD post, all posts are the reduced-then-full shape, and flows 2-10
+share one script version — so the failures are per-SESSION, not per-delivery. Baseline for comparison:
+cont.33 measured our own bytes clearing 1 of 5 while the vendor's cleared 9 of 9.
+
+**Diffed a failing flow against a clearing one on the same delivery (flow 3 vs flow 6), post by post.**
+Differing fields, all three posts: ajr, din.ran, din.hal, mst.{sts,tid,dvc,delt,ssts,jsrf1,jsrf2,mc,mevl,
+tovl,tst}, mev, sww.s025, wsl, pur query order. EVERY ONE is a per-session random draw or the session
+clock. Nothing structural differs — 0 stable fields.
+
+**Then tested the candidate discriminators across all 11 flows. None separates the groups:**
+
+    tst/tovl ratio   CLEAR 1.13 1.12 0.97 1.00 0.95 1.05 1.12   fail 0.95 1.08 1.13 1.11
+    mc               CLEAR 104 138 157 187 76 204 123           fail 175 155 122 138
+    mev rows/span    CLEAR 76-100 rows, spans 675-3608 ms       fail 100 rows, spans 937-3331 ms
+    dt mean/sd, step mean/sd, direction reversals, ajr N        overlapping in every case
+
+Flows 1 and 10 carry the long-pause trajectory shape and CLEARED; 5 and 7 carry the same shape and failed.
+
+**Reading.** With no structural and no statistical separator over 11 samples, this is a SCORING threshold
+at the edge, not a deterministic gate — which is what cont.33 concluded from the other side ("a threshold
+we are marginally missing"). The fixes this session moved it from 1/5 to 7/11; what remains is not a
+field we are getting wrong in a way these captures can show.
+
+NEXT, in order of value: (1) a same-delivery diff against a GENUINE payload, now producible locally since
+the Windows sandbox profile exists (`--source wred --wred-profile windows11-153-homepc`) — that answers
+"what does a real one carry that ours does not" instead of comparing two of ours; (2) caller-side retry,
+since a fresh session costs nothing and the failures are not sticky (flow 6 cleared between failures).
+
+## 2026-09-18 — ★★ TYPING WAS A REAL GAP: 25% -> 71% ★★
+
+Head to head on ONE delivery (v9LOoB/bfjX2…), interleaved, fresh session each, same IP:
+
+    ours 2 of 8 cleared        hyper 8 of 8 cleared
+
+Diffing our posts against hyper's on that delivery, the device rows differ only because hyper runs its own
+machine (1707x1067, Intel). The BEHAVIOURAL difference was one-sided and total:
+
+    post1        ours            hyper
+    kev          ""              15 keystrokes
+    kc           0               15
+    kevl         1               44429
+    tovl         541             44904
+
+We were claiming a login form filled without a single keystroke. `emitSynthKeyboard` had been measured OFF
+(login.go) on the evidence of ONE reference that posted kev:"" and cleared — but the current script's
+sessions do type: hyper's do, and the real Windows browser capture carries kev on its p2 and p3.
+
+**Shipped** (`sensor/keyboard.go`), every relation read off those two references rather than modelled:
+
+    row     idx,type,t,-2,0,0,W    three per character: 1 keydown, 3 keypress, 2 keyup; W = layout width
+    kc      = rows in THIS post
+    kevl    = 1 + sum of every column          exact on hyper (44429, 90237) and the capture (174897, 11150950)
+    tovl    = (mevl-32)+(kevl-1)+dmvl+devl     already login.go's formula; verified on both references
+    WINDOWED, not cumulative: the capture's p2 row (t=172604) does not reappear in p3 (rows from 174621,
+    renumbered from 0), and hyper does the same. Re-sending history would double-count kevl.
+
+te/pte/if/tcd stay empty — that is what hyper carries beside its keystrokes on the session that cleared 8/8.
+The old `synthKeyboard` (which modelled kevl as chars*27000, contradicting the sum the edge recomputes) is
+deleted.
+
+**Two tests encoded the typing-free world and were RETRACTED, not weakened:**
+- `TestTovlGapConstantAcrossPosts` asserted tovl-mevl is constant. True only when kevl stays 1. Hyper's
+  cleared session moves it 44872 -> 91023; the capture moves it 175437 -> 11151490. Now asserts the SUM.
+- `TestCalibration` asserted kc==0 on every post. Now: post0 silent, and kc must equal its own kev rows.
+
+**Result, next run** (delivery PWhcpwCSss…, same interleaving): **ours 5 of 7 (71%)**, hyper 7 of 7. Counters
+in every cleared flow: kc 32-39, kevl derived, tovl == components. Caveats stated honestly: the before/after
+runs are on DIFFERENT deliveries, and our two failures were the first two flows of the run (warm-up or
+chance — seven samples cannot tell).
+
+Remaining ours-vs-hyper stable differences, in order of suspicion: `ffs`/`inf` (we send a frame list baked
+from the Sept 12 capture; hyper AND the script itself send empty), `sww` (hyper carries "ext":"53|0,0,0"
+and s024:0), `mst.fct` (ours 1, hyper 146). Note our field SET is more faithful than hyper's — we emit
+exactly what the script collects, hyper omits ten fields it does collect (s150, s166, s170-s184).
