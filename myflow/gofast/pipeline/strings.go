@@ -1,8 +1,11 @@
 package pipeline
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/t14raptor/go-fast/ast"
 	"github.com/t14raptor/go-fast/parser"
@@ -281,9 +284,50 @@ func (c *indexCollector) VisitMemberExpression(n *ast.MemberExpression) {
 	n.VisitChildrenWith(c.V)
 }
 
+// crackMemo shares one crack per table between the extraction stages. section0, the VM program read and
+// the ajr method decode (ajrformat.go) all crack the same tables of the same delivery, several of them
+// concurrently; cracking is the expensive step (seconds on a large table), and it is a pure function of
+// the entries and hints, so a concurrent second caller waits for the first instead of repeating it.
+var (
+	crackMemoMu sync.Mutex
+	crackMemo   = map[string]*crackEntry{}
+)
+
+type crackEntry struct {
+	once  sync.Once
+	key   string
+	score int
+	ok    bool
+}
+
+// crackMemoMax bounds the memo: each delivery adds a handful of tables, and a long-running server sees a
+// new delivery every few sessions.
+const crackMemoMax = 512
+
 // CrackTable recovers a table's stage-2 key. bootCandidates narrows which entries are tried as the
 // bootstrap key (from TableIndexHints); empty means try them all, which is far slower.
 func CrackTable(entries []string, bootCandidates []int) (key string, score int, ok bool) {
+	h := sha256.New()
+	for _, e := range entries {
+		h.Write([]byte(e))
+		h.Write([]byte{0})
+	}
+	memoKey := fmt.Sprintf("%x|%v", h.Sum(nil), bootCandidates)
+	crackMemoMu.Lock()
+	if len(crackMemo) >= crackMemoMax {
+		crackMemo = map[string]*crackEntry{}
+	}
+	e, found := crackMemo[memoKey]
+	if !found {
+		e = &crackEntry{}
+		crackMemo[memoKey] = e
+	}
+	crackMemoMu.Unlock()
+	e.once.Do(func() { e.key, e.score, e.ok = crackTableUncached(entries, bootCandidates) })
+	return e.key, e.score, e.ok
+}
+
+func crackTableUncached(entries []string, bootCandidates []int) (key string, score int, ok bool) {
 	// Hints are REQUIRED. Without them every entry has to be tried as the bootstrap key, which is
 	// O(entries^2 x keyLen x offsets) — minutes per table, and useless on a request path. The hint is
 	// always available in practice: the key index appears literally as `<keyholder> = <table>[N]`

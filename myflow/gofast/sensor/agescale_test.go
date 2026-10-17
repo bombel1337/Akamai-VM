@@ -87,9 +87,13 @@ func TestSessionAgeIsControllableAndCoherent(t *testing.T) {
 					}
 				}
 
-				// 1. age must FOLLOW the caller's sendMs-anchorMs, or it is not controllable
-				if post > 0 && ssts != int(off) {
-					t.Errorf("post%d: ssts = %d, want %d (sendMs-anchorMs) — age is not caller-controlled", post, ssts, off)
+				// 1. age must FOLLOW the caller's sendMs-anchorMs, or it is not controllable. It is a FLOOR
+				//    rather than an equality: a caller that outpaces the modelled session is given the
+				//    modelled age instead (login.go), and both halves of that are held by
+				//    TestClaimedAgeFloorKeepsAFastSessionCoherent and TestSlowCallerKeepsItsRealAge. What
+				//    must never happen here is a grid claiming a session YOUNGER than the caller's clock.
+				if post > 0 && ssts < int(off) {
+					t.Errorf("post%d: ssts = %d, younger than the caller's %d (sendMs-anchorMs)", post, ssts, off)
 				}
 				// 2. the tovl invariant must still hold at this age
 				if want := (kevl - 1) + (mevl - 32) + devl + dmvl; tovl != want {

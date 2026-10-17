@@ -16,6 +16,39 @@ import (
 // DelimitPermTable keeps only the tables read under a single push opcode and non-overlapping. If that is
 // the whole story, the index should now be CONSTANT across clean captures — and cold-start din is solved
 // without Z6d. If it is not, the accumulator really is required.
+// TestDelimitIgnoresPadRotation reproduces delivery Cxwx3kk8's Ht program shape (2026-10-13): five tables
+// 96 bytes apart, each element `push v; push 0`, tables 2-5 opened by an extra `push 0` after MKARRAY 23.
+// The last table ends in 0, so a window starting on the previous table's trailing pad is a permutation too
+// (the real table rotated by one). The delimited table must be the one at the regular spacing.
+func TestDelimitIgnoresPadRotation(t *testing.T) {
+	tables := [][]int{
+		{14, 10, 3, 7, 20, 12, 6, 9, 8, 4, 18, 5, 15, 16, 22, 2, 21, 1, 17, 19, 0, 13, 11},
+		{4, 12, 17, 19, 14, 9, 1, 7, 3, 21, 8, 16, 10, 0, 20, 22, 6, 13, 5, 18, 2, 11, 15},
+		{11, 14, 13, 16, 1, 2, 17, 6, 15, 10, 7, 19, 20, 21, 22, 4, 12, 8, 5, 0, 18, 3, 9},
+		{3, 22, 14, 1, 0, 20, 11, 17, 6, 4, 5, 18, 7, 19, 12, 2, 10, 15, 9, 8, 13, 16, 21},
+		{10, 5, 12, 3, 19, 16, 18, 11, 1, 15, 21, 9, 17, 2, 8, 14, 7, 6, 4, 22, 20, 13, 0},
+	}
+	code := []byte{0x6f, 0x00, 0x00, 0x03}
+	for i, tb := range tables {
+		if i > 0 {
+			code = append(code, 0xf6, 0x00)
+		}
+		for _, v := range tb {
+			code = append(code, 0xf6, byte(v), 0xf6, 0x00)
+		}
+		code = append(code, 0xb2, 0x17)
+	}
+	hits := DelimitPermTable(code, dinPermLen)
+	if len(hits) != len(tables) {
+		t.Fatalf("%d tables, want %d", len(hits), len(tables))
+	}
+	for i, h := range hits {
+		if !equalInts(h.Vals, tables[i]) {
+			t.Errorf("table %d at %d = %v, want %v", i, h.Off, h.Vals, tables[i])
+		}
+	}
+}
+
 func TestDelimitedDinIndex(t *testing.T) {
 	captures := []struct{ path, label string }{
 		{"../sandbox_dump.json", "sandbox #1 (CLEARED)"},

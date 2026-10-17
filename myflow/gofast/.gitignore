@@ -30,3 +30,5 @@ profiles/
 # build outputs of ad-hoc builds
 gofast-*.exe
 gofast-*.exe~
+
+proxies.txt

@@ -98,6 +98,94 @@ func aqEntryAt(code []byte, htOp byte, pos int) (float64, int, bool) {
 	return 0, 0, false
 }
 
+// extractAqTableTight is a third reading for the runs both others mis-read because a key sits BELOW
+// aqPlausibleKey's 1e4 floor. EIuHMgXB (2026-10-04) has 2398 as its first key, pushed as a bare int32:
+//
+//	03 00 00 09 5e | 40 00 | 03 00 16 68 a7 59 | 40 00 | 03 01 26 6a bc | 40 00 | …
+//
+// With 2398 unreadable, the forward reader started one byte early and accepted `00 03 00 00` (196608)
+// with the true operand's low bytes taken as two filler bytes; the backward scan read `03 00 00 09`. Both
+// shift nothing else, but entry 0 is the one whose position selects din, so the delivery refused.
+//
+// So this reading admits any non-zero integer key, and — since a lower floor admits more misaligned
+// reads — it chooses by FIT rather than by first match: each entry takes its least-filler parse, and among
+// all start offsets that yield `want` entries the run with the least total filler wins. The correct parse
+// of every observed run has at most one marker byte per entry; a misalignment has to absorb operand bytes
+// as filler to reach the separator. It is offered after the other two readings, and the Aq landing still
+// has to verify it.
+func extractAqTableTight(code []byte, htOp int, want int) []float64 {
+	hits := DelimitPermTable(code, dinPermLen)
+	if len(hits) == 0 || want <= 0 {
+		return nil
+	}
+	return aqTightRun(code, byte(htOp), hits[len(hits)-1].Off+4*dinPermLen, want)
+}
+
+// aqTightRun tries every start offset in [start, start+64) and returns the `want`-entry run with the least
+// total filler.
+func aqTightRun(code []byte, htOp byte, start, want int) []float64 {
+	var best []float64
+	bestFiller := -1
+	for from := start; from < len(code)-3 && from < start+64; from++ {
+		var keys []float64
+		pos, filler := from, 0
+		for len(keys) < want {
+			v, next, f, ok := aqEntryTight(code, htOp, pos)
+			if !ok {
+				break
+			}
+			keys, pos, filler = append(keys, v), next, filler+f
+		}
+		if len(keys) == want && (bestFiller < 0 || filler < bestFiller) {
+			best, bestFiller = keys, filler
+		}
+	}
+	return best
+}
+
+// aqEntryTight is aqEntryAt with the small-key window, returning the least-filler parse at pos and its
+// filler count (marker bytes before plus after the operand).
+func aqEntryTight(code []byte, htOp byte, pos int) (float64, int, int, bool) {
+	var (
+		bestV      float64
+		bestNext   int
+		bestFiller = -1
+	)
+	for lead := 1; lead <= 1+aqEntryFiller; lead++ {
+		for _, width := range []int{8, 4} {
+			operand := pos + lead
+			if operand+width > len(code) {
+				continue
+			}
+			var v float64
+			if width == 8 {
+				v = math.Float64frombits(binary.BigEndian.Uint64(code[operand : operand+width]))
+			} else {
+				v = float64(int32(binary.BigEndian.Uint32(code[operand : operand+width])))
+			}
+			if !aqPlausibleSmallKey(v) {
+				continue
+			}
+			for trail := 0; trail <= aqEntryFiller; trail++ {
+				sep := operand + width + trail
+				if sep+1 < len(code) && code[sep] == htOp && code[sep+1] == 0 {
+					if f := lead - 1 + trail; bestFiller < 0 || f < bestFiller {
+						bestV, bestNext, bestFiller = v, sep+2, f
+					}
+					break
+				}
+			}
+		}
+	}
+	return bestV, bestNext, bestFiller, bestFiller >= 0
+}
+
+// aqPlausibleSmallKey is aqPlausibleKey without the 1e4 floor: any non-zero integer up to 1e13.
+func aqPlausibleSmallKey(v float64) bool {
+	a := math.Abs(v)
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && a >= 1 && a <= 1e13 && v == math.Trunc(v)
+}
+
 // sameFloats reports whether have already holds a table equal to want, so one reading is not offered
 // twice when both readers agree.
 func sameFloats(have [][]float64, want []float64) bool {

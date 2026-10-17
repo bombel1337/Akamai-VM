@@ -83,6 +83,12 @@ func TestGeneratedMovesRespectCollectorCap(t *testing.T) {
 		Key: tseed,
 		Ver: section0,
 	}
+	// The sweep needs the caller's age to reach the generator unchanged: the claimed-age floor (login.go)
+	// puts every post-2 grid past 3.9s, by which time the stream has always reached the cap, and the
+	// under-cap half of the invariant would never be exercised. The floor has its own tests
+	// (TestClaimedAgeFloorKeepsAFastSessionCoherent, TestSlowCallerKeepsItsRealAge); this one is about the
+	// collector's 100-row ceiling at whatever age the grid claims.
+	t.Setenv("GOFAST_AGE_FLOOR", "0")
 	sawCap, sawUnder := false, false
 	for seed := int64(0); seed < 12; seed++ {
 		for _, ageMs := range []int64{700, 1000, 3000, 9000, 70000} {

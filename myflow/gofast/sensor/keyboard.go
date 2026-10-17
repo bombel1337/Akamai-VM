@@ -79,6 +79,36 @@ func sessionKeyRows(anchorMs int64, startMs, chars int) []keyRow {
 	return rows
 }
 
+// prevClaimedAgeMs is the age the previous post of this session claimed, or 0 for a caller carrying no
+// session state.
+func prevClaimedAgeMs(activity []*LoginActivity) int {
+	if len(activity) > 0 && activity[0] != nil {
+		return int(activity[0].LastElapsedMs)
+	}
+	return 0
+}
+
+// minPostGapMs is how much older each post claims to be than the one before it, when the caller posts
+// faster than a person fills a form. The bands are hyper's own spacing on the sessions that cleared
+// (ssts 11 -> 1871 -> 7270), which is also long enough for this grid's typing and mouse streams to have
+// happened before the post that reports them.
+func minPostGapMs(postIdx int, rng *rand.Rand) int {
+	if postIdx == 1 {
+		return 1700 + rng.Intn(1100) // the visitor has focused the form and typed into it
+	}
+	return 3900 + rng.Intn(2200) // and has finished filling it and moved the pointer
+}
+
+// shortPostGapMs is short_age (experiment.go): bypass's own spacing on the same deliveries — post 1 at
+// 1.27-1.52 s, post 2 at 3.3-5.0 s (runs ip-1/ip-2). It maps the default gap's draw into that band, so the
+// per-post rng stream is consumed exactly as in the default arm.
+func shortPostGapMs(postIdx, defaultGap int) int {
+	if postIdx == 1 {
+		return 1200 + (defaultGap-1700)*400/1100 // 1200-1600
+	}
+	return 1900 + (defaultGap-3900)*1600/2200 // 1900-3500
+}
+
 // keyRowsBetween returns the events in (fromMs, toMs], renumbered from 0 as each post does.
 func keyRowsBetween(rows []keyRow, fromMs, toMs int) []keyRow {
 	var out []keyRow

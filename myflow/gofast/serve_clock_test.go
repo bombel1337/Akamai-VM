@@ -50,6 +50,7 @@ func serveClockFixture(t *testing.T) sensorRequest {
 	}
 	constants := &sensor.ScriptData{
 		Ver: capture.Section0, Key: capture.TransposeSeed, Din: capture.Din, Dvc: capture.Dvc,
+		Ajr: &sensor.AjrEncoding{Kind: "sha256-sum"},
 	}
 	if err := constants.Valid(); err != nil {
 		t.Fatalf("fixture constants: %v", err)
@@ -58,7 +59,9 @@ func serveClockFixture(t *testing.T) sensorRequest {
 		t.Fatal("fixture script is empty")
 	}
 	return sensorRequest{
-		Script: capture.Script, ScriptUrl: capture.ScriptURL, ScriptData: constants,
+		// This fixture isolates clock behavior; AJR inference has its own tests.
+		AjrEncoding: constants.Ajr,
+		Script:      capture.Script, ScriptUrl: capture.ScriptURL, ScriptData: constants,
 		PageUrl: "https://accounts.zalando.com/authenticate", Bmsz: "3224898~YAAQxyz~1~ABCDEF",
 		UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
 	}
@@ -167,7 +170,12 @@ func TestServeSensorDefaultClockAtDispatch(t *testing.T) {
 func TestServeSensorDefaultAnchorIsScriptStart(t *testing.T) {
 	input := serveClockFixture(t)
 	t.Setenv("GOFAST_PACE_MS", "1")
-	input.AnchorMs = 1789110000000         // page GET, 20 s before the first sensor
+	// This test is about the clock PLUMBING — the anchor, and ssts following send-anchor exactly. The
+	// claimed-age floor (sensor/login.go) deliberately reports a modelled age when a caller outpaces the
+	// behaviour the grid describes, which is a different property with its own tests
+	// (sensor/agefloor_test.go). Turn it off here so the derivation itself is what is measured.
+	t.Setenv("GOFAST_AGE_FLOOR", "0")
+	input.AnchorMs = 1789110000000            // page GET, 20 s before the first sensor
 	input.SendTimeMs = input.AnchorMs + 20000 // e.g. after a cold delivery recovery
 	var anchor int64
 	for post := 0; post < 3; post++ {
@@ -198,6 +206,8 @@ func TestServeSensorExplicitClockAndContext(t *testing.T) {
 	t.Setenv("GOFAST_PACE_MS", "1")
 	// The caller-anchor mode; the default replaces the anchor with the script start (test above).
 	t.Setenv("GOFAST_ANCHOR", "caller")
+	// As above: the explicit send/anchor pair is what is under test, not the claimed-age floor.
+	t.Setenv("GOFAST_AGE_FLOOR", "0")
 	t.Setenv("GOFAST_NOW_MS", "1789100000000")
 	input.AnchorMs = 1789110000000
 	input.SendTimeMs = input.AnchorMs + 3500

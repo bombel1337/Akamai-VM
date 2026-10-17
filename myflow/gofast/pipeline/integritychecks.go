@@ -58,6 +58,8 @@ type checkScan struct {
 	acc    string
 	checks []IntegrityCheck
 	n      int
+	// helpers maps a two-argument arithmetic helper to the operator it applies (see arithmeticHelpers).
+	helpers map[string]byte
 }
 
 // ExtractIntegrityChecks returns the accumulator's guarded checks in document order.
@@ -68,10 +70,111 @@ func ExtractIntegrityChecks(src, acc string) ([]IntegrityCheck, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &checkScan{acc: acc}
+	s := &checkScan{acc: acc, helpers: arithmeticHelpers(prog)}
 	s.V = s
 	prog.VisitWith(s.V)
 	return s.checks, nil
+}
+
+// arithmeticHelpers maps the names of two-argument arithmetic wrappers — `var F = function(a, b) { return
+// a + b; };` — to the operator they apply.
+//
+// WHY. A check normally mutates the accumulator in place (`ACC += 17`), but a delivery can put the
+// operator behind one of these wrappers instead (`ACC = F(ACC, 17)`), the same indirection it uses for its
+// strings and constants. Without this the mutation is not recognised as a check at all, and a MISSING
+// check is the worst outcome available: it corrupts din (absent from the accumulator trace) and dvc
+// (absent from the letter trace) at once, with nothing to show which check went missing. A live delivery
+// (2026-09-20) hid its `+ 17` this way and nothing in it resolved — no ordering could land, because the
+// arithmetic being solved was missing a term.
+//
+// Only +, -, * and / are collected. A name defined twice with different operators is dropped: the source
+// carries nested scopes, and a delivery that reuses one name for two different helpers cannot be resolved
+// by name alone.
+func arithmeticHelpers(prog *ast.Program) map[string]byte {
+	h := &helperScan{ops: map[string]byte{}, bad: map[string]bool{}}
+	h.V = h
+	prog.VisitWith(h.V)
+	for name := range h.bad {
+		delete(h.ops, name)
+	}
+	return h.ops
+}
+
+type helperScan struct {
+	ast.NoopVisitor
+	ops map[string]byte
+	bad map[string]bool
+}
+
+func (h *helperScan) note(name string, fn *ast.FunctionLiteral) {
+	if fn == nil || fn.Body == nil || len(fn.ParameterList.List) != 2 || len(fn.Body.List) != 1 {
+		return
+	}
+	ret, ok := h.Body(fn)
+	if !ok {
+		return
+	}
+	bin, ok := ret.Expr.(*ast.BinaryExpression)
+	if !ok {
+		return
+	}
+	var op byte
+	switch bin.Operator.String() {
+	case "+":
+		op = '+'
+	case "-":
+		op = '-'
+	case "*":
+		op = '*'
+	case "/":
+		op = '/'
+	default:
+		return
+	}
+	// It must return its own two parameters, in order — anything else is a different function that happens
+	// to contain an operator.
+	p0, ok0 := fn.ParameterList.List[0].Target.Target.(*ast.Identifier)
+	p1, ok1 := fn.ParameterList.List[1].Target.Target.(*ast.Identifier)
+	l, okl := bin.Left.Expr.(*ast.Identifier)
+	r, okr := bin.Right.Expr.(*ast.Identifier)
+	if !ok0 || !ok1 || !okl || !okr || l.Name != p0.Name || r.Name != p1.Name {
+		return
+	}
+	if prev, seen := h.ops[name]; seen && prev != op {
+		h.bad[name] = true
+		return
+	}
+	h.ops[name] = op
+}
+
+// Body returns the single returned expression of a one-statement function body.
+func (h *helperScan) Body(fn *ast.FunctionLiteral) (*ast.Expression, bool) {
+	ret, ok := fn.Body.List[0].Stmt.(*ast.ReturnStatement)
+	if !ok || ret.Argument == nil {
+		return nil, false
+	}
+	return ret.Argument, true
+}
+
+func (h *helperScan) VisitVariableDeclaration(n *ast.VariableDeclaration) {
+	n.VisitChildrenWith(h.V)
+	for i := range n.List {
+		d := &n.List[i]
+		id, ok := d.Target.Target.(*ast.Identifier)
+		if !ok || d.Initializer == nil {
+			continue
+		}
+		if fn, ok := d.Initializer.Expr.(*ast.FunctionLiteral); ok {
+			h.note(string(id.Name), fn)
+		}
+	}
+}
+
+func (h *helperScan) VisitFunctionDeclaration(n *ast.FunctionDeclaration) {
+	n.VisitChildrenWith(h.V)
+	if n.Function != nil && n.Function.Name != nil {
+		h.note(string(n.Function.Name.Name), n.Function)
+	}
 }
 
 // VisitTryStatement captures one check: the if/else inside the try body plus the catch arm.
@@ -119,7 +222,7 @@ func (s *checkScan) armOperand(st *ast.Statement) (byte, *Operand) {
 	if st == nil {
 		return 0, nil
 	}
-	f := &armScan{acc: s.acc}
+	f := &armScan{acc: s.acc, helpers: s.helpers}
 	f.V = f
 	st.VisitWith(f.V)
 	return f.op, f.operand
@@ -130,6 +233,7 @@ type armScan struct {
 	acc     string
 	op      byte
 	operand *Operand
+	helpers map[string]byte
 }
 
 func (a *armScan) VisitAssignExpression(n *ast.AssignExpression) {
@@ -154,7 +258,7 @@ func (a *armScan) VisitAssignExpression(n *ast.AssignExpression) {
 		// The expanded form `ACC = ACC <op> X`, and the rounding form `ACC = round(ACC / X)`.
 		// InlineOperators rewrites compound assignments into the first of these, so matching only the
 		// compound form loses most checks after deobfuscation.
-		if op, rhs := unwrapSelfOp(n.Right, a.acc); rhs != nil {
+		if op, rhs := unwrapSelfOp(n.Right, a.acc, a.helpers); rhs != nil {
 			a.op = op
 			a.operand = operandOf(rhs)
 			return
@@ -168,8 +272,9 @@ func (a *armScan) VisitAssignExpression(n *ast.AssignExpression) {
 	a.operand = operandOf(n.Right)
 }
 
-// unwrapSelfOp matches `ACC <op> X` and `<anything>(ACC / X)`, returning the operator and X.
-func unwrapSelfOp(e *ast.Expression, acc string) (byte, *ast.Expression) {
+// unwrapSelfOp matches `ACC <op> X`, `<anything>(ACC / X)` and `HELPER(ACC, X)`, returning the operator
+// and X.
+func unwrapSelfOp(e *ast.Expression, acc string, helpers map[string]byte) (byte, *ast.Expression) {
 	if e == nil {
 		return 0, nil
 	}
@@ -188,9 +293,17 @@ func unwrapSelfOp(e *ast.Expression, acc string) (byte, *ast.Expression) {
 			}
 		}
 	case *ast.CallExpression:
+		// The operator moved into a two-argument wrapper: `ACC = sG(ACC, 17)` for `ACC += 17`.
+		if callee, ok := x.Callee.Expr.(*ast.Identifier); ok && len(x.ArgumentList) == 2 {
+			if op, known := helpers[string(callee.Name)]; known {
+				if id, ok := x.ArgumentList[0].Expr.(*ast.Identifier); ok && string(id.Name) == acc {
+					return op, &x.ArgumentList[1]
+				}
+			}
+		}
 		// A rounding call wrapping the division: Math.ceil(ACC / X).
 		for i := range x.ArgumentList {
-			if op, rhs := unwrapSelfOp(&x.ArgumentList[i], acc); rhs != nil {
+			if op, rhs := unwrapSelfOp(&x.ArgumentList[i], acc, helpers); rhs != nil {
 				return op, rhs
 			}
 		}

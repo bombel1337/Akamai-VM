@@ -24,6 +24,19 @@ var jsrunDir = func() string {
 	if v := os.Getenv("GOFAST_JSRUN"); v != "" {
 		return v
 	}
+	// ./jsrun relative to the WORKING directory first, then beside the executable. The second is what
+	// makes `gofast serve` work when it is launched from somewhere else: node is now on the request path
+	// for one class of delivery (localver.go), and "jsrun/akrun.js not found" would surface as a 422 about
+	// section0 rather than as the path problem it is.
+	if _, err := os.Stat(filepath.Join("jsrun", "akrun.js")); err == nil {
+		return "jsrun"
+	}
+	if exe, err := os.Executable(); err == nil {
+		beside := filepath.Join(filepath.Dir(exe), "jsrun")
+		if _, err := os.Stat(filepath.Join(beside, "akrun.js")); err == nil {
+			return beside
+		}
+	}
 	return "jsrun"
 }()
 

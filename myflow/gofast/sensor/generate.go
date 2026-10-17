@@ -51,6 +51,10 @@ type SensorInput struct {
 	// UserAgent you send should match the chosen profile's platform/GPU family.
 	Profile string `json:"Profile,omitempty"`
 
+	// Experiment is the session's A/B arm: a comma-separated list of toggles from experiment.go. Read on the
+	// FIRST call only (later calls keep the arm carried in Context); empty falls back to $GOFAST_EXP.
+	Experiment string `json:"Experiment,omitempty"`
+
 	// SendTimeMs is the ms-epoch at which the caller will POST this sensor. Used by the LOGIN flow to bake
 	// coherent per-POST timing (elapsed = SendTimeMs - anchor). If 0, now() is used. POST at ~this time so
 	// the baked elapsed timers match reality.

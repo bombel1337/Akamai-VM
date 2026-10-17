@@ -1,0 +1,110 @@
+# Sensor (`_abck`) status: what stands between us and a working API (2026-10-04)
+
+> **Work plan: [PLAN.md](PLAN.md), "Plan v3" (2026-10-13), track S.** The default clears like bypass; what is left is
+> making it independent of bypass (the grid pool is harvested from bypass posts) and measuring how long a recorded
+> session can be replayed.
+
+Companion to `SBSD_STATUS.md`. Full history: `RE_STATE.md` (sensor work runs up to "2026-09-18 — TYPING WAS A REAL GAP";
+the API contract is in `SERVE_API.md`).
+
+## The goal
+A local API (`gofast serve`) the app calls **instead of bypass.fast**, with which a full Zalando flow passes:
+www `/nike/` → accounts `/authenticate` → `username-lookup` 200 → `credentials-check` 200 → `registrations` 204 →
+`passcode/complete` 204 → add-to-cart. Two layers have to be solved per flow:
+
+| Layer | Produces | Our endpoint | Provider equivalent |
+|---|---|---|---|
+| `_abck` sensors | 3+ `sensor_data` POSTs per page, `_abck` must reach `~0~` on accounts | `POST /sensor` (pure Go), `POST /sensor-sandbox` (cold script versions) | bypass.fast `mode:"sensor"` |
+| SBSD | 2-3 `{"body":…}` POSTs per page | `POST /sbsd-experiment` (research only) | bypass.fast `mode:"sbsd"` |
+
+"Done" means: N consecutive fresh flows with **no provider call at all** that reach `registrations 204` at about bypass.fast's rate.
+
+## Where we are (measured from the HARs, 2026-10-04)
+Per accounts session, `_abck` after each sensor POST. "p3" means cleared by the third post, which is how every bypass.fast session clears.
+
+| Sensors from | Sessions | Cleared by p3 | Cleared at all | HARs |
+|---|---|---|---|---|
+| bypass.fast | 47 | **46** | 47 | flow, dee, daa, dd, pa, nicehugew |
+| ours, 10-01 (`localhost:8080/sensor`) | 8 | **0** | 0 | done, check, aap, apa, a2, d2a, 22a×2 |
+| ours, 10-02 | 10 | **4** | 7 (3 cleared at p4) | awda×3, ada2×3, ap2×4 |
+| ours, 09-18 (RE_STATE) | 7 | 5 | 5 | typing fix run, interleaved with hyper 7/7 |
+| ours, 10-10 (`gofast flow`, charsum fix) | 23 | **12** | 12 | 2/3 + 6/10 (alternating) + 4/10 (apa.har) |
+| bypass.fast, 10-10 | 18 | **18** | 18 | 3/3 + 10/10 (alternating) + 5/5 (bypass.har) |
+
+**10-10 update.** The accounts deliveries now use a sixth ajr kind (`charsum`, AJR_CHARSUM.md); before the fix every
+`/sensor` on them was a 422. With it, ours clears ~50% by p3 against bypass 100% on the same deliveries, and every
+username-lookup passed (23/23 ours, including `~-1~`). Decoded diff (RE_STATE 2026-10-10 cont.): nothing separates our
+cleared sessions from our failed ones; against bypass, ours reuses one device + one set of perf timings on every
+session and types without ever clicking, while bypass rotates the device per session, never types and always clicks
+once. Plan: PLAN.md "Plan v2".
+
+- 10-01 aap/aad ran with the PC clock **+27.8 s fast**, which is fixed now. apa, a2, d2a and 22a ran after the fix and still got 0/5.
+  So the 0/8 is not only the clock.
+- www-page sensors stay `~-1~` in **every** run, bypass.fast included. Only the accounts page has to clear.
+- **`_abck` mostly decides `username-lookup`:** in every session with `~0~` before the lookup, the lookup returned 200, except pa (after
+  registrations had already been denied) and nicehugew S72 (the end of a 20-minute run). Most 403 halts came from sessions that never
+  reached `~0~`. A few `~-1~` lookups still passed: check, awda S3/S5, ap2 S5. This supersedes the "open" note in SBSD_STATUS.md:
+  the halt is mostly the sensor layer.
+- Unknown: which binary served `localhost:8080` in each run. Always compare exe vs `*.go` mtimes (memory: check-binary-is-fresh).
+  `gofast-fast.exe` was built 10-02 08:36, so the 10-01 runs used something older.
+
+**10-12 update — parity reached.** The default login sensor is now `grid_clone,clone_mouse_shift`: a recorded
+provider session that cleared, re-identified to our session (ver, URLs, din/dvc order, UA, locale, tid, clock
+fields, charsum ajr, dvc hash), with its mouse path moved per session. Measured against bypass on the same
+deliveries from fresh Polish residential IPs: **ours 10/10 by post 3, lookups 10/10; bypass 10/10, lookups 9/10**.
+How it was found (PLAN.md, 10-11/10-12): bisecting a clone that cleared 10/10 — our meta, field set, machine and
+constants were harmless; our generated mouse rows dropped it to 0/5. The old generator stays as `none`.
+
+**10-13 — what "parity" still lacks for a product.** Confirmed again with our sensor in both SBSD arms (18/18 by p3,
+runs\sbsd-ours-1). But every pool session is a recorded bypass post, so (1) growing the pool needs bypass runs, and
+(2) nobody has measured how many times one recording can be replayed. "What we lack" below is the 10-04 view; the
+current list is PLAN.md Plan v3 S1-S3 (replay durability, a non-bypass recording source, coverage when the clone
+falls back to the generator).
+
+## API contract today vs bypass.fast
+```
+ours   POST /sensor  {abck, bmsz, version:"3", pageUrl, userAgent, script, scriptUrl, acceptLanguage, ip, context}
+                  -> {context, sensorData, userAgent}            (later posts send the returned context back)
+bypass POST /v1/solve/akamai {mode:"sensor", url, ua, abck, bm_sz, script, script_url, accept_language,
+                              config:{mouse,keyboard}}
+                  -> {sensor_data, script_id, session, language, ua, success, cost}
+bypass POST /v1/solve/akamai {mode:"sbsd", url, ua, script, script_url, sbsd_o, accept_language} -> {body, success, cost}
+```
+Ours is stateful through `context`; bypass.fast is stateless per call. Ours needs `anchorMs` (the script GET time) on the first call,
+see SERVE_API.md. The app already speaks both shapes.
+
+## What we lack (in priority order)
+1. **Sensor clear rate.** It regressed from 71% (09-18) to 0-40% (10-01/02), while bypass.fast is at 98%. This is the main blocker, and
+   it also drives most lookup 403s. Not yet known: whether it is new deliveries, a stale binary on :8080, or the
+   flow's timing (the time between the script GET and the first POST; SERVE_API says a POST 8.5 s late did not clear).
+   Known unproven differences vs hyper (RE_STATE 09-18): `ffs`/`inf` (we send a baked frame list; hyper and the script send empty),
+   `sww` (`ext:"53|0,0,0"`, `s024:0`), `mst.fct` (ours 1, hyper 146).
+2. **Cold script versions.** `/sensor` answers 422 on some deliveries (`ver`/`key` partial string-table crack; some 9-/10-check
+   `din`/`dvc` classes) and needs one `/sensor-sandbox` call (~25 s, wred) per script version. Builds rotate within hours,
+   so production needs the 422 → sandbox → retry path in the client, or a warm-up when a new version is seen.
+3. **SBSD without the provider.** Not proven necessary or unnecessary. awda passed 3/3 registrations with generated SBSD bodies,
+   but the sensors there cleared in only 1-2 of 3 sessions. See SBSD_STATUS.md. There is no production SBSD endpoint
+   yet, only `/sbsd-experiment` with autolearn, and autolearn itself calls bypass.fast for every new build.
+4. **A production SBSD route** shaped like bypass.fast's `mode:"sbsd"`: it must learn new builds without a provider body.
+   Today learning needs one real body per build (`gofast sbsd learn`).
+
+## What is needed next (concrete runs; the user runs the server, never start it from a chat)
+1. **Pin the binary**, then run 10 fresh flows with ours for sensors and bypass.fast for SBSD. The only thing measured is the sensor
+   clear rate on accounts (p3 and p4). Record the delivery (`ver`) per session. Compare it with an interleaved bypass.fast-sensor arm on the
+   same deliveries, as on 09-18. This tells whether the regression is the generator or the deliveries.
+2. If ours < bypass on the same delivery, diff ours against bypass's posts on that delivery
+   (`gofast harcompare --har x.har`) and test the three known differences one at a time, with guard rails (memory:
+   akamai-sensor-re): `--repeat 3`, interleaved arms, order flipped.
+3. Once the sensor clears ≥ 80%: run 10 flows with **ours for both layers** (level-1 SBSD), graded by `username-lookup` and
+   `registrations`, not by `bm_sc`. If they pass, the provider is out of the loop for warm script versions.
+4. Then the production work: an SBSD endpoint with the bypass.fast shape, the 422/sandbox warm-up path, and a per-session
+   retry, because failures are per session and not sticky (RE_STATE 09-17).
+
+## How to measure (scripts used for this file)
+The per-session table comes from a Python pass over the HARs (sessions split at `GET /authorize`; provider = `localhost:8080/sensor`
+vs bypass.fast `mode:"sensor"`; `_abck` read from the set-cookie on each accounts `sensor_data` POST). Sessions with no sensor
+POST are the post-login SSO hop; ignore them. The HARs are large (`nicehugew.har` is 605 MB), so use Python `json`, not Node.
+
+Since 2026-10-04 this is `gofast harclear <file.har> ...` (streams the HAR, same session rules, plus gap / anchorMs / SBSD
+origin columns and per-delivery totals). It reproduces the table above (bypass 48/47/48 — one more nicehugew session than
+the Python pass). `gofast flow` runs the app's flow itself and prints the same totals.

@@ -1,0 +1,427 @@
+package sensor
+
+import (
+	_ "embed"
+	"encoding/json"
+	"math/rand"
+	"strconv"
+	"strings"
+)
+
+// gridclone.go is the `grid_clone` experiment (experiment.go): post a real provider session's grids, with only
+// our session's identity and the values derived from it substituted.
+//
+// WHY. After the clock/ucs fixes, bypass_shape, mouse60 and the device pool, ours still clears ~30-40% against
+// bypass's 100% from the same client, fresh IPs and the same deliveries (PLAN.md, 10-11/10-12). Every single
+// difference we could name has been tried. This asks the question the other way round: if the whole grid is
+// bypass's — device, behaviour, field set and order, meta, f3 — does ours clear like bypass?
+//
+//   - yes: the gap is in grid content; bisect by putting our blocks back one at a time;
+//   - no:  the gap is outside the grid content (the wire framing, the per-session derived values below, or
+//     how the flow uses our API), and grid A/B testing has been looking in the wrong place.
+//
+// Substituted (session-bound or derived): ver, pur, ffl, the din order and dvc permutation (ApplyScriptData),
+// the UA build and locale, tid, sts/hal, the Date strings, hz1/dd2/ww8, ucs, jsrf1/jsrf2, ajr (charsum over
+// the clone's own delt and our UA) and the dvc prefix (over the clone's tovl/delt and our ajr/sts/UA).
+// Kept from the provider post: everything else, including mev/kev, the counters and ages, the device, meta
+// and f3.
+
+// gridPool holds cleared provider sessions, harvested by `gofast gridpool <hars>`.
+//
+//go:embed grid_pool.json
+var gridPoolRaw []byte
+
+var gridPool = func() []Progression {
+	var p []Progression
+	if err := json.Unmarshal(gridPoolRaw, &p); err != nil {
+		panic("sensor: bad embedded grid_pool.json: " + err.Error())
+	}
+	return p
+}()
+
+// GridPoolSize is the number of provider sessions grid_clone can draw from.
+func GridPoolSize() int { return len(gridPool) }
+
+// clonePick is the pool session a grid_clone session replays: `clone_pin_<n>` pins pool session n for every
+// session (PLAN.md Plan v3 S1: how many times can one recording be replayed?), otherwise one is drawn per
+// session from the anchor.
+func clonePick(anchorMs int64, activity []*LoginActivity) int {
+	if len(activity) > 0 && activity[0] != nil {
+		for _, f := range strings.Split(activity[0].Exp, ",") {
+			if n, ok := clonePinIndex(f); ok {
+				return n
+			}
+		}
+	}
+	return rand.New(rand.NewSource(anchorMs ^ 0x636c6f6e65)).Intn(len(gridPool)) // "clone"
+}
+
+// clonePinIndex reads a `clone_pin_<n>` toggle; ok only for an index inside this build's pool.
+func clonePinIndex(toggle string) (int, bool) {
+	s, found := strings.CutPrefix(toggle, "clone_pin_")
+	if !found {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 || n >= len(gridPool) || strconv.Itoa(n) != s {
+		return 0, false
+	}
+	return n, true
+}
+
+// genGridClone builds post postIdx from one pool session, chosen per session from the anchor. ok is false
+// when the pool is empty, the session has no post postIdx, or the delivery's ajr is row-based (only the
+// rowless heads — charsum, digitops — are rebuilt here) — the caller then falls back to the default generator.
+func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageURL, scriptURL, ua, acceptLanguage string,
+	anchorMs int64, postIdx int, rng *rand.Rand, activity ...*LoginActivity) (string, bool) {
+	if len(gridPool) == 0 || !sd.Ajr.Rowless() {
+		return "", false
+	}
+	pick := clonePick(anchorMs, activity)
+	prog := gridPool[pick]
+	if postIdx >= len(prog.Posts) {
+		return "", false
+	}
+	if len(activity) > 0 && activity[0] != nil {
+		activity[0].Clone = pick + 1
+	}
+	b := prog.Posts[postIdx]
+	g := b.Canon
+	if sd.Valid() == nil {
+		if applied, err := ApplyScriptData(g, sd); err == nil {
+			g = applied
+		}
+	}
+	if section0 != "" {
+		g = SetGridField(g, "ver", strconv.Quote(section0))
+	}
+	if pageURL != "" {
+		g = SetGridField(g, "pur", strconv.Quote(pageURL))
+	}
+	if seg := fflToken(scriptURL); seg != "" {
+		g = SetGridField(g, "ffl", strconv.Quote(seg))
+	}
+	g = normalizeUAVersion(g, ua)
+	g = applyLoginLocale(g, acceptLanguage)
+
+	sc := drawSessionConstants(rand.New(rand.NewSource(anchorMs)))
+	stsMs := anchorMs
+	g = SetGridField(g, "tid", strconv.Quote(sc.Tid))
+	g = SetGridField(g, "sts", strconv.FormatInt(stsMs, 10))
+	g = SetGridField(g, "hal", halfEpoch(stsMs))
+	for _, k := range []string{"s025", "s026"} {
+		if cur, ok := GetGridField(g, k); ok {
+			g = SetGridField(g, k, strconv.Quote(akamaiDateLike(strings.Trim(cur, `"`), anchorMs)))
+		}
+	}
+	hz1 := stsMs / 4064256
+	g = SetGridField(g, "hz1", strconv.FormatInt(hz1, 10))
+	g = SetGridField(g, "dd2", strconv.FormatInt(hz1/23, 10))
+	if w, ok := GetGridField(g, "ww8"); ok && strings.TrimSpace(w) != "0" {
+		g = SetGridField(g, "ww8", strconv.FormatInt(hz1/23/6, 10))
+	}
+	if ua != "" {
+		g = SetGridField(g, "ucs", strconv.Quote(strconv.Itoa(uaCharSum(ua))))
+	}
+	if _, ok := GetGridField(g, "jsrf1"); ok {
+		j1, j2 := jsrfPair(rng, stsMs)
+		g = SetGridField(g, "jsrf1", strconv.Itoa(j1))
+		g = SetGridField(g, "jsrf2", strconv.Itoa(j2))
+	}
+
+	// clone_mouse_ours: OUR generated mouse stream in place of the provider's move rows, over the same span
+	// (from the clone's first move to its claimed age) and inside the clone's window; the provider's click rows
+	// stay. mc, mevl, tovl and tst follow, so the clone stays self-consistent. Applied before ajr/dvc, which
+	// hash tovl.
+	if expOn(activity, "clone_mouse_ours") {
+		g = cloneWithOurMouse(g, anchorMs, expOn(activity, "mouse60"))
+	}
+	// clone_mouse_shift: the clone's OWN path, moved as a whole by a per-session offset (120-300 px across,
+	// 80-200 px down/up) — same speeds and timing, different place on the page. Does position matter?
+	// clone_device_pool: a different machine from device_pool.json in the clone, on every post (the opening
+	// post keeps its empty dme/doe), the even sww keys dropped so no GPU string is left behind. Kept only when the
+	// session's whole recorded path fits the new window; otherwise the clone keeps its own machine.
+	if expOn(activity, "clone_device_pool") {
+		if ng := cloneWithPoolDevice(g, anchorMs, postIdx); cloneMouseFits(ng, anchorMs, prog) {
+			g = ng
+		}
+	}
+	if expOn(activity, "clone_mouse_shift") {
+		g = cloneShiftMouse(g, anchorMs)
+	}
+	// clone_age_late: the clone's active posts claim to have been sent 1.5-2.5 s after their last event
+	// (the provider's go out 3-280 ms after it). Same late-by per session, so the ages stay ordered.
+	if expOn(activity, "clone_age_late") && postIdx > 0 {
+		late := 1500 + int(anchorMs%1001)
+		g = SetGridField(g, "delt", strconv.Itoa(gridInt(g, "delt")+late))
+		g = SetGridField(g, "ssts", strconv.Itoa(gridInt(g, "ssts")+late))
+	}
+	//   clone_misc_ours: the canonical's values for the small constant fields our generator never varies
+	//   (form frames, capability blocks, fct, …) in place of the provider's.
+	if expOn(activity, "clone_misc_ours") && postIdx > 0 {
+		for _, k := range cloneMiscKeys {
+			if v, ok := GetGridField(loginCanonRaw, k); ok && strings.Count(g, `"`+k+`":`) == 1 {
+				g = SetGridField(g, k, v)
+			}
+		}
+	}
+
+	delt := gridInt(g, "delt")
+	tovl := gridInt(g, "tovl")
+	ajrVal, _ := RowlessAjr(sd.Ajr, rng, delt, ua) // Rowless() was checked on entry
+	g = SetGridField(g, "ajr", strconv.Quote(ajrVal))
+	if v, ok := dvcPermFromCanonical(g); ok {
+		post := postIdx
+		if ajt, ok := GetGridField(g, "ajt"); ok {
+			if f := strings.Split(strings.Trim(ajt, `"`), ","); len(f) == 2 {
+				post = atoiOr(f[1], postIdx)
+			}
+		}
+		prefix, n := synthDvcPrefix(tovl, post, delt, ajrVal, stsMs, ua)
+		g = replaceBetween(g, `"dvc":"`, `"`, prefix+","+strconv.Itoa(n)+","+v)
+	}
+
+	// Bisection toggles (grid_clone cleared 10/10 on 10-12): put one of OUR blocks back into the clone.
+	//   clone_sww_odd    the clone's sww without the even keys, as our generator and the real browser send it
+	//   clone_meta_ours  our plaintext meta pattern and f3 instead of the provider post's
+	if expOn(activity, "clone_sww_odd") && postIdx > 0 {
+		g = adaptSwwOnly(g)
+	}
+	//   clone_device_ours  our canonical machine's values for every device-pool key (screen, GPU, ssh, memory,
+	//                      perf, dme/doe, wsl) in place of the provider's — the mirror image of device_pool
+	if expOn(activity, "clone_device_ours") && postIdx > 0 {
+		for _, k := range devicePoolKeys {
+			if v, ok := GetGridField(loginCanonRaw, k); ok && strings.Count(g, `"`+k+`":`) == 1 {
+				g = SetGridField(g, k, v)
+			}
+		}
+	}
+	meta, f3 := b.Meta, b.Field3
+	if expOn(activity, "clone_meta_ours") {
+		sc2 := drawSessionConstants(rand.New(rand.NewSource(anchorMs)))
+		meta, f3 = loginMeta(postIdx, sc2.MetaB, sc2.MetaF), 0
+		if postIdx == 0 {
+			f3 = 2048
+		}
+	}
+
+	transposed := transpose(g, ":", transposeSeed)
+	return "3;0;1;" + strconv.Itoa(f3) + ";" + strconv.Itoa(cipherSeed) + ";" +
+		encodeV3(section0, meta, cipherSeed, transposed), true
+}
+
+// cloneMiscKeys are the constant non-device, non-behaviour fields where our canonical and the provider differ
+// (PLAN.md 10-11): the form-frame lists, s017/s171, fct, and the capability blocks s170/s177/s183.
+var cloneMiscKeys = []string{"ffs", "inf", "s017", "s171", "fct", "s170", "s177", "s183"}
+
+// cloneWithOurMouse swaps the clone's move rows for our generator's (see clone_mouse_ours).
+func cloneWithOurMouse(g string, anchorMs int64, sixty bool) string {
+	raw, ok := GetGridField(g, "mev")
+	if !ok {
+		return g
+	}
+	var mev string
+	if json.Unmarshal([]byte(raw), &mev) != nil || mev == "" {
+		return g
+	}
+	var clicks []mouseRow
+	first := -1
+	for _, row := range strings.Split(strings.TrimSuffix(mev, ";"), ";") {
+		f := strings.Split(row, ",")
+		if len(f) < 5 {
+			continue
+		}
+		r := mouseRow{idx: atoiOr(f[0], 0), typ: atoiOr(f[1], 1), t: atoiOr(f[2], 0), x: atoiOr(f[3], 0), y: atoiOr(f[4], 0)}
+		if r.typ == 1 {
+			if first < 0 {
+				first = r.t
+			}
+			continue
+		}
+		clicks = append(clicks, r)
+	}
+	if first < 0 {
+		return g
+	}
+	age := gridInt(g, "delt")
+	ours, times := sessionMouseStreamOpt(anchorMs, gridInt(g, "wiw"), gridInt(g, "wih"), sixty)
+	// our stream starts ~350-500 ms after its origin; place that origin so our first move lands on the clone's
+	offset := first
+	if len(ours) > 0 {
+		offset = first - ours[0].t
+	}
+	for i := range ours {
+		ours[i].t += offset
+	}
+	ours = mouseRowsUpTo(ours, age)
+	moves := mouseEventsUpTo(times, age-offset)
+	// merge the provider's clicks back in by time; each click is one more event in the global counter
+	var rows []mouseRow
+	ci := 0
+	extra := 0
+	for _, r := range ours {
+		for ci < len(clicks) && clicks[ci].t <= r.t {
+			c := clicks[ci]
+			c.idx = r.idx + extra
+			rows = append(rows, c)
+			extra++
+			ci++
+		}
+		r.idx += extra
+		rows = append(rows, r)
+	}
+	for ; ci < len(clicks); ci++ {
+		c := clicks[ci]
+		c.idx = moves + extra
+		rows = append(rows, c)
+		extra++
+	}
+	oldMevl := gridInt(g, "mevl")
+	newMevl := mevlOf(rows)
+	mc := moves + extra
+	if len(rows) > mc {
+		mc = len(rows)
+	}
+	tovl := gridInt(g, "tovl") - oldMevl + newMevl
+	tst := gridInt(g, "tst")
+	if old := gridInt(g, "tovl"); old > 0 {
+		tst = int(int64(tst) * int64(tovl) / int64(old))
+	}
+	g = SetGridField(g, "mev", strconv.Quote(formatMev(rows)))
+	g = SetGridField(g, "mc", strconv.Itoa(mc))
+	g = SetGridField(g, "mevl", strconv.Itoa(newMevl))
+	g = SetGridField(g, "tovl", strconv.Itoa(tovl))
+	g = SetGridField(g, "tst", strconv.Itoa(tst))
+	return g
+}
+
+// cloneWithPoolDevice puts the session's pool machine into one clone post (see clone_device_pool).
+func cloneWithPoolDevice(g string, anchorMs int64, postIdx int) string {
+	keys := devicePoolKeys
+	if postIdx == 0 {
+		keys = nil
+		for _, k := range devicePoolKeys {
+			if k != "dme" && k != "doe" {
+				keys = append(keys, k)
+			}
+		}
+	}
+	oldDm, oldDe := gridInt(g, "dmvl"), gridInt(g, "devl")
+	g, _ = applyPoolDevice(g, anchorMs, keys...)
+	if postIdx > 0 {
+		g = adaptSwwOnly(g)
+		// dmvl/devl are the dme/doe durations and tovl sums them: keep all three in step with the new machine
+		dm, de := oldDm, oldDe
+		if v, ok := fieldValue(g, "dme"); ok {
+			if f := strings.Split(v, ","); len(f) > 1 {
+				dm = atoiOr(f[1], dm)
+			}
+		}
+		if v, ok := fieldValue(g, "doe"); ok {
+			if f := strings.Split(v, ","); len(f) > 1 {
+				de = atoiOr(f[1], de)
+			}
+		}
+		g = SetGridField(g, "dmvl", strconv.Itoa(dm))
+		g = SetGridField(g, "devl", strconv.Itoa(de))
+		g = SetGridField(g, "tovl", strconv.Itoa(gridInt(g, "tovl")-oldDm-oldDe+dm+de))
+	}
+	return g
+}
+
+// cloneMouseFits reports whether the session's recorded path (its last post, the longest) fits inside the
+// window this grid now reports — the condition for swapping the machine without pushing rows off-screen.
+func cloneMouseFits(g string, anchorMs int64, prog Progression) bool {
+	w, h := gridInt(g, "wiw"), gridInt(g, "wih")
+	if w == 0 || h == 0 || len(prog.Posts) == 0 {
+		return false
+	}
+	raw, ok := GetGridField(prog.Posts[len(prog.Posts)-1].Canon, "mev")
+	if !ok {
+		return true
+	}
+	var mev string
+	if json.Unmarshal([]byte(raw), &mev) != nil {
+		return true
+	}
+	minX, minY, maxX, maxY := 1<<30, 1<<30, -1, -1
+	for _, row := range strings.Split(strings.TrimSuffix(mev, ";"), ";") {
+		if f := strings.Split(row, ","); len(f) >= 5 {
+			x, y := atoiOr(f[3], 0), atoiOr(f[4], 0)
+			minX, minY, maxX, maxY = min(minX, x), min(minY, y), max(maxX, x), max(maxY, y)
+		}
+	}
+	return maxX < 0 || (maxX < w-20 && maxY < h-20) || (maxX-minX < w-41 && maxY-minY < h-41)
+}
+
+// cloneShiftMouse translates every mev row of the clone (see clone_mouse_shift), keeping the counters
+// consistent. The offset is chosen so the whole path stays inside the window.
+func cloneShiftMouse(g string, anchorMs int64) string {
+	raw, ok := GetGridField(g, "mev")
+	if !ok {
+		return g
+	}
+	var mev string
+	if json.Unmarshal([]byte(raw), &mev) != nil || mev == "" {
+		return g
+	}
+	var rows []mouseRow
+	minX, minY, maxX, maxY := 1<<30, 1<<30, -1, -1
+	for _, row := range strings.Split(strings.TrimSuffix(mev, ";"), ";") {
+		f := strings.Split(row, ",")
+		if len(f) < 5 {
+			continue
+		}
+		r := mouseRow{idx: atoiOr(f[0], 0), typ: atoiOr(f[1], 1), t: atoiOr(f[2], 0), x: atoiOr(f[3], 0), y: atoiOr(f[4], 0)}
+		rows = append(rows, r)
+		minX, minY, maxX, maxY = min(minX, r.x), min(minY, r.y), max(maxX, r.x), max(maxY, r.y)
+	}
+	if len(rows) == 0 {
+		return g
+	}
+	w, h := gridInt(g, "wiw"), gridInt(g, "wih")
+	rr := rand.New(rand.NewSource(anchorMs ^ 0x7368696674)) // "shift"
+	dx := 120 + rr.Intn(181)
+	if rr.Intn(2) == 0 {
+		dx = -dx
+	}
+	dy := 80 + rr.Intn(121)
+	if rr.Intn(2) == 0 {
+		dy = -dy
+	}
+	// keep inside the window: pull the offset back toward zero where it would leave it
+	dx = max(min(dx, w-21-maxX), -minX)
+	dy = max(min(dy, h-21-maxY), -minY)
+	for i := range rows {
+		rows[i].x += dx
+		rows[i].y += dy
+	}
+	oldMevl, newMevl := gridInt(g, "mevl"), mevlOf(rows)
+	tovl := gridInt(g, "tovl") - oldMevl + newMevl
+	tst := gridInt(g, "tst")
+	if old := gridInt(g, "tovl"); old > 0 {
+		tst = int(int64(tst) * int64(tovl) / int64(old))
+	}
+	g = SetGridField(g, "mev", strconv.Quote(formatMev(rows)))
+	g = SetGridField(g, "mevl", strconv.Itoa(newMevl))
+	g = SetGridField(g, "tovl", strconv.Itoa(tovl))
+	g = SetGridField(g, "tst", strconv.Itoa(tst))
+	return g
+}
+
+// adaptSwwOnly drops the legacy (even) sww keys, as adaptToCurrentScriptGen does for our grid, without adding
+// the s1xx fields (the clone already carries its own).
+func adaptSwwOnly(g string) string {
+	sww, ok := GetGridField(g, "sww")
+	if !ok {
+		return g
+	}
+	trimmed := sww
+	for _, k := range legacySwwKeys {
+		trimmed = deleteObjectKey(trimmed, k)
+	}
+	if trimmed != sww {
+		g = SetGridField(g, "sww", trimmed)
+	}
+	return g
+}

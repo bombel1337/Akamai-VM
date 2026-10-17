@@ -51,6 +51,20 @@ type ExtractedScriptData struct {
 	Confidence ExtractConfidence
 	// Canonical is the pre-transpose grid akrun's run produced, kept for diagnosis.
 	Canonical string
+	// SeedCandidate is a transpose seed that WAS found but is not trusted on its own, because section0
+	// came from the same table crack and did not resolve (staticextract.go). It is not a usable constant;
+	// it exists so a caller holding other evidence — a cached delivery matching this script's din and dvc
+	// — can recognise the same version.
+	SeedCandidate int
+	// AjrInferred marks an ajr format whose push/unshift was inferred rather than stated in the source
+	// (pipeline.AjrFormat.MethodInferred). serve confirms such a format against the script's own payloads
+	// when node is available.
+	AjrInferred bool
+	// AjrPartial is an ajr format whose shape was read but whose last parameter was not (a divisors head:
+	// the list limit is known, the max/min reducer is a decoder-hidden name). serve passes it to the
+	// payload inference as a hint, so a handful of samples cannot be ambiguous about the parameter that
+	// WAS read.
+	AjrPartial *AjrEncoding
 	// Notes carries human-readable detail about anything that could not be recovered.
 	Notes []string
 }
@@ -107,11 +121,17 @@ func runAkrun(script, bmsz, ua, abck string) (akrunOutput, error) {
 // ExtractScriptDataLocal recovers what it can of a delivery's ScriptData using only the script + Node.
 // It never guesses: fields it cannot establish are left zero and flagged in Confidence/Notes.
 func ExtractScriptDataLocal(script, bmsz, ua, abck string) (ExtractedScriptData, error) {
-	var res ExtractedScriptData
 	run, err := runAkrun(script, bmsz, ua, abck)
 	if err != nil {
-		return res, err
+		return ExtractedScriptData{}, err
 	}
+	return extractedFromRun(run), nil
+}
+
+// extractedFromRun reads the constants out of one akrun run, so a caller that also needs the run's
+// sensors (localver.go reads the ajr format off them) pays for a single node spawn, not two.
+func extractedFromRun(run akrunOutput) ExtractedScriptData {
+	var res ExtractedScriptData
 
 	// KEY — from akamai's own shuffle pair. bruteSeedFromPair demands the full pre->post permutation
 	// match, so it yields the exact seed rather than a collision (RE_STATE S11cont3).
@@ -152,7 +172,7 @@ func ExtractScriptDataLocal(script, bmsz, ua, abck string) (ExtractedScriptData,
 	}
 	if res.Canonical == "" {
 		res.Notes = append(res.Notes, "no canonical grid recovered: din/dvc unavailable")
-		return res, nil
+		return res
 	}
 
 	// DIN — read the block's field order and map back through dinBaseOrder. Under the Node mock this
@@ -194,7 +214,7 @@ func ExtractScriptDataLocal(script, bmsz, ua, abck string) (ExtractedScriptData,
 		res.Notes = append(res.Notes, "dvc field not found in the recovered canonical")
 	}
 
-	return res, nil
+	return res
 }
 
 // dinPermFromCanonical maps a canonical grid's din field order back to indices into dinBaseOrder.

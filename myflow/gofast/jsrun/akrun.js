@@ -257,6 +257,33 @@ try {
       } catch (e) { _P.stderr.write('SHA TAP: capture threw ' + e.message + '\n'); }
     };
   }
+  // STRING TAP: report where a wanted string is first produced, for tracing a constant back to its source.
+  //
+  // Unlike SHA TAP this does NOT rewrite the delivery — it wraps globals the script calls — so the
+  // self-hash its string decoders are seeded by stays intact and the run stays comparable to an untapped
+  // one. Set AKRUN_STR_TAP to the string to watch (or a regexp with AKRUN_STR_RE=1).
+  if (_P.env.AKRUN_STR_TAP) {
+    const want = _P.env.AKRUN_STR_TAP;
+    const re = _P.env.AKRUN_STR_RE === '1' ? new RegExp(want) : null;
+    const hit = s => typeof s === 'string' && (re ? re.test(s) : s.indexOf(want) >= 0);
+    global.__STRHITS = [];
+    const note = (where, s) => {
+      if (!hit(s) || global.__STRHITS.length >= 40) return;
+      global.__STRHITS.push(where + ' :: ' + String(s).slice(0, 80) + ' :: ' +
+        String(new Error().stack || '').split('\n').slice(2, 6).join(' | '));
+    };
+    const fcc = String.fromCharCode;
+    String.fromCharCode = function () { const r = fcc.apply(String, arguments); note('fromCharCode', r); return r; };
+    const join = Array.prototype.join;
+    Array.prototype.join = function () { const r = join.apply(this, arguments); note('join', r); return r; };
+    const concat = String.prototype.concat;
+    String.prototype.concat = function () { const r = concat.apply(this, arguments); note('concat', r); return r; };
+    const slice = String.prototype.slice;
+    String.prototype.slice = function () { const r = slice.apply(this, arguments); note('slice', r); return r; };
+    const repl = String.prototype.replace;
+    String.prototype.replace = function () { const r = repl.apply(this, arguments); note('replace', r); return r; };
+    _P.stderr.write('STR TAP: watching ' + JSON.stringify(want) + '\n');
+  }
   global.__SRC = SRC;
   (0, eval)(globalThis.__SRC);
 } catch (e) { evalErr = (e && e.stack) ? e.stack.split('\n').slice(0, 3).join(' | ') : String(e); }
@@ -363,6 +390,10 @@ try {
   _P.stdout.write('V3SENSORS=' + JSON.stringify(v3all.slice(0, 6)) + '\n');
   // SHA-256 preimages captured by the tap, newest last. Written to a file rather than stdout because
   // there are thousands and they are long; the stdout line just says how many.
+  if (global.__STRHITS) {
+    _P.stderr.write('STRHITS=' + global.__STRHITS.length + '\n');
+    for (const h of global.__STRHITS) _P.stderr.write('  STRHIT ' + h + '\n');
+  }
   if (global.__SHAIN && global.__SHAIN.length) {
     const p = require('path').join(__dirname, '_sha_inputs.json');
     try {

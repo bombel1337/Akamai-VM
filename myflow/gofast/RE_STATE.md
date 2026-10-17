@@ -11730,3 +11730,620 @@ Remaining ours-vs-hyper stable differences, in order of suspicion: `ffs`/`inf` (
 from the Sept 12 capture; hyper AND the script itself send empty), `sww` (hyper carries "ext":"53|0,0,0"
 and s024:0), `mst.fct` (ours 1, hyper 146). Note our field SET is more faithful than hyper's — we emit
 exactly what the script collects, hyper omits ten fields it does collect (s150, s166, s170-s184).
+
+---
+
+## 2026-09-29/30 — the second akamai layer (SBSD): what it is, and what is solved
+
+**Why it matters.** A flow that clears `_abck` still gets `403 edge_error: halt` on its first protected request
+(`username-lookup`) unless it also (a) made `GET /api/sso/consents` (its response issues `bm_sv`) and (b) POSTed
+the SBSD payloads. Proven by `check.har` (200) against `done.har` / `done2.har` (403, gofast AND hyper). A real
+Chrome 154 (`here.har`) does both, plus a `/akam/13/pixel_<id>` POST that is NOT yet analysed.
+
+**The SBSD body — recipe, exact for all 6 real captures (3 browser, 3 bypass.fast), byte-for-byte round trip:**
+
+    body = SubstitutionCipher( Transpose( JSON, ",", transposeSeed ), cipherSeed )
+
+- cipher and transpose are the SENSOR's, unchanged (`sensor.EncryptSub` / `sensor.Transpose`, now exported in
+  `sensor/cipher_export.go`); the transpose splits on `,`.
+- `cipherSeed` = sum of the char codes of the `v=` query parameter of the SBSD script's URL (2218 for
+  `4fb2f296-1160-a860-72d2-27d35df90210`). Cookie, UA and page URL do not move it. Verified on two scripts and 9
+  oracle samples (`a` -> 97, `12345` -> 255, last char +1 -> seed +1).
+- `transposeSeed` and `ver` are constants of the SCRIPT BUILD (10332 / `e2flJkDC0BkpFWEwrwyEgA==` for build
+  f34fdcd28655; 2826 / `+zl+cZAF9XACRUkd+hrYEg==` for dc41dc1fdcb3). Independent of cookie, UA, page. NOT literals
+  in the script, not md5/sha256 of it, not a char-code sum; computed at runtime from a constants table.
+  `parseInt` and `String.prototype.concat` hooks did not fire, so the computation is reached another way.
+- Plaintext, first post: `{"ver","signals","perf","s":"f","tid"}`; `signals` has exactly 120 fields in both real
+  scripts, named `<2-letter prefix><3 digits>` (`XH009`.. / `AG007`..). Later posts:
+  `{"ver","ke","me","te","se","tve","ts","ind","ref","f","s":"t","tid"}` with `f` = the first post as a string and
+  `me`/`ke` in the sensor's `idx,type,t,x,y` row format. The third browser post returned 202.
+- The key NAMES are built at runtime (no `XHnnn` literal anywhere in the script), and the ids are renumbered per
+  build, so a value's key differs between builds (`XH024` and `AG008` both hold `5fe01643-84`).
+
+**bypass.fast sends only first-post ("f") bodies, with a different random GPU in each call, and akamai accepted
+them** (200, bm_s updated, lookup 200). So the edge's check of SBSD CONTENT is weak; a well-formed f body with the
+right key names is the target.
+
+**The script is stable for hours, not per fetch:** byte-identical across www and accounts in one session, and
+across two sessions 17 minutes apart (1ab7f4a4c967 on 09-24). New builds appear over hours/days. So per-build
+work (ver, transposeSeed, key names) can be cached; only `v` changes per page load.
+
+**Tooling.** `jsrun/sbsdrun.js` is a research ORACLE (not the product): runs the SBSD script in akrun's mock with
+wrapped globals (never rewrites the script), taps JSON.stringify / join / btoa, and prints `SBSD=<json>`. It
+reproduces `ver`, the tapped plain -> mixed -> cipher triples, and 94 of the 120 real key names. The other 26 come
+from WebGL vendor/renderer, userAgentData high-entropy values, platform/languages and timezone — mock fidelity.
+`gofast harcompare --har x.har [--vs y.har]` decodes a flow's sensor posts and provider calls.
+Fixtures: `captures/sbsd/browser_here.json`, `captures/sbsd/bypass_check.json` (with a `constants` block).
+Code: `sbsd/cipher.go`, `sbsd/cipher_test.go` (Decode/Encode/CipherSeed).
+
+**Open:** (1) reading `ver` / `transposeSeed` / the key names statically instead of via the oracle; (2) the mapping
+key -> semantic value, needed to fill a NEW build's names with a real device's values; (3) the t-type posts;
+(4) the pixel POST; (5) whether akamai checks anything beyond well-formedness (only a live run can say).
+
+### 2026-09-30 — the `t=` parameter on the SBSD script URL
+
+`?v=<uuid>&t=<n>` appears only on pages that embed the interstitial (`www.zalando.pl/nike/`, `/myaccount/`); the
+accounts login page has none. **`t` is a server-issued challenge token, not part of the payload:**
+- the HTML puts `&t=<n>` in the script tag and sets `bm_sc=1~1~<n>~…` (t is its 3rd tilde field);
+- the SBSD POST goes to the script path with `?t=<n>` appended (`sbsd.PostURL`); the response moves the cookie
+  to `bm_sc=2~1~<n>`, and the next page load to `4~1~<n>` — a 1 -> 2 -> 4 state machine tied to the navigation;
+- with no `t` the POST URL has no query at all (accounts, 5 captured POSTs);
+- it is NOT in the cipher seed (`sum(v)+sum(t)`, `sum(t)` and `sum("v=..&t=..")` all fail to decode the
+  t-carrying bypass.fast body; `sum(v)` decodes it) and NOT in the decoded plaintext.
+Consequence for the generator: the body is unchanged by `t`; the endpoint has to hand back the POST URL and the
+client has to keep `bm_sc` in its jar. `script_url` may be passed with or without `t`. Tests: `TestPostURLFollowsT`,
+`TestTDoesNotEnterTheCipher` (four real POST URLs).
+
+### 2026-10-01 — SBSD strictness ladder: tooling built, live run still to do (Gate 1)
+
+The open question that sizes the whole SBSD job: does the edge check the CONTENT of a body, or only that it decodes?
+Built to answer it (all in `sbsd/`, driven by `gofast sbsd` and `POST /sbsd-experiment`):
+
+- **Learn constants from one real body.** `Learn`/`LearnAll`/`LearnBuild` search the 2^23 transpose seeds for one
+  that turns the decoded body into a well-formed message (`CheckShape`: key set, 60-200 signals named `^[A-Za-z]{2}[0-9]{3}$`,
+  13-digit `ts`, embedded `f` object that must itself be a valid first post). Valid JSON alone is NOT enough — comma-pieces
+  inside string values are interchangeable, so lookalike seeds exist; the shape check plus intersecting several bodies of
+  one build removes them, and an ambiguous result is refused rather than guessed. ~8 s per body.
+  Verified on real HARs: `here.har` -> build f34fdcd28655, seed 10332, ver `e2flJk…`, prefix XH (4 bodies);
+  `check.har` -> build dc41dc1fdcb3, seed 2826, ver `+zl+cZA…`, prefix AG (6 bodies). Both equal the oracle's values.
+- **Ladder** (`FirstPost.Mutate`, order-preserving so a replay is byte-exact): 0 replay (real message unchanged),
+  1 fresh (new tid, every 13-digit epoch and JS Date string moved to now), 2 fewer (a third of the signals removed),
+  3 scrambled (every value replaced by a random one of the same type/length), 4 renamed (values kept, another
+  build's names). Every rung round-trips through `Decode` under the build's own seeds (`TestBuildBodyDecodesBackUnderTheBuildsSeeds`).
+- **Outcome key:** L4 accepted -> only the constants matter; L3 ok but L4 not -> names matter, values do not;
+  L3 rejected -> values matter (the large case: canvas/audio/WebGL hashes). First rejected rung = what to reproduce.
+
+How to run it (the user runs it live; this repo never starts servers):
+1. `gofast sbsd learn --har <flow with a bypass.fast SBSD call or a browser SBSD post>` (store: `sbsd_builds.json`,
+   or `$GOFAST_SBSD_BUILDS`). Needs a body of the CURRENT build; builds rotate within hours.
+2. For a live page load: `gofast sbsd ladder --script <script file> --url <script url with v=[&t=]> [--level 0..4|all]`
+   prints one JSON line per rung `{level, name, build, postUrl, body}`; POST `{"body": <body>}` to `postUrl` with the
+   page's cookies, then call a protected endpoint (username-lookup) and record: SBSD status, `bm_s` change, lookup status.
+   Rungs are separate page loads (the cipher seed is per load), so each rung needs a fresh script GET.
+   Same thing over HTTP: `POST /sbsd-experiment {script(base64), script_url, level, learn:[{script_url, body}]}`.
+Gate 1 result: NOT YET MEASURED.
+
+### 2026-10-01 — flow.har: a GOOD flow with bypass.fast, 28 real bodies of ONE build
+
+`flow.har` (33 MB, recorded 15:40-15:49) is the user's own app driving bypass.fast end to end, and the protected calls
+pass (`username-lookup` 200, `credentials-check` 200, `passcode/complete` 204, then the SSO callback and the shop).
+`gofast sbsd learn --har flow.har` -> build **f2cc3d094f0b**, seed **10116**, ver `NcHcE2K8S46y75/aVUNgcg==`, prefix `KV`
+(28 bodies, all decode and round-trip; a 4th build of ground truth next to f34f/dc41/1ab7).
+`gofast sbsd inspect --har flow.har` decodes every body of a flow and lists the signals that differ between them.
+
+**The client sequence that passes** (what gofast's API contract has to describe; times are seconds into the HAR):
+- www.zalando.pl: `GET /` -> script GETs -> `POST /api/consents` -> `GET /nike/` (`bm_sc=1~1~<t>`) -> script GET with `&t=<t>`
+  -> solver -> SBSD POST to `<path>?t=<t>` (`bm_sc=2~1~<t>`) -> `GET /nike/` again (`bm_sc=4~1~<t>`) -> script GET (no `t`)
+  -> two more solver calls -> two SBSD POSTs to the bare path (200, 200) -> sensor POSTs. 3 SBSD POSTs per www load.
+- accounts.zalando.com: `GET /authenticate` -> sensor script GET -> `GET /api/sso/consents` (issues `bm_sv`) -> two solver
+  calls -> two SBSD POSTs to the bare path (200, 200) -> three sensor POSTs; `_abck` goes `-1`, `-1`, `~0~` -> `username-lookup` 200.
+- Every solver call carries the SAME `sbsd_o` (551 chars) = the `bm_so` cookie value from the page's first response.
+- The app posts the solver's `body` verbatim as `{"body": "<body>"}` (Go's `json.Marshal`, so `<`, `>`, `&` come out as `<`
+  etc. — the HAR shows it base64'd; equivalent JSON, the server accepts it).
+
+**What bypass.fast puts in a body (28/28 are FIRST posts, `s:"f"`; never a later `s:"t"`):** 87 of the 120 signals are identical
+in every body; **33 vary**, and the variation is a device profile drawn from a pool, not noise — 14 distinct profiles over 28
+bodies (each used for a pair of posts). Varying: GPU renderer/vendor strings (Intel UHD/HD, NVIDIA GeForce, AMD Radeon; vendor
+`Google Inc. (NVIDIA|Intel|AMD)`), screen height/width (1080/1200/1440, 1280/1680/1707), cores (6/12/4/24), memory (8/16/32),
+device pixel ratio (1/1.25/1.5), ~8 random numeric/hex hashes, two JS Date strings and one 13-digit epoch (time-shaped), page
+URL (accounts vs www), `userAgentData` brands JSON (4 variants), and a Chrome full version `154.0.8037.57|58|59|92` that does NOT
+match the UA header's `Chrome/154.0.0.0`.
+**So Akamai accepted 14 mutually different, partly self-inconsistent fingerprints and cleared the flow each time.** This is
+circumstantial evidence for Gate 1 outcome A/B (the edge does not validate values tightly) but it is NOT the ladder: bypass's
+bodies are all complete and well-formed, and rungs 2-4 (missing signals, wrong names) are still untested.
+
+### 2026-10-01 — autolearn, and why one body can leave the transpose seed ambiguous
+
+The first live attempt failed with 409: the script had rotated (f2cc -> 63f5997c4c22) within ~3 hours of the HAR that was
+learned from. `GOFAST_SBSD_AUTOLEARN=1` makes `/sbsd-experiment` learn unknown builds itself (forwards the app's own
+request + `x-api-key` to bypass.fast, learns from the answer; see SERVE_API.md).
+Measured on flow.har (28 bodies, one build): a SINGLE first post is ambiguous — seeds {10116, 1499702} both decode it, and
+so do the first six bodies together, because they all have the same number of comma pieces (same piece count -> same
+permutation -> a lookalike that parses stays a lookalike). Only a body with another piece count separates them (the full 28
+did). Handling: `LearnBuild` keeps the smallest candidate and records `AltSeeds`; a message with the SAME piece count as the
+template is built normally (`TestAmbiguousBuildIsServedSafely` checks that under the TRUE seed such a body is still a
+well-formed message, including when the lookalike was the one chosen); a message with another count (level 2) is refused with
+`AmbiguousSeedError` until the build is settled. `scrambleValue` now keeps commas inside values so level 3 keeps the count.
+
+### 2026-10-01 16:43 — (RETRACTED, see the correction below) "GATE 1, rung 1: level 1 accepted live"
+
+**CORRECTION (same day, after checking the bytes): THIS CONCLUSION WAS WRONG.** In `dee.har`, `daa.har` and `dd.har` every SBSD
+body POSTed to zalando (28/28, 14/14, 14/14) is byte-identical to a body bypass.fast returned in the same HAR — the app still
+called bypass.fast for SBSD and posted ITS bodies; the `/sbsd-experiment` bodies (matching `t=` values in the server log) were
+generated but not the ones sent. So those flows prove nothing about gofast's bodies. Gate 1 is still UNMEASURED. The text below is
+kept only as a record of what was claimed; ignore its conclusions. (Method that caught it: compare each SBSD POST body to the
+solver's `body` values in the same HAR — see "Gate 1 check" below.)
+
+`dee.har` (65 MB): three consecutive full login flows in which every SBSD body came from `POST /sbsd-experiment` (autolearned
+build f82fc07c7171, seed 12264, learned from ONE bypass.fast body, settled) and only the sensors came from bypass.fast.
+Level 1 = the learned template (one real Chrome 154 profile) with a fresh `tid` and every time-shaped value moved to now.
+Result, all three flows, no failures:
+- www: SBSD POST `?t=<t>` -> 200, `bm_sc` 1 -> 2 -> 4 as in the browser; two more bare-path POSTs -> 200, 200.
+- accounts: two SBSD POSTs -> 200, 200; three sensor POSTs; `_abck` `-1`, `-1`, `~0~`.
+- `username-lookup` 200, `credentials-check` 200, `passcode/complete` 204, SSO callback 307, graphql add-to-cart 200.
+So: the cipher, framing, per-build constants (seed, ver), cipher seed from `v`, the `t=` routing and the whole client sequence are
+right, and Akamai does not require a different device profile per call (every one of these bodies has the same GPU/screen/hashes;
+only tid/time differ — bypass.fast varies them). Still untested: levels 3 (random values), 4 (another build's names), 2 (fewer
+signals) — they say how much of the template could be replaced, which matters for building bodies of builds we have no real body of.
+
+### 2026-10-01 16:48 — (RETRACTED, see the correction above) "GATE 1, rung 3: scrambled values accepted live"
+
+**WRONG for the same reason: `daa.har` (and `dd.har`, the level-4 run) posted bypass.fast's bodies, not gofast's.** Nothing here
+is measured. Ignore the conclusions below.
+
+`daa.har`: full login flows with every SBSD body from `/sbsd-experiment` at **level 3** (build f82fc07c7171, names kept, every
+signal value replaced by random alphanumerics of the same length / random numbers; commas kept so the piece count is unchanged;
+tid and times refreshed). Same sensors from bypass.fast. Result, as for level 1: www `?t=` POST 200 (`bm_sc` 1 -> 2 -> 4), the two
+bare-path POSTs 200, 200; accounts 2 SBSD POSTs 200, 200; `_abck` `-1`, `-1`, `~0~`; `username-lookup` 200, `credentials-check`
+200, `passcode/complete` 204, SSO callback 307, graphql add-to-cart 200.
+=> Akamai does not check the VALUES of the 120 signals (not the GPU, screen, hashes, nor internal consistency). Gate 1 outcome
+is A or B; level 4 (another build's names) separates them. The large "emulate the collectors" job (outcome C) is not needed.
+
+### Gate 1 check — who made the bodies a flow posted (added after the 16:43/16:48 retraction)
+
+`gofast sbsd check --har <flow.har>` compares every SBSD POST body to the bodies solver calls returned in the same HAR and prints how
+many were the provider's. A ladder run is only valid when it prints `0 are not` -> inverted: it must show posts that are NOT
+byte-identical to a provider body (i.e. made by `/sbsd-experiment`). flow/dee/daa/dd.har all print 100% provider bodies.
+Gate 1 status: **UNMEASURED** (rungs 1, 3, 4 all still to run, with the app actually posting `/sbsd-experiment`'s `body`).
+
+### 2026-10-01 17:12 — FIRST VALID LADDER RUN: level 4 ("renamed") is REJECTED (`pa.har`)
+
+`pa.har` is the first run in which the posted SBSD bodies really are `/sbsd-experiment`'s (`sbsd check`: 0 provider bodies, 5 local;
+no bypass SBSD calls; sensors still bypass.fast). Build 0d2ff65b212d (autolearned from one bypass body, seed 13658, prefix `ao`,
+settled), level 4 = the template's values under ANOTHER build's names (`KV…`, from f2cc).
+- www: the SBSD POST `?t=` answered 200 **but `bm_sc` went `1 -> 3`**; every bypass.fast and browser run goes `1 -> 2 -> 4`
+  (flow/daa.har: `[2 2]`). `bm_sc=3` is the edge's marker that the body was REJECTED, visible one POST after the fact.
+- accounts: SBSD POSTs 200, three sensor posts `_abck ~0~`, then **`username-lookup` 403** (twice), `registrations` 403 (three
+  times); the later lookup that returned 200 came with `_abck ~-1~` after four more sensor posts — not a pass.
+=> Akamai DOES check the body: foreign names (or names whose values do not belong to them) are refused. Outcome B or C. NOT yet
+isolated: this run had no level-1 baseline (so a generator/seed defect is not excluded) and no level 3 (right names, random values),
+which is what separates "names matter" (B) from "values matter" (C). Next runs: level 1 (must pass), then level 3.
+`gofast sbsd check` now separates provider bodies from `/sbsd-experiment` bodies and prints the `bm_sc` state after the `?t=` post
+(2 = accepted, 3 = rejected) — a one-glance verdict per run.
+
+### 2026-10-01 17:25 — level 1 ALSO rejected (`aap.har`); constants verified; two leads: tid/epoch tie and response TIMING
+
+`aap.har` (bodies all `/sbsd-experiment`, level 1 = the build's own names and values, sensors from `localhost:8080/sensor` — irrelevant,
+the verdict comes on the first SBSD POST before any sensor): www `?t=` POST -> 200 but `bm_sc=3` and **no `bm_s` update** (every
+accepted flow's first POST sets BOTH `bm_s` and `bm_sc=2`). So even the real template with fresh tid/time is refused: not a "names
+matter" result.
+- Constants are RIGHT: build c2043af681ec, the independent Node oracle on its script gives transposeSeed 859 and ver `/Ys7sRJY…`;
+  the autolearned values are identical (cipher round-trip was already byte-exact on real bodies).
+- LEAD 1, timing: the first `?t=` POST of every accepted run (flow/daa/dee.har) came 474-919 ms after the script GET finished;
+  both rejected runs (pa.har level 4: 2445 ms, aap.har level 1: 2610 ms) were the first request of an unknown build, slowed by
+  autolearn. Not yet separable from content — pa/aap are both confounded by it. Added `sbsdPace`: answers take 500-900 ms
+  from arrival (`GOFAST_SBSD_DELAY_MS="min-max"`, `0` = off), counting autolearn time. A run is only informative when the build was
+  already learned (do one throw-away flow after a script rotation) so the first POST is not slow.
+- LEAD 2, tid: in every real body the tid opens with the base-36 time of an epoch signal (14/14 in flow.har exactly equal;
+  the browser fixture: epoch + `perf` ms). `Mutate` set tid = wall clock while the epoch signal lagged up to ~2 s behind; it now
+  keeps the tid tied to that signal (`tidAnchor`, `TestTidStaysTiedToTheEpochSignal`) and `scrambleValue` leaves time-shaped
+  values alone.
+- Bodies also embed the page URL (`KV822` = the page the script runs on), the UA and the language list; the template's URL is the
+  page of the first call, not of each later page. Accepted bypass bodies carry their own page's URL. Not yet changed.
+
+### 2026-10-01 17:50 — ROOT CAUSE CANDIDATE for every rejection so far: the dev PC's clock is 28 s FAST
+
+`aad.har`: level 1 again `bm_sc=3` on BOTH first POSTs — including the second flow, where the build was known, pacing put the POST 495 ms
+after the script load (inside the accepted 474-919 ms window) and the tid was tied to the epoch. So timing and tid were not it.
+What the HAR does show: every bypass.fast body, decoded, carries a time exactly 28.1-28.2 s BEFORE the moment it was POSTed
+(flow/dee/daa.har, all of them, constant) — and every akamai response's `Date` header is 28.2 s behind the client's clock (flow/aad/aap.har:
+min 27.9, median 28.3, max 29.1 s); `w32tm /stripchart` against time.windows.com: the PC is **+27.8 s ahead**. So bypass.fast's bodies
+carry the true time while ours carried the PC's: **our bodies claimed a moment 28 s in the future**, which the edge refuses (bm_sc=3,
+no bm_s update). It also explains why every FIRST post of a flow was rejected whatever its content.
+Fixes: `sbsdNow` (clockskew.go) makes bodies with NTP-corrected time (measured at first use, refreshed every 10 min; logs
+`clock: the local clock is +27.78s from time.windows.com`), or the request's `now_ms`; `GOFAST_NTP=off`, `GOFAST_CLOCK_OFFSET_MS=<n>`.
+Cleaner: fix the PC clock (`w32tm /resync` as administrator). The same skew very probably also affects gofast's own SENSORS (their
+times come from the client's `anchorMs`): `_abck` staying `-1` for gofast sensors in check.har/aap.har/aad.har is consistent with it —
+untested, and now cheap to test once the clock is right.
+
+### 2026-10-01 17:55 — level 1 STILL rejected with a correct clock (`apa.har`); a per-POST verdict; the A/B variants
+
+`apa.har`: clock fixed (client - server Date 0.0-1.7 s), body time == arrival (age 0.00 s), POST 623 ms after the script, tid tied to the
+epoch, constants right (Node oracle on build b0ecc616443a: seed 4735, ver `eZeNe0Q…`, same as stored) — and `bm_sc=3` again, no `bm_s`
+on the `?t=` POST. So clock, timing, tid and constants are all excluded; what is left is the content/identity of the body.
+**Per-POST verdict:** after an accepted body the edge's `bm_s` is 8 chars LONGER than after a rejected one — www 1128 vs 1120, accounts 1132
+vs 1124 — on EVERY SBSD POST, not only the `?t=` one (flow/daa/dee.har: all 1128/1132; pa/aap/apa/aad.har: all 1120/1124). So every
+body gets its own verdict. `sbsd check` prints it per POST.
+**A/B experiment (level 10):** each call gets a LIVE bypass.fast body B for the same request (caller's x-api-key) and answers with the next
+variant: V0 B unchanged (control), V1 B with the tid tail replaced, V2 the template's signals under B's times/tid/perf, V3 B through our
+time mutation. Reading: V0 accepted is required; V2 rejected => the profile must come from THIS call (bound to the request); V3 rejected =>
+our time handling; V1 rejected => the tid is a one-time token. Results: NOT YET RUN.
+
+### 2026-10-01 18:00 — A/B RESULT (`a2.har`): the profile is fine; OUR TIME SHIFT broke the body
+
+Level 10, one flow, five bodies (the per-POST `bm_s` length is the verdict; the absolute lengths drift with session state, compare to V0):
+- www `?t=` V0 (live bypass body unchanged): `bm_sc=2`, bm_s 1128 — accepted (control OK).
+- www V1 (tid tail replaced): 1128 — accepted: the tid's random tail is not a one-time token.
+- www V2 (the stored TEMPLATE's signals + live times/tid/perf): 1136 — accepted: **reusing a stored profile is fine**, no per-call binding.
+- accounts V3 (the live body through OUR time/tid mutation): 1120 — rejected (the "rejected" length), where V0 on the same page got 1136.
+=> the rejection is caused by what `refreshTimes`/`Mutate` does to the time values. Found: a Date string is the floor-to-the-second of
+the epoch signal in every real body, and the old shift moved both by a millisecond delta, so the second of the Date no longer matched the
+epoch's (1790862429524 / "15:47:09" became 18:00:31.017 / "18:00:30"). Now the shift is a whole number of seconds rounded down (body time
+<= now, < 1 s old), which keeps every floor relation and the tid/epoch offset; `TestFreshKeepsDateAndEpochInStep` fails on the old shift.
+Not yet run live: level 1 with the fix.
+
+### 2026-10-01 18:10 — `d2.har`: level 1 with the whole-second fix STILL rejected; the real relation is `age - perf = const`
+
+d2.har (build 11ad02d34bf5): all five bodies rejected (bm_s 1120/1124, `bm_sc=3`) although the Date/epoch floors were intact. (The www `?t=` POST was also
+slow — first request of a new build, autolearn — but the two accounts posts were not.) A2's variants say OUR times are the problem
+(V0, V2 accepted = live times; V3 rejected = our times; V2's profile was the template's). What distinguishes live times from ours, measured on all
+37 real bodies of flow.har and dee.har: **arrival - epoch - perf is a constant** (flow.har 27876..27878 ms, dee.har 27849..27856 ms — the PC's 27.8 s
+clock error included, so the true value is ~70-100 ms). `perf` (200-340 ms) is how long before the end of the body the epoch was taken. Our body
+set the epoch to "now" (age ~0) while keeping the template's perf=250: a message that is both brand new and 250 ms old.
+Fix: `Mutate` places the anchor epoch at `now - perf - 40 ms` (`postLatencyMs`: our hop to the edge is ~40 ms, apa.har), moves the Date strings by
+the whole seconds the epoch's second moved by, and keeps the tid at epoch + the template's offset (`refreshTimes`, `TestFreshAgeFollowsPerf`).
+Not yet run live.
+
+### 2026-10-01 18:15 — `d2a.har`: the perf-aware time placement is STILL rejected (4/4, bm_s 1120/1124; this www page carried no `t`, so no `?t=` post)
+
+Variants extended (level 10 cycles V0, V3, V4..V7, V2, V1 across flows): V4 = V2 + the request's page URL, V5 = V2 with the template's perf,
+V6 = V2 with a "now" tid prefix, V7 = V2 with OUR epoch/Date placement (perf-aware). V2 (template profile + all live time fields) is the only
+template-based body known to be accepted, so the rejected L1 differs from it only in: our epoch/Date values, our tid, the template's perf, the page URL.
+V4-V7 split exactly those. Results: NOT YET RUN.
+
+### 2026-10-01 18:25 — `22a.har` (two flows of the level-10 variants): LIVE profiles pass, the stored TEMPLATE's profile mostly does not
+
+Per-POST verdicts (bm_s length; `?t=` also `bm_sc`; accepted = www >= 1128 / accounts >= 1132, rejected = 1120 / 1124):
+- live-profile bodies — V0 (live unchanged) x2, V1 (tid tail), **V3 (live body through our new perf-aware time placement) x2**: ALL accepted.
+- template-profile bodies — V4 (+page URL) accepted; V2, V5 (template perf), V6 (now-tid), V7 (our epoch placement; `?t=` -> `bm_sc=3`): rejected.
+So the time handling is fine (V3 x2), and the stored profile is the remaining suspect — V2 and V4 are the same class (V4 only re-sets the same page URL) yet
+differ, and a2.har's V2 was accepted: the template is judged probabilistically or by use count, not by content. Hypothesis: a profile (canvas/
+audio-like hashes, GPU...) sent over and over from one IP inside minutes is flagged, while bypass.fast's bodies each carry a different profile of its pool.
+Next experiment (level 10 again, V8-V12): live body + the template's hash fields / GPU / hardware / UA group (which group is refused?), and V2 with
+the hash fields randomised (is a fresh made-up hash accepted?). Also V2 twice (noise). Not yet run.
+
+### 2026-10-01 18:40 — `a3.har`: ONLY THE FIRST POST OF A SESSION IS JUDGED, and only an UNMODIFIED live body passes it
+
+Re-reading 22a.har and a3.har session by session (script `v` = one page load; `node gap2.js`-style table): the first SBSD POST of a session decides, later posts
+inherit its state, and a live bypass body is accepted whatever came before it.
+First posts: V0 (live, unmodified) accepted x3 (even with a 2194 ms gap); every MODIFIED first post refused — V9 (live + template GPU), V11 (live + template UA), V3
+(live + OUR time/tid placement), V5 (V2 + template perf), V7 (V2 + our epoch placement), and every level-1 run (template + our times). Non-first posts looked
+"accepted" only after an accepted first (V2, V8, V3, V4 after V0) and "refused" after a refused first (V10, V12, V2, V6) — except V1/V0, live bodies, accepted after a refusal.
+So the earlier readings "profile is fine" (a2 V2) and "time placement is fine" (22a V3) were read off NON-first posts and mean nothing. The real question: why is a
+single changed field — even a time shift — refused on a first post? Candidates: an integrity relation inside the body, or a binding to the session that only the
+live generation has. Facts checked: the tid tail is plain Math.random().toString(36) (oracle trace), KV506 (64 hex) depends on the GPU group (same value in 3 sessions),
+KV141 repeats across sessions, KV192 repeats `ver`, no field is constant inside an sbsd_o group, no sha256 of {tid, ver, perf, times, sbsd_o, v, url, ua, any 1-3 signals} equals KV506.
+**First-post lab (level 11)**: the first call for a new script URL gets one variant, every later call for that URL the live body, so each session is judged by exactly one
+variant: F15 (live + perf+1 ms), F16 (live + one hardware value +1), F13 (live + new tid tail), F14 (live + all times +2 s), V2 (template profile + live times), V0 (control).
+If F15/F16 (a one-unit change) are refused: an integrity check over the whole body. If only F14: the time. If only V2: the template profile. Not yet run.
+
+### Tooling: read a capture straight from PowHTTP (2026-10-01)
+`node jsrun/pow2har.js [--list] [--session <id>] [--since <iso>] [--out x.har] [--port 7777]` reads a running PowHTTP's REST API (`GET /sessions`,
+`GET /sessions/<id>/entries`; bodies base64, headers [name,value] pairs) and writes a HAR, so `gofast sbsd check --har x.har` / `harcompare` work on live
+traffic without a manual export. The `plugin:hypersolutions:powhttp` MCP server itself did not connect from this session (ECONNREFUSED before PowHTTP was up).
+
+### 2026-10-01 18:50 — first-post lab, read live from PowHTTP: perf and tid-tail changes pass, any change to the SIGNALS or the times fails; page-specific fields found
+
+Level 11 lab (build 79f71c0fb7d2, seed 8131 settled), verdict per FIRST post of a session (`bm_sc` on `?t=`, else the `bm_s` length; PowHTTP MCP regex search on the response headers):
+accepted — V0 (live), **F15 (live + perf+1 ms)**, **F13 (live + new tid tail)**; refused — **F16 (live + one hardware-group value +1, key sF048)**, **F14 (live, all times +2 s)**, **V2 (template profile + live times)**.
+With the earlier ones (V9/V10/V11 group swaps, V3 and V7 our time placement, every level 1) the picture is: the first POST is judged on the content of `signals`;
+`perf` and the tid tail are not. Verified in the oracle: changing hardwareConcurrency or deviceMemory changes ONLY the field that carries it, so no signal is a hash of the others.
+Later posts of a session whose first POST was accepted are not judged (V2/V3/V4/V8 passed after an accepted V0); after a refused first, modified bodies keep being refused and a live body is accepted.
+Page-specific fields: exactly ONE signal differs between the www and the accounts page in a build, besides the page URL — qj712 = "3204" (www) / "4272" (accounts) in f82f,
+KV276 = "36" / "48" in f2cc (ratio 4:3 both times). A template taken on one page is wrong on the other: every level-1 run that was refused on accounts used a www template.
+Two defects fixed meanwhile: (1) the variants took `now` BEFORE the provider call and the pacing sleep (V3/V6/V7 claimed times ~1 s older than their arrival); the time is now taken last.
+(2) builds keep one template PER PAGE (`Build.Bases`, `TestLearnBuildKeepsOneTemplatePerPage`); with autolearn a missing page gets one provider body and its own template.
+Still open: why a changed hardware value or a +2 s time is refused although nothing hashes the signals — a value-domain / consistency check on the edge. Next test: level 1 with per-page templates.
+
+### 2026-10-02 08:20 — `awda.har`: level 1 with per-page templates, NTP time, perf-aware placement, settled constants: 16/16 STILL refused
+
+Build b351a9d46ca2 (seed 12515, settled, a template per page learned from two bypass bodies). All 16 posts are ours, every `?t=` POST got `bm_sc=3`, every other POST the refused `bm_s` length.
+Decoded: the page URL and the page-specific field are right for each page, arrive - tid - perf = 35-45 ms (a live body: ~30-100 ms), the Date/epoch/tid relations hold.
+So none of {clock, timing, tid, per-page values, constants} explains it. What a refused body lacks is the thing a live bypass body has: the exact signals the provider's script run produced.
+Hypothesis to test (level 12, the binding lab; one variant per new session, V0 / V0 / X1 / X1 / X3 / X3 over three flows):
+X1 = a live body the provider made for the PREVIOUS session of the page type (other sbsd_o, other v, fresh time), re-encoded for this one — if refused, a body is bound to the session
+it was made for and only the provider (which is handed sbsd_o) can make one; if accepted, bodies are reusable across sessions and a pool of provider bodies would do.
+X3 = this session's live body answered 3 s late — does staleness alone (past side) matter? (F14 in the other direction, +2 s into the future, was refused.)
+
+### 2026-10-02 08:45 — BINDING LAB RESULT (`ada2.har`, level 12): a live body is TIED TO ITS SESSION; staleness is irrelevant
+
+Per first post (one variant per new session): V0 accepted x2 (www `?t=` bm_sc 2; accounts 1132); **X1 (a live body the provider made for the PREVIOUS session of the page type, re-encoded for this session, page URL set)
+REFUSED on both pages** (`bm_sc=3` on www `?t=`; bm_s 1124 on accounts); **X3 (this session's live body answered 3 s late) ACCEPTED on both** (1128 / 1132). A later V0 in the same session is accepted after a refused X1.
+So: freshness at arrival does not matter (past side), the page type is not it (X1 was the same page type), the provider is not deterministic (X1's tid and signals differ from the earlier body) — what the edge refuses
+is a body made from another session's inputs. The provider's inputs are script (same), script_url (v, t), url, ua, accept_language, sbsd_o. No plaintext field depends on sbsd_o, v or t (no field is constant inside a session group
+except the page-type field; the oracle's body does not change with bm_so, full-length real values included). Yet the edge can tell. Next: level 13 splits the inputs — X6 = this session's request with ONLY sbsd_o taken from the previous session,
+X7 = ONLY v taken from the previous session (decoded under that v, re-encoded under the current one). Whichever is refused is the binding input.
+Hypothesis behind it: the provider's sandbox runs the real script with the session's inputs and the edge ends up holding the exact signals of that run (the sandbox's own POST, keyed by bm_so), which our POST must match;
+signals are compared exactly, perf and the tid tail are not. If so no generator can produce an accepted first POST without the provider — to be settled by X6/X7 and a direct look at what the script does with bm_so.
+
+### 2026-10-02 09:30 — INPUTS LAB (`ap2.har`, level 13): the binding input is sbsd_o; the script never touches cookies
+
+First posts: V0 accepted (x3); **X6 (this session's request with ONLY sbsd_o taken from the previous session) REFUSED on both pages**; X7 (ONLY v from the previous session): refused on www `?t=`, ACCEPTED on accounts.
+So sbsd_o (the bm_so cookie value handed to the provider) decides; v does not on accounts (www X7 is a t/v pairing: the `?t=` token belongs to that script URL).
+Yet nothing in the body depends on sbsd_o: no plaintext field varies with it (statistics over 42 + 14 bodies), the oracle's body is identical for different bm_so values (full-length real ones too), and an instrumented
+oracle run shows the SBSD script NEVER reads or writes document.cookie. [CORRECTED 2026-10-14 (B3a, below): in real Chrome it reads bm_so/sbsd_o and bm_lso and writes bm_lso — only to gate/dedupe its own POST; the value is not in the plaintext.] bm_so is not HttpOnly, so a browser's script could read it — this build's does not.
+The provider's inputs — script, script_url (path + t + v), url (Referer), ua, accept_language, sbsd_o (Cookie: bm_so) — are exactly the components of the HTTP POST the script itself makes. Reading: the provider's sandbox RUNS the script
+with network access and the script POSTs to the edge from the sandbox, carrying only bm_so as cookie; the edge then holds the exact signals for that bm_so, and a later POST is accepted when its signals equal them
+(perf and tid tail are not compared; time and a +1 on any signal are). That explains every result: V0 ok, F13/F15 ok, F14/F16/V2/V3/X1/X6 refused, X3 ok, later posts ok once the session is verified.
+Consequence: an offline body can only be accepted if the edge has been told about it first. Test (needs the client): REG — before the real POST, send the same body once like the sandbox does (same URL, UA, Accept-Language, Referer = page URL,
+Cookie: bm_so only), then the real POST with the full jar. If REG makes level-1 bodies accepted, the missing piece is that extra request; if the extra request is itself refused, SBSD needs the provider.
+
+### 2026-10-03 17:00 — REG experiment (`aa2a.har`): two sends of a level-1 body (bm_so-only first, full jar second) — both refused; the bm_so-only request opens a NEW session
+
+Build 4b30aa82f704 (new script path scheme), two www page loads. Per load: send 1 = POST with `Cookie: bm_so` only -> 200 and the edge answered with a whole NEW cookie set (ak_bmsc, bm_s 732 chars, bm_sc=3, a new bm_so);
+send 2 = the normal POST with the jar -> `bm_sc=3`, no bm_s. Both refused. So (a) a request carrying only bm_so is not matched to the existing session — the edge starts a fresh one — which weakens
+the "sandbox registers the body under bm_so" reading; (b) the generated body is still refused in both positions. NOT a clean negative: no control (a live bypass body through the same two sends) was run, and the flow stopped after the first refusal.
+Control to run: level 11 (its first two sessions are live bodies, V0 and F15, both accepted when posted once) with the same two sends. If the control is accepted, a generated body cannot be made acceptable this way and SBSD stays with the provider;
+if the control is refused too, the bm_so-only first send itself spoils the session and the test said nothing.
+
+### 2026-10-03 17:20 — REG control (`pap.har`): a LIVE bypass body through the same two sends is refused too -> the experiment says nothing about generated bodies
+
+Level 11, first session = V0 (live body, accepted when posted once): send 1 (bm_so only) -> new session cookies + `bm_sc=3`; send 2 (jar) -> `bm_sc=3`. So the bm_so-only request spoils the session (likely it burns the single-use `t` token and opens a fresh session),
+and the two-send test cannot tell whether a generated body could be registered that way. Dropped.
+SBSD status after the whole series: gofast decodes/encodes SBSD bodies exactly, learns a build's constants from ONE provider body (verified against the Node oracle on 5 builds), keeps per-page templates, and can build any ladder variant — but
+every body it generates itself was refused on its first POST, whatever the content (right clock, right times, right page values, right constants); a provider body is accepted only when the provider made it for THIS session's sbsd_o (X6), changes to any signal
+are refused (F14/F16/V2/V3), and perf/tid-tail changes and 3 s of lateness are accepted. Nothing in the plaintext carries the dependence on sbsd_o and the script never reads cookies, so the dependence is out of band. Practical conclusion: keep the
+provider for SBSD (one live body per POST) and spend the effort on the sensors, where gofast can still replace it.
+
+### 2026-10-03 — VERIFICATION: the SBSD "refused" marker does not decide the protected calls (see SBSD_STATUS.md)
+
+Re-read awda/ada2/ap2/aa2a/pap.har per session, matching each SBSD verdict against the `_abck` sent to `username-lookup` and its status.
+awda.har (16/16 generated bodies, all with the "refused" marker) completed 3/3 flows: lookup 200, credentials-check 200, registrations 204,
+two of them with `_abck ~-1~`. ap2.har S1 (live bypass bodies, `bm_sc=2`, accepted lengths) got `403 halt` ×3. `bm_sc=3~1~<t>` (Max-Age=10)
+still served the full /nike/ page; only `3~~null~` (Max-Age=0, after the bm_so-only REG send) kept the stub. So the 10-03 17:20 conclusion
+"keep the provider for SBSD" is UNPROVEN. Next: level 1 with provider sensors, repeated, with the verdict read from username-lookup.
+Handoff summary and full table: `SBSD_STATUS.md`.
+
+## 2026-10-04 — Aq keys below 1e4: the EIuHMgXB 422, fixed statically
+
+Live delivery EIuHMgXB (9 checks) answered /sensor 422 [din dvc]: "no ordering lands on an Aq-region value". The checks
+were right (replayed in the order recovered from the call sites they give node's dvc `e+d+g+h+k+i+l+b+f+` exactly and end
+at 2398). 2398 is in program 0 at byte 527 as a plain int32 push:
+
+    48 eb 00 | 03 00 00 09 5e | 40 00 | 03 00 16 68 a7 59 | 40 00 | 03 01 26 6a bc | 40 00 | 03 00 00 2e 8c | 40 00 | 03 00 00 33 92 | 40 00
+
+`aqPlausibleKey` (both the forward and backward readers) rejects |v| < 1e4 — every key seen before was >= ~1e4. So entry 0
+was unreadable and each reader substituted a misalignment: forward `00 03 00 00` = 196608 (one byte early, `09 5e` taken
+as two trailing filler bytes), backward `03 00 00 09` = 50331657. Keys 1-4 were read correctly; key 0's position is what
+selects Ht, so nothing landed.
+
+Fix: `extractAqTableTight` (pipeline/aqforward.go) — a third reading with no 1e4 floor (any non-zero integer), choosing BY
+FIT: least-filler parse per entry, least total filler per run across start offsets. A misalignment has to absorb operand
+bytes as filler to reach the separator; the true parse carries at most one marker per entry. Offered after the forward and
+backward readings, so deliveries either resolves keep their answers; the Aq landing still verifies it.
+Result: Aq lands on 2398 -> Ht[4] -> din `[7 8 11 19 5 12 6 2 18 1 14 22 9 16 17 15 10 0 4 13 20 3 21]`.
+Ground truth: `gofast checkstatic` against bypass.fast's accounts sensor that cleared `_abck ~0~` on this delivery
+(roundA4.har) -> ver/key/din/dvc all MATCH. Corpus: 41/51 fully resolved, 0 WRONG (fixture
+`captures/delivery_EIuHMg_smallaqkey.json`). Unit test: `TestAqTightReadsSmallFirstKey`.
+
+Also this session: `/sensor-sandbox` cannot warm a version first seen on www `/nike/` (the sandbox loads pageUrl itself and
+gets the SBSD stub); `gofast flow` falls back to it on a first-post 422 but that fallback failed live in 1-4 s.
+
+## 2026-10-10 — accounts delivery 8F4dzyG2: a sixth ajr kind, `charsum` (no mev row at all)
+
+The accounts script 8F4dzyG2… emits `ajr = "50865|37193"` — two numbers, no `|idx|row`. `filterAjrCandidates`
+demanded three parts, hence "malformed ajr sample". It is NOT the old `1,V,2,V/2,K,V/K` numeric form. The builder:
+
+    var g = btoa(o.delt);                                   // o.delt = d8J = now - bmak.startTs (= mst.delt)
+    var u = btoa(navigator.userAgent.replace(/\\|"/g, ''));
+    var r = Math.floor(Math.random() * 100000 + 10000);
+    return [charSum(g) + r + charSum(u), r].join('|');     // charSum = sum of charCodeAt
+
+**Trap:** the deobfuscated copy (scratchpad acc8F4.js) shows `Lb["String"](…)` for the two conversions. That is a
+mis-decode — it is `btoa`. Static arithmetic on "String" left a ~4.9k residual; found by tapping `charCodeAt` under
+akrun (`node -r tap.js akrun.js …`, no source rewrite, so the self-hash-seeded decoders stay intact): inputs were
+"Mw==" (= btoa("3")) and base64 of the UA.
+
+Verified exactly on all six real-browser sandbox posts (captures/sandbox/sandbox_8F4dzyG2….json) against their own
+mst.delt and din ua, and on node's own posts. Implemented: `AjrEncoding{Kind:"charsum"}`, `CharsumAjr`,
+`AjrEncodingFromPayloads` checks every two-number sample against ITS grid's delt+ua (one sample, or a mix with
+row-based samples, is refused); login.go builds it from the post's own `delt` and `ua`. Tests: `ajrcharsum_test.go`.
+Only 8F4 in the corpus carries this form. Static reader (`pipeline/ajrformat.go`) does NOT recognise it yet — /sensor
+gets it from the local node run (ResolveAjrLocally) and caches it; GOFAST_AKRUN=0 or no node => 422 on this class.
+
+### 2026-10-10 cont. — live runs with `gofast-charsum.exe`: charsum accepted, clear rate ~50%, ours vs bypass diffed
+
+Build `0e65e82+dirty exe=b8e5140ff028 built=2026-10-10T09:38:22`. Every accounts delivery seen today was charsum
+(xqXbNWku, Asc0yc7/, 70bwJMIY; bypass-only run Cte6NsM2 not resolved by us). Runs (`gofast flow`, SBSD = bypass):
+
+    09:39  --flows 6 --alternate      xqXb/Asc0   ours 2/3 by p3, bypass 3/3, lookup 200 6/6
+    ~09:47 --flows 20 --alternate     Asc0yc7/    ours 6/10,       bypass 10/10, lookup 200 20/20
+    09:53  --flows 10 --sensor ours   70bwJMIY    ours 4/10 (apa.har),           lookup 200 10/10
+    10:03  --flows 5 --sensor bypass  Cte6NsM2    bypass 5/5 (bypass.har),       lookup 200 5/5
+
+The charsum fix is right (a wrong ajr fails every post; ours clears half). Ours 10/20 vs bypass 15/15 on shared or
+same-hour deliveries — the gap from PLAN.md Round A is still there. Every lookup passed, including at `~-1~`.
+
+**apa.har, ours cleared (S02 S03 S04 S10) vs ours failed (S01 S05-S09):** decoded all 30 posts with the delivery key.
+Nothing separates them. Session-constant fields are byte-identical across all 10 sessions; `pur` differs only by
+request_id. ajr matches the charsum rule on 30/30, tovl equals the sum of its components on 30/30, mev capped at 100
+rows with mc above it, kev rows == kc, last event before delt. Gaps: script GET -> p1 0.8-2.0 s, p1->p2 170-280 ms,
+p2->p3 460-820 ms, same exit IP 185.78.133.53 for all. Post-3 kc 28-54, mc 102-180, delt 6.2-8.4 s overlap between
+groups. Weak hint only: tst/tovl on p3 1.06-1.14 for all four cleared, 0.97-1.09 for the failed.
+
+**bypass.har (Cte6NsM2, 5/5) vs apa.har (70bwJMIY, ours 4/10)** — different deliveries, so behaviour and device only:
+
+| | ours (all 10 sessions) | bypass (5 sessions) |
+|---|---|---|
+| device: swi x she, asw, wiw/wih | 2560x1440 every session | 1280x800, 1920x1080, 1536x864, ... per session |
+| perf s148/s150/s151/s153 | 4223/891/2261/541 every session | different every session (e.g. s150 3205..8586) |
+| dme/doe durations | 270/271 every session | 176/191, 48/48, 85/85, 32/48, 55/55 |
+| dsi.xof/xot | one value | 4 values |
+| typing (kc) p2 / p3 | 8-18 / 28-54 | 0 / 0 on every post |
+| mouse p3 | 100 rows (cap), mc 102-180, ends 0.1-3.8 s before delt | 46-77 rows, ends AT delt |
+| click row (type 3) / mst.pc | none / 0 | exactly one / 1, every session |
+| delt on p3 | 6.2-8.4 s | 3.5-5.0 s |
+| tst/tovl on p3 | 0.97-1.14 | 0.60-0.78 |
+| vev / ajt p3 / mst.fct | `3,xxxx;` / `10,2`-`11,2` / 1 | empty / `1,2` / 0-2 |
+| fwd.ssh on p0 | the hash | `"0"` (hash from p1) — the 10-04 finding, still unfixed |
+| sww s024 on p1 | 300 | 0 |
+| ffs/inf | the baked 9-frame list | empty |
+
+Reading: ours presents ONE device with one set of perf timings on every session (by design: login.go copies
+s148-s153 and dme/doe from the cleared canonical), from one IP; bypass presents a new device per session. This is the
+10-04 Round A2 hypothesis (fingerprint reuse losing reputation), now with the perf/dme fields added to it. apa.har's
+failures came as a run (S05-S09). Behaviour differs too: bypass never types and always ends on one click; the 09-18
+typing measurement (25% -> 71%) argues against simply dropping typing. Nothing here is proven; PLAN.md "Plan v2"
+turns each row into a one-variable A/B. Scratch tooling: decode-per-session test + `compare.js` (session scratchpad).
+
+## 2026-10-13 — two per-delivery traps: a rotated din table (Cxwx3kk8) and an eighth ajr kind (LvaRmD7U)
+
+Both found from `gofast flow --save-sensors` runs (runs\pin-1, runs\pin-2) by decoding our failed session beside
+bypass's cleared one on the same delivery. Detail and the run tables are in PLAN.md (Plan v3 progress).
+
+**din, Cxwx3kk8.** Our din = bypass's rotated by one (`ua` last). The Ht tables sit 96 bytes apart, each element
+`push v; push 0`; the last table ends in 0 and the pad before it is 0, so the window starting on that pad is a valid
+permutation and `DelimitPermTable`'s greedy pass kept it. Fix: `realignPermTables` (pipeline/vmdisasm.go), test
+`TestDelimitIgnoresPadRotation`. Of the 45 cached deliveries with a saved script, only this one was affected.
+
+**ajr, LvaRmD7U — `digitops`.** One bare number. The old row picker is still in the source but uncalled. The builder,
+found with akrun traps (an `Object.prototype.ajr` setter for the call site, then parseInt / Math.pow /
+String.fromCharCode taps inside it, then a forward-jumping Date.now for the modulus):
+
+    zhC = XcE()({startTs, …, dWE})            // dWE = now - bmak.startTs  (= mst.delt)
+    GZE = function (o) { var c = o.dWE % 1000, z = c, K = parseInt(String.fromCharCode(51), 10);   // K = 3
+                         for (i = 0; i < 5; i++) { d = digit i of c; z = DJ(d)(z, d + 1); }
+                         return (z - K).toString(); }
+    DJ  = d % 4: 0 multiply, 1 add, 2|3 subtract
+
+Node's posts match exactly (delt 42 -> "192", 34 -> "163", 4 -> "17"). akrun's fake performance.now does not enter
+it. Bypass's twelve values on this delivery mostly cannot be produced by the rule at all, yet bypass clears 100%: the
+edge does not appear to verify this ajr. `DigitOpsAjr` in sensor/ajr_encoding.go; fixture
+captures/akrun_LvaRmD7U_digitops.json.
+
+### 2026-10-14 — B3a: the real SBSD script in Chrome (ghostwire, www.zalando.pl/nike/, build ver `IAoVEb33dYSmb+RqCUzQLg==`)
+
+Script `…/AXAgU?v=148eb68e-…` (saved: `captures/sbsd/b3a_20261014_sbsd_148eb68e.js`, trace `b3a_20261014_trace.json.gz`).
+Method: JS wrappers on document.cookie / XHR / fetch / sendBeacon / performance / storage / createObjectURL / JSON.stringify,
+then the SBSD script re-inserted into the live page (breakpoint hooks do not survive a navigation).
+
+- **Network: the script's only request to the origin is its own POST** (XHR, `Content-Type: application/json`, to the script
+  path — `?t=<n>` on the challenge stub, no query on a normal page). No fetch, no beacon, no WebSocket, no extra GET. So the
+  binding is not a response the script consumes.
+- It spawns a **SharedWorker from a 16.6 KB blob**: HEAD-fetches ~70 `chrome-extension://` URLs (extension bitmask, "r,o,a")
+  and reports worker-side navigator/GPU (OffscreenCanvas)/timezone/UA-CH back. No origin traffic.
+- **It DOES read document.cookie** — correcting 10-03 ("never reads or writes document.cookie", an oracle run without the
+  cookie): `Vn` reads `bm_so` (or `sbsd_o`, two-name lists), `Oq` reads `bm_lso`. Use:
+  - **Write**: at init `UN1`: `if (!pL && !bm_lso && bm_so) NH()` → `bm_lso = <bm_so value>~<epoch ms>`, BEFORE its POST.
+  - **Send gate** in `nQ1(type, payload, …, JD1 = the bm_so the payload was built for, …)`: the POST is skipped when
+    JD1 != the current bm_so, or when bm_lso already holds JD1 and is older than a threshold (dedupe). This is the 10-13
+    "scrambled bm_so → the script withholds its post" observation.
+  - The bm_so value does **not** enter the plaintext: captured `{"ver","signals":{fc000…fc997},"perf","s":"f","tid"}` in
+    full, no field equals bm_so or any cookie, and fc000 (64 hex) is not SHA-256 of any cookie/part/UA/URL.
+- Other inputs: `performance.getEntriesByType('resource')` (filtered by initiatorType), localStorage `dummy`/`ak_bm_tab_id`
+  (the `tid`), `fc933` = epoch ms at build, `fc364` = page URL.
+- **A flow difference this exposes:** a real browser's first SBSD POST carries `bm_lso`; ours never does (flow wrote it
+  only after the first sensor post). Bypass bodies are accepted without it, so it is not sufficient on its own, but it is
+  a free fidelity gap for our level-1 bodies. `gofast flow --sbsd-lso` now writes it before the first SBSD post (bm_so,
+  else sbsd_o). Next: B3b-style round `--sensor bypass --alternate-sbsd --sbsd-lso` against the same without the flag.
+
+### 2026-10-16 — the SBSD checksum: two signals are keyed on bm_so, the epoch and all other signals (ghostwire)
+
+Real Chrome (headless), www.zalando.pl `/nike/` hard challenge, then the script re-inserted on `/robots.txt` (small
+heap) with JS wrappers on Date / JSON.stringify / XHR.send (POST withheld) / atob / Function.prototype.apply+call.
+Builds: `d7d5f83e` (ver `PpOMFzaUvyOfx4L6tjYprA==`) and `a7c7ec47` (ver `/gKuIdUd/ADswzo+VoQuRA==`). Saved:
+`captures/sbsd/cfi_20261016_sbsd_a7c7ec47.js`, `cfi_20261016_progs_calls.json` (all 16 VM programs as base64, the
+full get/set call log, bm_so, the body), `cfi_20261016_seedhash_check.js`.
+
+- **Frozen-clock runs (d7d5):** with `Date` pinned, IA579 is identical run to run and changes with the pinned value
+  (not monotonically: F+1..3, +1000, +60000 equal, +10 and -1 differ → it reads some digits). IA150 still varies
+  (it hashes the memory signal, see below). IA045 is the SharedWorker's own `new Date()` string, IA524 the page's.
+  `perf` is a Date.now() difference (0 under a frozen clock).
+- **Where the two values come from:** setters on `Object.prototype` for the signal names put the writes inside the
+  SBSD script's embedded VM (`new Hn()`/`new BT()`, base64 programs fed through atob). The JS wrapper passes
+  `{Error|Number|navigator|window…, In/Bm (the store), MC/gU (a context)}`. The context is
+  `ms(fv)` = `{getCc: () => fv /* the bm_so cookie value, hex~YAAQ…~9 */, getCgs: () => Date.now() at creation,
+  getCv/setCv: Cv (starts 1), getCd/setCd: Cd (starts "")}`.
+- **Chain 1:** ~10 programs scattered over the script (a7c7: ETH, lJ, x9H, NG, QrH, ETH, QrH, mTH, SjH), each
+  `Cv = f(Cv, parseInt("0x"+bm_so.substring(i,j)), Cgs.slice(k,l)…, constant)` plus a try-guarded environment test
+  (document.addEventListener vs attachEvent, XMLHttpRequest/XDomainRequest/ActiveXObject, document.head,
+  KeyboardEvent, Error, Function) that adds/subtracts a constant, `err#`/`undef#` go to Cd. Example, a7c7 first block:
+  `Cv = ((parseInt(bm_so[55:58],16) % 1002234) + Cv) * 5` (1 → 7655, checked). SjH ends it:
+  `signals.cg193 = ver; cg294 = Cv; cg505 = Cd; cg273 = Cgs` (d7d5: IA721, IA579, IA390, IA239).
+- **Seed:** `signals.cg253 = "1"`, then for every key of `Object.keys(signals).sort()` (cg488 not yet present) and
+  every char c in 32..126 of its value: `h = ((h << 5) - h) % 1234567 + c`, h from 0. Verified exactly on the
+  captured body (1018404). This is what makes ANY signal change matter.
+- **Chain 2** (v6H; d7d5 bcb) starts from the seed, same block shape with bm_so/Cgs slices → `cg488` (d7d5 IA150),
+  and `cfiString = Cd + cg294 + "|" + cg273 + …` is kept on another object (not in the body).
+- **Reading:** the edge can recompute both from the body + the bm_so cookie it issued. Moving the epoch changes the
+  Cgs digits and the hash; a body from another session has the wrong bm_so; perf / tid are outside `signals`, so
+  editing them is free (all as measured 10-01..10-15). The NaN pair under node = these two (fake `bm_so=A…` is not
+  hex). Bypass computes them correctly. The level-1/5/6 refusals are explained without a server-side record.
+
+### 2026-10-16 (later) — node reproduces both SBSD checksums of Chrome's a7c7 body exactly
+
+`jsrun/sbsdrun.js` (oracle) on `captures/sbsd/cfi_20261016_sbsd_a7c7ec47.js` with Chrome's own cookie jar
+(`cfi_20261016_progs_calls.json` `.cookie`), `SBSD_NOW=1792099100000` (the body's cg273), `SBSD_TEMPLATE` = the
+captured body, `SBSD_CHAIN2_KEY=cg488`: cg294 = **605478**, seed = **1018404**, cg488 = **4379228** — all three equal
+Chrome's, and node's setCv trace equals Chrome's step for step (7655 … 605478; 88500, 29470713, 4379228).
+- The earlier NaN was the input, not the mock: `getCc()` is the bm_so value once SBSD_COOKIE carries the real jar.
+- Template seed: hash every template key except the chain-2 key. Node's store lacks ~23 of Chrome's signals at hash
+  time (SharedWorker ones), so "template keys missing from node" is not the chain-2 key — hence `SBSD_CHAIN2_KEY`.
+- The script makes a fresh context (Cv = 1) per payload; chain 2 = last setCv on the seed's context, not the last trace.
+- Pinned epoch +7 ms / +60 s: cg294 unchanged (605478), seed and cg488 change (1202270/2982220, 416580/3023252).
+- `cfi.chain2KeyFound` stays null: node's final store never holds the chain-2 value under a new key (unexplained).
+So node is a working checksum oracle for (template, bm_so, epoch) → (cg294, cg488). Next: the same in Go, checked
+against this oracle, then a live POST of a template body with recomputed checksums.
+
+### 2026-10-17 — checksums recomputed in /sbsd, exact on two Chrome builds; live A/B ready (`--sbsd-cfi alt`)
+
+- **The NaN was the mock's cookie, not bm_so missing:** `document.cookie` was a plain string, so the script's own
+  `bm_lso = <bm_so>~<ms>` write at init replaced the whole jar and the context then read bm_so as "". The mock is now
+  a jar (a write sets or deletes one cookie); `SBSD_COOKIE=bm_so=<v>` alone gives the right values.
+- **Chain-2 key = the template's last signal key** in every real body (a7c7 cg488, d7d5 IA150, all 33 stored builds),
+  so the oracle defaults `SBSD_CHAIN2_KEY` to it. Epoch = the body's single 13-digit signal (1 per build, 33/33).
+- **Second build (here.har 09-29, browser_here.json):** wrong at first (Cd=`undef#`): its chain 1 probes
+  `document.fonts` / `document.removeChild`, absent from the mock. Added the Node/Document members; with Chrome's
+  bm_so and the epoch pinned, XH500=-303625 / XH003=64647 = Chrome's. Go now refuses any run whose Cd is not "".
+- **`sbsd_cfi.go`:** /sbsd's fresh/device bodies get both checksums recomputed for the request's `sbsd_o` (node,
+  ~0.5 s). Default on; `"cfi": false` / `GOFAST_SBSD_CFI=0` = control. No fallback: an oracle failure is a 422.
+  Tests: `TestSbsdFixChecksumsReproducesChrome{,Here}` blank both values in Chrome's body and get it back byte for byte.
+- **Flow:** `--sbsd-cfi on|off|alt` (alt: odd flows on, even off; arm label `/cfi-on`, `/cfi-off`).
+- Still untested: whether correct checksums are ENOUGH for the edge. That is the live A/B.
+
+### 2026-10-17 09:52 — LIVE: recomputed checksums make our SBSD body accepted (`runs/cfi-ab.log`)
+
+`gofast flow --flows 10 --sensor bypass --sbsd ours --sbsd-cfi alt`, build LYiGW2PX, one IP, alternating per flow.
+www challenge POST: **cfi-on accepted 4/4** (S1,S3,S5,S9; S7 got no challenge), **cfi-off REFUSED 5/5** (S2..S10).
+Lookups 200 5/5 in both arms (bypass sensors), cleared by p3 10/10. Same template, same level-1 ("fresh") body, the
+only difference is the two checksum signals — so they are the SBSD binding, and the node oracle computes them right
+on a build it had never seen. Fisher exact 4/4 vs 0/5: p ≈ 0.008.
+Next: our sensors + our SBSD end to end (`--sensor ours --sbsd ours`), larger N / more builds; then the API serves
+its own SBSD by default and bypass.fast only for autolearn of a new build.
+
+### 2026-10-17 10:00–11:00 — e2e 0/16 was a mis-learned BUILD, not the checksums (build 3ee9ac728d6f)
+
+`runs/e2e-cfi.log` (`--sensor ours --sbsd ours`, 20 flows): www SBSD refused 0/16, lookups 17/17. The SBSD script had
+rotated after the A/B (…/aDIPcj1/ZFQIX → …/JiEaGiU/kQ34W); the new build was autolearned with an AMBIGUOUS transpose
+seed (7642 vs 11404). LearnBuild keeps the smallest, assuming "the text is the same under each" — false: the lookalike
+decode is valid JSON with comma-pieces swapped (XD012 = `ANGLE (Intel,"version":"154.0.8037.98"}, D3D11)`), so the
+template and every body built from it were scrambled. 5 of 35 stored builds are ambiguous (the A/B build was not).
+- **Settle by node** (`sbsdSettleByNode`): under node the script POSTs its own bodies with the TRUE seed, and the
+  oracle's taps hold their plaintexts; exactly one candidate decodes a post to a tapped plaintext → 11404.
+  `Build.Resettle` re-decodes the stored templates (re-encode under the old seed, decode under the new one).
+  solveSbsd now does this for any unsettled build before building a body; the store's 3ee9 was resettled by hand
+  (backup sbsd_builds.json.bak-20261017).
+- **Checksum self-check vs provider** (`sbsdCfiCheckProvider`): a provider body for a known sbsd_o carries correct
+  checksums; blank + recompute must agree. Runs on every autolearned body / host template, and per request with
+  GOFAST_SBSD_CFI_CHECK=1; inputs dumped to jsrun/debug/sbsd_cfi/. On 3ee9 after settling: XD793 5412113, XD130
+  5519106 = provider's (test `TestSbsdSettleByNodeAndSelfCheck3ee9`, fixture captures/sbsd/cfi_20261017_3ee9ac728d6f_www.*).
+- Oracle: `cfi.changedAfterHash` (signals rewritten after the seed hash; none on 3ee9).
+Next: rerun the e2e on the settled build.
+
+### 2026-10-17 15:00 — END TO END WITH NO PROVIDER IN THE LOOP: 20/20 lookups, www SBSD accepted 16/16 (`runs/e2e-cfi2.log`)
+
+`gofast flow --flows 20 --sensor ours --sbsd ours` (our grid_clone sensors + our SBSD with node-recomputed checksums
+and node-settled seed). Cleared by p3 20/20, lookup 200 on the first try 20/20, www challenge POST accepted 16/16
+(4 sessions got no challenge), 0 flow failures. The SBSD script had rotated AGAIN (…/cGo4Dlo/FTwoX, the third build
+today) and was learned and served without intervention. Compare 10-13: our SBSD refused 0/N, lookups 12/17.
+bypass.fast is now only needed to learn a new build's template (one call per build and page).

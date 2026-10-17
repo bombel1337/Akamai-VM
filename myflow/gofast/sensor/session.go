@@ -44,6 +44,22 @@ type Context struct {
 type LoginActivity struct {
 	IdleUntilMs   int64 `json:"idleUntilMs"`
 	LastElapsedMs int64 `json:"lastElapsedMs"`
+	// CallerElapsedMs is the caller's OWN sendMs-anchorMs at the last snapshot, which is not the same as
+	// LastElapsedMs once the claimed-age floor raises a fast caller's age above its wall clock (login.go).
+	// The two must be kept apart: the floor would otherwise make the session's claimed age the bar the
+	// caller's next request has to clear, and a client posting every 40ms — the pace this API exists to
+	// serve — would be refused after its first floored post.
+	CallerElapsedMs int64 `json:"callerElapsedMs,omitempty"`
+	// Exp is the session's experiment arm (experiment.go), fixed on the first post.
+	Exp string `json:"exp,omitempty"`
+	// ClickMs is the session age of the click_end click, fixed by the first active post that shows it so
+	// later posts carry the same row.
+	ClickMs int64 `json:"clickMs,omitempty"`
+	// Clone is 1 + the grid_pool index the session's grid_clone posts replay (0 = no clone post yet), and
+	// Fallback counts the posts that asked for grid_clone but were built by the generator (gridclone.go). Both
+	// are reported, not used: PLAN.md Plan v3 S0/S1 needs them per session.
+	Clone    int `json:"clone,omitempty"`
+	Fallback int `json:"fb,omitempty"`
 }
 
 func encodeContext(c Context) string {
@@ -178,7 +194,10 @@ func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, e
 			}
 			c.Activity = &LoginActivity{}
 		}
-		if elapsed := sendMs - c.AnchorMs; elapsed < c.Activity.LastElapsedMs {
+		if ctxIn == "" {
+			c.Activity.Exp = sessionExperiment(in.Experiment)
+		}
+		if elapsed := sendMs - c.AnchorMs; elapsed < c.Activity.CallerElapsedMs {
 			return "", "", fmt.Errorf("sendTimeMs precedes the previous login snapshot")
 		}
 		rng := rand.New(rand.NewSource(c.AnchorMs + int64(c.Seq)*7919)) // per-POST variation, session-reproducible

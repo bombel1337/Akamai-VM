@@ -243,7 +243,7 @@ func reportStaticVsTruth(script string, truth sensor.ScriptData) bool {
 // This POSTS. It mutates the session's cookies at the target.
 func vendorAccept(args []string) error {
 	page, ua, dumpPath, profile := "", "", "", ""
-	fingerprint := "" // wred transport TLS fingerprint as profile[:platform], e.g. chrome_141:windows
+	fingerprint := ""     // wred transport TLS fingerprint as profile[:platform], e.g. chrome_141:windows
 	postsOverride := 0    // 0 = match the vendor script's own post count for this session
 	repeat := 1           // passes per arm, each in its own fresh session
 	mangle := ""          // "din" | "dvc": deliberately corrupt ONE delivery constant to test if it is enforced
@@ -674,6 +674,7 @@ func vendorAccept(args []string) error {
 				return fmt.Errorf("accept gofast --clock real: %w", ws.clockErr)
 			}
 			fmt.Fprintf(os.Stderr, "  generator clock=%s anchor=%d (vendor sts=%d)\n", clockMode, generatorAnchor, ws.clock.AnchorMs)
+			activity := &sensor.LoginActivity{}
 			buildPayload = func(post int, nowMs int64) (string, error) {
 				sendMs := nowMs
 				if clockMode == "legacy" {
@@ -683,7 +684,7 @@ func vendorAccept(args []string) error {
 				}
 				rng := rand.New(rand.NewSource(generatorAnchor + int64(post)*7919))
 				return sensor.GenerateLoginSensor(cipherSeed, armSD.Key, armSD, armSD.Ver,
-					page, endpoint, armUA, "en-US,en;q=0.9", sendMs, generatorAnchor, post, rng), nil
+					page, endpoint, armUA, "en-US,en;q=0.9", sendMs, generatorAnchor, post, rng, activity), nil
 			}
 			if apiURL != "" {
 				if ws.script == "" {

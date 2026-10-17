@@ -33,7 +33,15 @@ import (
 // sampled, so `mc` can be derived without re-deriving the trajectory: mev is a SAMPLE of the stream and
 // mc is the TOTAL, and they diverge as a session ages (human capture: 92 rows/mc 92 at 1.1s, 107/317 at
 // 2.7s, 122/442 at 7.5s).
-type mouseRow struct{ idx, t, x, y, ev int }
+type mouseRow struct{ idx, t, x, y, ev, typ int }
+
+// typeCode is the row's event type: 1 (move) unless set — 3 is a click (experiment click_end).
+func (r mouseRow) typeCode() int {
+	if r.typ == 0 {
+		return 1
+	}
+	return r.typ
+}
 
 // maxMouseRows is the COLLECTOR's limit on recorded move rows (type 1), not a modelling choice.
 //
@@ -68,8 +76,39 @@ func sessionMouseRows(anchorMs int64) []mouseRow {
 // sessionMouseStream returns the recorded rows plus the time of EVERY move event, recorded or not.
 // mc at a session age is the number of event times at or before it.
 func sessionMouseStream(anchorMs int64) ([]mouseRow, []int) {
+	return sessionMouseStreamIn(anchorMs, defaultMouseWinW, defaultMouseWinH)
+}
+
+// defaultMouseWinW/H are the viewport the stream assumed before it took one: endpoints 60..1860 x 60..900
+// and rows clamped to 1900 x 940 are a 1920 x 960 window.
+const defaultMouseWinW, defaultMouseWinH = 1920, 960
+
+// sessionMouseStreamIn is the stream inside a winW x winH viewport — the grid's own window.innerWidth /
+// innerHeight (din wiw/wih). mousemove reports clientX/clientY, which cannot exceed the viewport.
+//
+// 2026-10-10: the stream was laid out for a 1920 x 960 window while the canonical reports innerWidth 1249,
+// so a session could post mouse rows at x 1300-1615 past its own window edge. In apa.har that happened on 3
+// of 10 sessions and all 3 failed (all 4 cleared sessions stayed inside). Bypass never leaves its window.
+func sessionMouseStreamIn(anchorMs int64, winW, winH int) ([]mouseRow, []int) {
+	return sessionMouseStreamOpt(anchorMs, winW, winH, false)
+}
+
+// sessionMouseStreamOpt is the stream with the mouse60 experiment's option: sample at ~60 Hz (bypass's rows
+// are 16-17 ms apart on every session; ours were 8-10 ms) and never record a move to the pixel the pointer is
+// already on (a browser does not fire mousemove without movement; bypass shows 0-3 such rows per session, ours
+// showed 7-28 — runs ip-1, 2026-10-11).
+func sessionMouseStreamOpt(anchorMs int64, winW, winH int, sixty bool) ([]mouseRow, []int) {
+	hz := 110
+	if sixty {
+		hz = 60
+	}
+	if winW < 400 || winH < 300 {
+		winW, winH = defaultMouseWinW, defaultMouseWinH
+	}
+	maxEndX, maxEndY := float64(winW-60), float64(winH-60)
 	rng := rand.New(rand.NewSource(anchorMs ^ 0x6d6f757365)) // "mouse": independent of other session draws
 	cur := cpt{float64(200 + rng.Intn(1200)), float64(150 + rng.Intn(650))}
+	cur = cpt{math.Min(cur[0], maxEndX), math.Min(cur[1], maxEndY)}
 	// First movement at ~400ms. The old 1500-3000ms came from a wred fixture whose first event is at
 	// 2947ms; the human session that cleared starts at t=404 and keeps that start pinned across all its
 	// posts (captures/human_win153_short.json).
@@ -77,6 +116,7 @@ func sessionMouseStream(anchorMs int64) ([]mouseRow, []int) {
 	var rows []mouseRow
 	var eventTimes []int
 	events := 0
+	lastX, lastY, moved := 0, 0, false // mouse60: the last position an event reported
 	// The stream is bounded by how much the visitor MOVED, not by the clock. That distinction is the one
 	// the two captures force:
 	//
@@ -104,15 +144,22 @@ func sessionMouseStream(anchorMs int64) ([]mouseRow, []int) {
 		// 150-450px: a move between neighbouring form fields.
 		reach := 150.0 + rng.Float64()*300.0
 		end := cpt{
-			math.Max(60, math.Min(1860, cur[0]+math.Cos(ang)*reach)),
-			math.Max(60, math.Min(900, cur[1]+math.Sin(ang)*reach)),
+			math.Max(60, math.Min(maxEndX, cur[0]+math.Cos(ang)*reach)),
+			math.Max(60, math.Min(maxEndY, cur[1]+math.Sin(ang)*reach)),
 		}
 		// ~110Hz, from the human capture's measured sampling: 104.7/s over its first burst and 125.9/s
 		// over its second. The previous 60Hz is roughly half what a real session samples at.
-		pts, tim := generateCursoryTrajectory(cur, end, 110, 3, rng)
+		pts, tim := generateCursoryTrajectory(cur, end, hz, 3, rng)
 		for i := range pts {
 			if burst > 0 && i == 0 {
 				continue // the burst starts where the last one stopped; don't repeat the join point
+			}
+			if sixty {
+				px, py := clampI(int(pts[i][0]+0.5), 0, winW-20), clampI(int(pts[i][1]+0.5), 0, winH-20)
+				if moved && px == lastX && py == lastY {
+					continue // no movement, no mousemove (and no event for mc either)
+				}
+				lastX, lastY, moved = px, py, true
 			}
 			events++
 			eventTimes = append(eventTimes, t+tim[i])
@@ -122,8 +169,8 @@ func sessionMouseStream(anchorMs int64) ([]mouseRow, []int) {
 			rows = append(rows, mouseRow{
 				idx: events - 1, // the global event counter; equals len(rows) below the cap
 				t:   t + tim[i],
-				x:   clampI(int(pts[i][0]+0.5), 0, 1900),
-				y:   clampI(int(pts[i][1]+0.5), 0, 940),
+				x:   clampI(int(pts[i][0]+0.5), 0, winW-20),
+				y:   clampI(int(pts[i][1]+0.5), 0, winH-20),
 				ev:  events,
 			})
 		}
@@ -191,7 +238,9 @@ func mouseRowsUpTo(rows []mouseRow, tMax int) []mouseRow {
 	return rows[:n]
 }
 
-func (r mouseRow) String() string { return fmt.Sprintf("%d,1,%d,%d,%d", r.idx, r.t, r.x, r.y) }
+func (r mouseRow) String() string {
+	return fmt.Sprintf("%d,%d,%d,%d,%d", r.idx, r.typeCode(), r.t, r.x, r.y)
+}
 
 // formatMev renders rows in the wire shape: `row;row;...;` (trailing delimiter), or "" when none.
 func formatMev(rows []mouseRow) string {
@@ -206,11 +255,33 @@ func formatMev(rows []mouseRow) string {
 	return b.String()
 }
 
+// uaCharSum is the script's c8b(LT()): the UA with backslashes and quotes stripped, then the sum of its
+// char codes below 128.
+func uaCharSum(ua string) int {
+	ua = strings.NewReplacer("\\", "", "\"", "").Replace(ua)
+	n := 0
+	for _, r := range ua {
+		if r < 128 {
+			n += int(r)
+		}
+	}
+	return n
+}
+
+// gridInt reads a numeric grid field by key (e.g. din's {"wiw":1249}); 0 when absent or not a number.
+func gridInt(g, name string) int {
+	v, ok := GetGridField(g, name)
+	if !ok {
+		return 0
+	}
+	return atoiOr(strings.Trim(strings.TrimSpace(v), `"`), 0)
+}
+
 // mevlOf is the accumulator the script reports: 32 plus, for every row, idx + type + t + x + y.
 func mevlOf(rows []mouseRow) int {
 	s := 32
 	for _, r := range rows {
-		s += r.idx + 1 + r.t + r.x + r.y
+		s += r.idx + r.typeCode() + r.t + r.x + r.y
 	}
 	return s
 }

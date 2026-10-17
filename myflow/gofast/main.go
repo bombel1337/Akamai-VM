@@ -86,6 +86,20 @@ func main() {
 		err = runParse(os.Args[2:])
 	case "checkstatic":
 		err = runCheckStatic(os.Args[2:])
+	case "harcompare":
+		err = runHarCompare(os.Args[2:])
+	case "harclear":
+		err = runHarClear(os.Args[2:])
+	case "flow":
+		err = runFlow(os.Args[2:])
+	case "decodeposts":
+		err = runDecodePosts(os.Args[2:])
+	case "devicepool":
+		err = runDevicePool(os.Args[2:])
+	case "gridpool":
+		err = runGridPool(os.Args[2:])
+	case "sbsd":
+		err = runSbsd(os.Args[2:])
 	case "validate":
 		err = runValidate(os.Args[2:])
 	case "vendor":

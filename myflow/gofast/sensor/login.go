@@ -192,6 +192,14 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		}
 	}
 
+	// grid_clone (gridclone.go): a cleared provider session's grids with our identity substituted.
+	if expOn(activity, "grid_clone") {
+		if s, ok := genGridClone(cipherSeed, transposeSeed, sd, section0, pageURL, scriptURL, ua, acceptLanguage, anchorMs, postIdx, rng, activity...); ok {
+			return s
+		}
+		activity[0].Fallback++ // expOn: activity[0] is set
+	}
+
 	// SESSION-SCOPED RNG. Seeded from the session anchor alone, so it yields the SAME sequence on every
 	// post of a session while still differing between sessions.
 	//
@@ -240,6 +248,17 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	}
 	g = normalizeUAVersion(g, ua)           // full browser-version normalization (UA + tail + userAgentData brand versions)
 	g = applyLoginLocale(g, acceptLanguage) // locale: nal/s031/s032 + languages (s033/s034) match Accept-Language
+	// device_pool (devicepool.go): the session's machine — screen, GPU, memory, timings — from one real capture.
+	// Applied here, before anything below reads the device (mouse viewport, dme/doe, perf, wsl).
+	if expOn(activity, "device_pool") {
+		g, _ = applyPoolDevice(g, anchorMs)
+	} else {
+		for _, name := range []string{"pool_screen", "pool_gpu", "pool_hw", "pool_perf"} {
+			if expOn(activity, name) {
+				g, _ = applyPoolDevice(g, anchorMs, devicePoolGroups[name]...)
+			}
+		}
+	}
 
 	// SESSION-CONSTANT identity/clock block. Every value here is fixed for the whole session in the
 	// vendor's output, so it is derived once from sessRng / anchorMs and never from the per-post rng.
@@ -254,6 +273,22 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	stsMs := anchorMs
 	g = SetGridField(g, "sts", strconv.FormatInt(stsMs, 10))
 	g = SetGridField(g, "hal", halfEpoch(stsMs))
+	// hz1 / dd2 / ww8 are CLOCK counters, not device values, and the canonical froze them at its capture date.
+	// Measured 2026-10-11: a real Chrome (10-10 06:20Z) 440821/19166/3194, bypass (10-10 08:03Z) 440823, node
+	// running the script now (10-11 16:41Z) 440852/19167/3194 — every source at the same moment agrees, whatever the
+	// machine — while we sent 440233/19140/3190 on every session, i.e. a session 26 days old, identical each time.
+	// The three bound hz1 = floor(now / 2016²) (4064256 ms); dd2 = floor(hz1/23) and ww8 = floor(dd2/6) hold on
+	// every pair seen (ours 440233 -> 19140 -> 3190 included). ww8 stays 0 on the opening post (set below).
+	hz1 := stsMs / 4064256
+	g = SetGridField(g, "hz1", strconv.FormatInt(hz1, 10))
+	g = SetGridField(g, "dd2", strconv.FormatInt(hz1/23, 10))
+	g = SetGridField(g, "ww8", strconv.FormatInt(hz1/23/6, 10))
+	// ucs is the script's c8b(userAgent): the sum of the UA's char codes below 128 (the 8F4 browser's 8752 is
+	// exactly its Mac UA's sum). The canonical carried its own UA's sum, one off from a Chrome 154 UA's (8106 vs
+	// 8107 from bypass and from node), so it contradicted the very UA beside it.
+	if ua != "" {
+		g = SetGridField(g, "ucs", strconv.Quote(strconv.Itoa(uaCharSum(ua))))
+	}
 	// The device-clock Date strings live in sww (s025, and s026 on canonicals old enough to carry the
 	// even keys). Set both by key; a canonical without s026 simply has nothing to set.
 	for _, k := range []string{"s025", "s026"} {
@@ -325,6 +360,31 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		// IS the session start would otherwise claim a zero-age session.
 		ssts = 5 + rng.Intn(24)
 	}
+	// A CLAIMED-AGE FLOOR, so a fast caller still describes a session someone could have had.
+	//
+	// The grid's behaviour is placed on the session clock: typing starts ~0.6-1.3s in and the mouse
+	// stream later still. A client that fires its three posts 300ms apart would therefore report a login
+	// form submitted with no keystrokes and no movement — the very contradiction that measured 2 of 8
+	// against hyper's 8 of 8. Waiting for real time to pass is one answer (GOFAST_PACE_MS), and it costs
+	// the caller ~8s per session.
+	//
+	// hyper does not wait: its posts land 0.2-0.4s apart while the grid claims ssts 11 / 1871 / 7270 —
+	// and it cleared 8 of 8 and 7 of 7 here. That matches what cont.35 established offline, that session
+	// age is a value the edge TRUSTS rather than cross-checks against the arrival times it can see.
+	//
+	// So when the caller outpaces the model, claim the modelled age instead of the wall clock. A caller
+	// that genuinely dwells keeps its real, larger age: this is a floor, never a cap. GOFAST_AGE_FLOOR=0
+	// turns it off and restores a strictly wall-clock age.
+	if postIdx > 0 && os.Getenv("GOFAST_AGE_FLOOR") != "0" {
+		gap := minPostGapMs(postIdx, rng)
+		if expOn(activity, "short_age") {
+			gap = shortPostGapMs(postIdx, gap)
+		}
+		floor := prevClaimedAgeMs(activity) + gap
+		if ssts < floor {
+			ssts = floor
+		}
+	}
 	// Keep the two opening snapshots idle, then place activity after the LAST
 	// idle snapshot. Previously the post-number gate hid events scheduled from
 	// ~400ms: post1 could claim mc=0 at 4010ms and post2 reveal those older events.
@@ -342,17 +402,37 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 			timeline.IdleUntilMs = int64(ssts)
 		}
 		timeline.LastElapsedMs = int64(ssts)
+		timeline.CallerElapsedMs = int64(elapsed)
 		activityOffset = int(timeline.IdleUntilMs)
 	}
 	moveEvents := 0
-	if postIdx >= 2 {
+	clicked := false
+	if postIdx >= 2 && (expOn(activity, "mouse_pool") || expOn(activity, "mouse_pool_c")) && MousePoolSize() > 0 {
+		// mouse_pool (mousepool.go): a recorded path from a cleared session, starting after the idle opening.
+		start := activityOffset + 150 + int(anchorMs%350)
+		all, _ := poolMouseRows(anchorMs, gridInt(g, "wiw"), gridInt(g, "wih"), start)
+		if expOn(activity, "mouse_pool_c") {
+			all, _ = poolMouseRowsCentered(anchorMs, gridInt(g, "wiw"), gridInt(g, "wih"), start)
+		}
+		rows = mouseRowsUpTo(all, ssts)
+		moveEvents = len(rows)
+		for _, r := range rows {
+			if r.typ == 3 {
+				clicked = true
+			}
+		}
+		mev = formatMev(rows)
+	} else if postIdx >= 2 {
 		var eventTimes []int
-		rows, eventTimes = sessionMouseStream(anchorMs)
+		rows, eventTimes = sessionMouseStreamOpt(anchorMs, gridInt(g, "wiw"), gridInt(g, "wih"), expOn(activity, "mouse60"))
 		for i := range rows {
 			rows[i].t += activityOffset
 		}
 		rows = mouseRowsUpTo(rows, ssts)
 		moveEvents = mouseEventsUpTo(eventTimes, ssts-activityOffset)
+		if expOn(activity, "click_end") && timeline != nil {
+			rows, moveEvents, clicked = addClickRow(rows, eventTimes, activityOffset, moveEvents, ssts, anchorMs, timeline)
+		}
 		mev = formatMev(rows)
 	}
 
@@ -399,6 +479,9 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		// tst runs 0.9-1.1x tovl. Drawn HERE so the rng stream keeps its order even though tst itself is
 		// computed further down.
 		tstPct = 90 + rng.Intn(25)
+		if expOn(activity, "tst_ratio") {
+			tstPct = 60 + (tstPct-90)*19/24 // same draw, mapped onto 60-79 (bypass 0.60-0.78)
+		}
 	}
 
 	// dme/doe are DeviceMotion/DeviceOrientation collection durations, and they are SESSION-CONSTANT:
@@ -444,6 +527,9 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		}
 		if n, ok := canonEventDur("doe"); ok {
 			devl = n
+		}
+		if expOn(activity, "perf_draw") {
+			dmvl, devl = perfDrawEventDurs(anchorMs)
 		}
 	}
 
@@ -526,7 +612,7 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// already the right answer for whatever machine the canonical was captured on. Leaving it alone also
 	// keeps inf === ffs without assigning them, since both are baked equal. GOFAST_INF=empty still blanks
 	// the pair for the bare-page reading.
-	if os.Getenv("GOFAST_INF") == "empty" {
+	if os.Getenv("GOFAST_INF") == "empty" || expOn(activity, "ffs_empty") {
 		g = replaceBetween(g, `"ffs":"`, `"`, "")
 		g = replaceBetween(g, `"inf":"`, `"`, "")
 	}
@@ -544,11 +630,38 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// keystrokes on the session that cleared 8 of 8, and the one capture that fills them is its SUBMIT
 	// post, which this three-post flow does not reach.
 	kc, kevl, te := 0, 1, 0
-	if postIdx >= 1 {
-		typed := keyRowsBetween(sessionKeyRows(anchorMs, sc.KeyStartMs, sc.KeyChars), prevSnapshotMs, ssts)
+	var typed []keyRow
+	if postIdx >= 1 && !expOn(activity, "no_type") {
+		typed = keyRowsBetween(sessionKeyRows(anchorMs, sc.KeyStartMs, sc.KeyChars), prevSnapshotMs, ssts)
 		if len(typed) > 0 {
 			g = replaceBetween(g, `"kev":"`, `"`, formatKev(typed, layoutW))
 			kc, kevl = len(typed), kevlOf(typed, layoutW)
+		}
+	}
+	// age_at_event (experiment.go): the post goes out right after the last thing the visitor did, as the
+	// script sends on activity. Bypass's active posts claim an age 3-280 ms after their last mouse/key event;
+	// ours claimed seconds after it. Pull the claimed age back to the last event + 3-60 ms (never forward, so a
+	// caller's real age is never overstated).
+	if postIdx >= 1 && expOn(activity, "age_at_event") {
+		last := 0
+		for _, r := range rows {
+			last = max(last, r.t)
+		}
+		for _, k := range typed {
+			last = max(last, k.t)
+		}
+		// Not when the mouse hit the collector's 100-row cap: moves past it have no row, so the last ROW is not
+		// the last event and mc already counts later ones.
+		if last > prevSnapshotMs && moveEvents <= len(rows) {
+			if a := last + 3 + int(anchorMs%7)*9; a < ssts {
+				ssts, delt = a, a
+				if timeline != nil {
+					timeline.LastElapsedMs = int64(a)
+				}
+				if vevMs > ssts {
+					g = replaceBetween(g, `"vev":"`, `"`, "") // a visibility event after the post has not happened
+				}
+			}
 		}
 	}
 	g = SetGridField(g, "kc", strconv.Itoa(kc))
@@ -557,7 +670,12 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	g = SetGridField(g, "pte", strconv.Itoa(te))
 	g = SetGridField(g, "dme", strconv.Quote(fmt.Sprintf("0,%d,-1,-1,-1,-1,-1,-1,-1,-1,-1;", dmvl)))
 	g = SetGridField(g, "doe", strconv.Quote(fmt.Sprintf("0,%d,-1,-1,-1;", devl)))
-	ajrVal := synthAjr(rng, postIdx, rows, sd.Ajr) // dvc hashes this exact ajr string below
+	var ajrVal string // dvc hashes this exact ajr string below
+	if v, ok := RowlessAjr(sd.Ajr, rng, delt, ua); ok {
+		ajrVal = v // no row: commits to the delt written below
+	} else {
+		ajrVal = synthAjr(rng, postIdx, rows, sd.Ajr)
+	}
 	g = SetGridField(g, "ajr", strconv.Quote(ajrVal))
 	// ajt = "<a>,<postIdx>". Vendor's cleared session: 0,0 | 10,1 | 11,2 | 1,3 | 1,4. Second field is the
 	// post index; the first is 0 on the idle first post, ~10-11 on the next two, then 1. The old
@@ -568,6 +686,9 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		ajtA = 0
 	case 1, 2:
 		ajtA = 10 + rng.Intn(2)
+		if postIdx == 2 && expOn(activity, "ajt_p2_1") {
+			ajtA = 1 // bypass: "10,1" then "1,2" on every session (runs ip-1/ip-2)
+		}
 	}
 	g = SetGridField(g, "ajt", strconv.Quote(fmt.Sprintf("%d,%d", ajtA, postIdx)))
 	g = SetGridField(g, "mc", strconv.Itoa(mc))
@@ -611,6 +732,9 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	if postIdx >= 3 {
 		pc = 1 + rng.Intn(3)
 	}
+	if clicked && pc < 1 {
+		pc = 1 // click_end: the click row in mev is a pointer click
+	}
 	g = SetGridField(g, "pc", strconv.Itoa(pc))
 	// jsrf1/jsrf2 ranges narrowed to the cleared session's (jsrf1 56498-100119, jsrf2 52-96). The old
 	// bands (10k-99k, 15-98) reached well below anything observed and produced values like 13967/27.
@@ -637,7 +761,9 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		//
 		// The draws stay in drawSessionConstants: removing them would shift the sessRng stream and silently
 		// change wsl and the rest. This only chooses which value to use.
-		if v, ok := fieldValue(g, f.key); ok && v != "" {
+		// perf_draw (experiment.go) is the other arm: the per-session draw, so sessions stop sharing one
+		// machine's timings (RE_STATE 2026-10-10 cont.: identical on all ten sessions of apa.har).
+		if v, ok := fieldValue(g, f.key); ok && v != "" && !expOn(activity, "perf_draw") {
 			continue
 		}
 		g = SetGridField(g, f.key, strconv.Quote(strconv.Itoa(f.val)))
@@ -663,6 +789,14 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	if v, ok := dvcPermFromCanonical(g); ok {
 		dvcPrefix, dvcN := synthDvcPrefix(tovl, postIdx, delt, ajrVal, stsMs, ua)
 		g = replaceBetween(g, `"dvc":"`, `"`, dvcPrefix+","+strconv.Itoa(dvcN)+","+v)
+	}
+
+	// s017_0 / s171_0 (experiment.go): bypass's values on every session of the same delivery.
+	if expOn(activity, "s017_0") {
+		g = SetGridField(g, "s017", `"0,0,0,0"`)
+	}
+	if expOn(activity, "s171_0") {
+		g = SetGridField(g, "s171", `"c:0"`)
 	}
 
 	// transpose (FY-LCG over ":" tokens) then cipher. f3=0 every post (hyper clears with two f3=0 posts, no 32768).
@@ -693,11 +827,20 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		// every post after. We were emitting "2" from the start.
 		g = SetGridField(g, "fmz", `""`)
 		g = SetGridField(g, "ww8", "0")
+		// fwd.ssh is "0" on the opening post and the hash from post 1 on: the real browser (win_cleared p0)
+		// and bypass (every session of roundA2.har and bypass.har) both send it that way. We sent the hash
+		// from post 0 (PLAN.md Round A2, RE_STATE 2026-10-10 cont.).
+		if _, ok := GetGridField(g, "ssh"); ok {
+			g = SetGridField(g, "ssh", `"0"`)
+		}
 	} else {
 		// Bring the field SET up to the script generation currently being served — see scriptgen.go. Only
 		// the full posts: a live dump has the opening post at 93 fields on BOTH sides with no key missing
 		// on either, so the reduced grid is already correct and must not grow.
 		g = adaptToCurrentScriptGen(g)
+		if expOn(activity, "sww_s024_0") {
+			g = SetGridField(g, "s024", "0")
+		}
 	}
 
 	transposed := transpose(g, ":", transposeSeed)
@@ -1139,9 +1282,12 @@ func synthAjr(rng *rand.Rand, postIdx int, rows []mouseRow, encoding ...*AjrEnco
 	// samples that happened to land late, and it cannot produce the low indices the vendor also sends
 	// (N=1 of canon_post2, N=0 of canon_post5). `formatMev` writes a trailing ';' and the script pops
 	// that empty final element, so the index space is exactly the rows we emit.
-	r := rows[rng.Intn(len(rows))]
-	tail := []int{r.idx, 1, r.t, r.x, r.y}
-	return ajrHead(rng, postIdx, tail, encoding...) + fmt.Sprintf("|%d|%s", r.idx, r.String())
+	// The middle field is the row's POSITION in mev; it equals r.idx for move rows below the cap, and the
+	// two differ only once a click row (click_end) sits past the move cap.
+	pos := rng.Intn(len(rows))
+	r := rows[pos]
+	tail := []int{r.idx, r.typeCode(), r.t, r.x, r.y}
+	return ajrHead(rng, postIdx, tail, encoding...) + fmt.Sprintf("|%d|%s", pos, r.String())
 }
 
 // dvcAlphabet is the VM's device-token alphabet (decompiled from the login VM's _Xv function).

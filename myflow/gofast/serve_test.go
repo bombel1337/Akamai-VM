@@ -52,7 +52,8 @@ func TestReportStaticVsTruth(t *testing.T) {
 //
 // Until din and dvc became computable this request was answered 422 "cannot resolve delivery constants
 // [din dvc]", because serving a grid with another delivery's ordering is structurally dead on arrival.
-// The caches are redirected to a temp dir so the run is genuinely cold and leaves the repo's caches alone.
+// Keep caches and debug artifacts in a temp dir, and require static extraction so
+// a failed test cannot invoke runtime/browser recovery or replace live captures.
 func TestServeSensorColdStart(t *testing.T) {
 	raw, err := os.ReadFile("sandbox_dump.json")
 	if err != nil {
@@ -73,9 +74,15 @@ func TestServeSensorColdStart(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("GOFAST_SCRIPTDATA_CACHE", filepath.Join(tmp, "scriptdata.json"))
 	t.Setenv("GOFAST_SEED_CACHE", filepath.Join(tmp, "seed.json"))
+	t.Setenv("GOFAST_DEBUG_DIR", filepath.Join(tmp, "debug"))
+	t.Setenv("GOFAST_JSRUN", tmp)
+	t.Setenv("GOFAST_NO_AKRUN", "1")
+	t.Setenv("GOFAST_NO_WRED", "1")
 	t.Setenv("GOFAST_PACE_MS", "0") // the login-flow response pacing is not what this test measures
 
 	body, _ := json.Marshal(map[string]any{
+		// Isolate static ver/key/din/dvc recovery from runtime AJR inference.
+		"ajrEncoding": sensor.AjrEncoding{Kind: "sha256-sum"},
 		"script":    cap.Script,
 		"scriptUrl": cap.ScriptUrl,
 		"pageUrl":   "https://accounts.zalando.com/login",

@@ -62,22 +62,27 @@ func TestPostedAjrCommitsToItsTail(t *testing.T) {
 			continue
 		}
 		ajr := strings.Trim(v, `"`)
-		// The head's encoding is per delivery (ajr_encoding.go); a rotate-tail delivery has no digest.
-		if rot := rotateTailMatch(ajr); rot >= 0 {
-			t.Logf("%s: ajr OK (rotate-tail %d)  %s", filepath.Base(paths[i]), rot, ajr)
+		// The head's encoding is per delivery (ajr_encoding.go) and there are now five kinds (sum, product,
+		// sha256-sum, rotate-tail, divisors). Ask the encoder's own candidate list whether ANY known rule
+		// commits to this head, instead of restating each kind here — this test went stale the first time a
+		// delivery used a kind it did not list.
+		if enc := AjrEncodingsExplaining(ajr); len(enc) > 0 {
+			t.Logf("%s: ajr OK (%s)  %s", filepath.Base(paths[i]), enc[0].Describe(), ajr)
 			continue
 		}
-		emitted, recomputed, shaped := ajrRecompute(ajr)
-		if !shaped {
-			t.Errorf("%s: ajr is not in <b64 digest>|N|tail shape: %q", filepath.Base(paths[i]), ajr)
-			continue
+		// charsum (the sixth kind) commits to the grid's delt and UA, not to a row, so it is checked against
+		// the posted grid itself.
+		if strings.Count(ajr, "|") == 1 {
+			if err := checkCharsumSample(ajr, g); err == nil {
+				t.Logf("%s: ajr OK (charsum)  %s", filepath.Base(paths[i]), ajr)
+				continue
+			} else {
+				t.Errorf("%s: POSTED two-number ajr fails the charsum rule: %v", filepath.Base(paths[i]), err)
+				continue
+			}
 		}
-		if emitted != recomputed {
-			t.Errorf("%s: POSTED ajr head does not commit to its tail\n  emitted    %s\n  recomputed %s\n  field %s",
-				filepath.Base(paths[i]), emitted, recomputed, ajr)
-			continue
-		}
-		t.Logf("%s: ajr OK  %s", filepath.Base(paths[i]), ajr)
+		t.Errorf("%s: POSTED ajr head is not committed to by any known encoding for its own tail: %q",
+			filepath.Base(paths[i]), ajr)
 	}
 }
 

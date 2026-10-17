@@ -39,7 +39,7 @@ func stubSandbox(t *testing.T, fn func(pageURL, ua string) (sensor.WredDelivery,
 	t.Helper()
 	calls := 0
 	prev := solveDeliveryViaWred
-	solveDeliveryViaWred = func(pageURL, ua string) (sensor.WredDelivery, error) {
+	solveDeliveryViaWred = func(pageURL, ua string, _ *sensor.ScriptPin) (sensor.WredDelivery, error) {
 		calls++
 		return fn(pageURL, ua)
 	}
@@ -166,6 +166,56 @@ func TestSensorSandboxSolvesThenSensorUsesCache(t *testing.T) {
 	}
 	if w := postSensor(t, handleSensorSandbox, next); w.Code != http.StatusOK {
 		t.Fatalf("post1 = %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestSandboxRetriesForItsVersion: when the pin is missed the sandbox runs whatever version the page serves,
+// so a solve that lands on another one is cached for that version and the wanted one is tried again, up to
+// GOFAST_SANDBOX_TRIES solves. A pinned solve ran the caller's script, so it is never retried.
+func TestSandboxRetriesForItsVersion(t *testing.T) {
+	const want = "wantedVersion00000000000000000000000000000000="
+	const scriptURL, script = "https://accounts.zalando.com/akam/s", "/* the caller's bytes */"
+	var gotPin *sensor.ScriptPin
+	run := func(serve []string, pinned bool) (sensor.WredDelivery, error, int) {
+		sandboxSolved.Range(func(k, _ any) bool { sandboxSolved.Delete(k); return true })
+		old := solveDeliveryViaWred
+		t.Cleanup(func() { solveDeliveryViaWred = old })
+		calls := 0
+		solveDeliveryViaWred = func(_, _ string, pin *sensor.ScriptPin) (sensor.WredDelivery, error) {
+			gotPin = pin
+			v := serve[min(calls, len(serve)-1)]
+			calls++
+			return sensor.WredDelivery{Data: sensor.ScriptData{Ver: v, Key: 1}, Pinned: pinned}, nil
+		}
+		d, err := sandboxDelivery("https://accounts.zalando.com/authenticate", "", scriptURL, script, want)
+		return d, err, calls
+	}
+	t.Setenv("GOFAST_HARVEST_DIR", "off")
+	if d, err, calls := run([]string{want}, true); err != nil || d.Data.Ver != want || calls != 1 {
+		t.Fatalf("pinned solve: got %q, %v after %d solves", d.Data.Ver, err, calls)
+	}
+	if gotPin == nil || gotPin.URL != scriptURL || gotPin.Source != script {
+		t.Fatalf("the caller's script was not pinned: %+v", gotPin)
+	}
+	if _, err, calls := run([]string{"otherA"}, true); err == nil || calls != 1 || !strings.Contains(err.Error(), "caller's own script") {
+		t.Fatalf("pinned off-version solve: %v after %d solves, want one solve and a refusal", err, calls)
+	}
+	if d, err, calls := run([]string{"otherA", "otherB", want}, false); err != nil || d.Data.Ver != want || calls != 3 {
+		t.Fatalf("pin missed, third solve has the version: got %q, %v after %d solves", d.Data.Ver, err, calls)
+	}
+	if _, ok := sandboxSolved.Load("otherA"); !ok {
+		t.Error("an off-version solve was not kept for its own version")
+	}
+	if _, err, calls := run([]string{"otherA"}, false); err == nil || calls != 3 || !strings.Contains(err.Error(), "different script version") {
+		t.Fatalf("never the version: %v after %d solves, want a refusal after 3", err, calls)
+	}
+	t.Setenv("GOFAST_SANDBOX_TRIES", "1")
+	if _, _, calls := run([]string{"otherA", want}, false); calls != 1 {
+		t.Errorf("GOFAST_SANDBOX_TRIES=1 made %d solves", calls)
+	}
+	t.Setenv("GOFAST_SANDBOX_PIN", "0")
+	if run([]string{want}, false); gotPin != nil {
+		t.Error("GOFAST_SANDBOX_PIN=0 still pinned")
 	}
 }
 

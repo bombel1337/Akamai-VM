@@ -539,11 +539,56 @@ func DelimitPermTable(code []byte, n int) []PermHit {
 			keep = append(keep, h)
 			lastEnd = h.Off + 2*n // both strides observed; the wider bound is the safe one
 		}
+		keep = realignPermTables(keep, hits)
 		if len(keep) > bestCount || (len(keep) == bestCount && op < bestOp) {
 			bestOp, bestCount, best = op, len(keep), keep
 		}
 	}
 	return best
+}
+
+// realignPermTables moves a kept table onto the program's regular table spacing when an equally valid
+// window sits exactly there.
+//
+// Why (2026-10-13, delivery Cxwx3kk8, PLAN.md Plan v3). The tables are built at a fixed spacing (96 bytes:
+// 37, 133, 229, 325, 421), each element followed by a `push 0` pad. The last table ended in the value 0, so
+// the window starting on the PREVIOUS table's trailing pad (415) was a permutation too — the real table
+// rotated by one — and the greedy pass, keeping the earliest window, took it. Static din came out as Ht[0]
+// rotated (ua last instead of first) with full confidence; our clone failed there while bypass, with the
+// unrotated order, cleared. Only an existing hit at exactly the spacing replaces a kept one, so a delivery
+// whose tables are not evenly spaced keeps today's reading.
+func realignPermTables(keep, hits []PermHit) []PermHit {
+	if len(keep) < 3 {
+		return keep
+	}
+	step := keep[1].Off - keep[0].Off
+	if keep[2].Off-keep[1].Off != step {
+		return keep // no spacing two tables agree on: nothing to align to
+	}
+	at := map[int]PermHit{}
+	for _, h := range hits {
+		if _, dup := at[h.Off]; !dup {
+			at[h.Off] = h
+		}
+	}
+	out := append([]PermHit(nil), keep...)
+	for i := 1; i < len(out); i++ {
+		want := out[i-1].Off + step
+		if out[i].Off == want {
+			continue
+		}
+		if h, ok := at[want]; ok && abs(want-out[i].Off) < step/2 {
+			out[i] = h
+		}
+	}
+	return out
+}
+
+func abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
 }
 
 // FloatHit is one float64 constant with the opcode and offset it was read at.

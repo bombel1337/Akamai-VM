@@ -110,6 +110,7 @@ func ExtractStatic(script string) ExtractedScriptData {
 		// crack was partial and the seed is not trustworthy either. Refusing here costs a 422 on a
 		// delivery that would otherwise have been served a WRONG seed — an unparseable grid, and a session,
 		// proxy and account burned with no error anywhere.
+		res.SeedCandidate = seed
 		res.Notes = append(res.Notes, fmt.Sprintf(
 			"static: transpose seed %d found but section0 was not, so the table crack was partial and the "+
 				"seed is not trustworthy; refusing rather than risking an unparseable grid", seed))
@@ -123,13 +124,33 @@ func ExtractStatic(script string) ExtractedScriptData {
 	// constants MissingConstants reports: only the login flow needs it, and serve checks it there.
 	if ajrEr != nil {
 		res.Notes = append(res.Notes, "static: ajr format not recovered: "+ajrEr.Error())
-	} else if enc := (AjrEncoding{Kind: ajr.Kind, Rotate: ajr.Rotate}); enc.Valid() == nil {
-		res.Data.Ajr = &enc
-		if ajr.StartFromGetter {
-			res.Notes = append(res.Notes, "static: ajr rotation start is a getter call, read as 0")
-		}
+	} else if ajr.ReducerUnknown {
+		// divisors: the shape and the list limit are read, but max-versus-min is a decoder-hidden name. Keep
+		// what was read as a HINT, leave Ajr unset, and let the script's own payloads settle the rest — this
+		// must not return early: din and dvc are still to be read below.
+		res.AjrPartial = &AjrEncoding{Kind: ajr.Kind, Limit: ajr.Limit}
+		res.Notes = append(res.Notes, fmt.Sprintf(
+			"static: ajr is a %s head (limit %d); its max/min reducer is read from the script's own payloads", ajr.Kind, ajr.Limit))
 	} else {
-		res.Notes = append(res.Notes, "static: ajr format rejected: "+enc.Valid().Error())
+		enc := AjrEncoding{Kind: ajr.Kind}
+		var encErr error
+		if ajr.Kind == "rotate-tail" {
+			// Canonical form: a splice that amounts to a rotation is stored as one, so it compares equal to
+			// the same head read by any other route (a cache entry, the payloads).
+			enc, encErr = NewAjrMove(ajr.Start, ajr.Rotate, ajr.Prepend)
+		}
+		if encErr == nil {
+			encErr = enc.Valid()
+		}
+		if encErr != nil {
+			res.Notes = append(res.Notes, "static: ajr format rejected: "+encErr.Error())
+		} else {
+			res.Data.Ajr = &enc
+			res.AjrInferred = ajr.MethodInferred
+			if ajr.StartAssumedZero {
+				res.Notes = append(res.Notes, "static: ajr rotation start did not resolve, read as 0")
+			}
+		}
 	}
 
 	// din and dvc are two traces of ONE run of the delivery's integrity checks (cont.128), so the checks

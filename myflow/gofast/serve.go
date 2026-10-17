@@ -187,6 +187,44 @@ func dumpExchange(req *sensorRequest, sensorData, ctxOut string, postIdx int, ge
 		postIdx, len(sensorData), scriptPath, sensorPath)
 }
 
+// logPost prints ONE grep-able line per sensor served, so a run can be graded from the serve log alone and
+// joined to the HAR: the post's sequence number, the `_abck` state the caller held when it asked (the
+// previous post's verdict), the delivery, where its constants came from, the session's age at send
+// (script GET -> this post, from anchorMs) and how long this request took.
+func logPost(req *sensorRequest, ctxOut, resolvedVia string, reqStart time.Time) {
+	info, ok := sensor.DescribeContext(ctxOut)
+	if !ok {
+		return
+	}
+	send := req.SendTimeMs
+	if send == 0 {
+		send = time.Now().UnixMilli()
+	}
+	anchor := "caller" // first post: anchorMs sent; later posts carry the first post's anchor in context
+	switch {
+	case req.Context != "":
+		anchor = "context"
+	case req.AnchorMs == 0:
+		anchor = "none"
+	}
+	exp := info.Exp
+	if exp == "" {
+		exp = "default"
+	}
+	fmt.Fprintf(os.Stderr, "gofast serve: POST seq=%d abck=%s section0=%s via=%s age=%dms anchor=%s exp=%s clone=%d fb=%d took=%dms\n",
+		info.Seq, abckState(req.Abck), info.Section0, resolvedVia, send-info.AnchorMs, anchor, exp, info.Clone-1,
+		info.Fallback, time.Since(reqStart).Milliseconds())
+}
+
+// abckState returns the state token of an `_abck` value (`0` cleared, `-1` not), or "-" when absent.
+func abckState(abck string) string {
+	parts := strings.SplitN(abck, "~", 3)
+	if len(parts) < 3 {
+		return "-"
+	}
+	return parts[1]
+}
+
 // diffNames returns the entries of before that are no longer in after — i.e. what a recovery step
 // actually supplied, so the log names the fields rather than the tier.
 func diffNames(before, after []string) []string {
@@ -285,10 +323,13 @@ func runServe(args []string) error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", handleHealth)
+	mux.HandleFunc("/version", handleVersion)
 	mux.HandleFunc("/sensor", handleSensor)
 	mux.HandleFunc("/sensor-sandbox", handleSensorSandbox)
 	mux.HandleFunc("/diff", handleDiff)
 	mux.HandleFunc("/release", handleRelease)
+	mux.HandleFunc("/sbsd", handleSbsd)
+	mux.HandleFunc("/sbsd-experiment", handleSbsdExperiment)
 
 	srv := &http.Server{
 		Addr:        addr,
@@ -299,11 +340,18 @@ func runServe(args []string) error {
 		WriteTimeout: 6 * time.Minute,
 		IdleTimeout:  60 * time.Second,
 	}
-	fmt.Fprintf(os.Stderr, "gofast serve: listening on %s  (POST /sensor, POST /sensor-sandbox, POST /diff, GET /healthz)\n", addr)
+	fmt.Fprintf(os.Stderr, "gofast serve: listening on %s  (POST /sensor, POST /sensor-sandbox, POST /sbsd, POST /sbsd-experiment, POST /diff, GET /healthz, GET /version)\n", addr)
+	b := currentBuild()
+	fmt.Fprintf(os.Stderr, "gofast serve: build %s\n", b.Summary)
+	if b.Stale {
+		fmt.Fprintf(os.Stderr, "gofast serve: WARNING: this binary is older than %s — rebuild before a measured run\n", b.StaleBy)
+	}
 	return srv.ListenAndServe()
 }
 
 func handleHealth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Gofast-Build", currentBuild().Summary)
+	w.Header().Set("X-Gofast-Experiments", strings.Join(sensor.ExperimentNames(), ","))
 	w.Header().Set("content-type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, "ok")
@@ -353,6 +401,9 @@ type sensorRequest struct {
 	ScriptData *sensor.ScriptData `json:"scriptData"`
 	// Optional verified override for deployments that disable local execution.
 	AjrEncoding *sensor.AjrEncoding `json:"ajrEncoding,omitempty"`
+	// Experiment selects an A/B arm for a NEW session (sensor/experiment.go): comma-separated toggle names.
+	// Read on the first call only; the arm is carried in context. Empty = $GOFAST_EXP, else the default.
+	Experiment string `json:"experiment,omitempty"`
 }
 
 // serveMode picks how a first request resolves the script's constants.
@@ -441,11 +492,25 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 		SendTimeMs:     req.SendTimeMs,
 		AnchorMs:       req.AnchorMs,
 		Devl:           req.Devl,
+		Experiment:     req.Experiment,
+	}
+	if _, unknown := sensor.NormalizeExperiment(req.Experiment + "," + os.Getenv("GOFAST_EXP")); len(unknown) > 0 {
+		httpError(w, http.StatusBadRequest, fmt.Sprintf("unknown experiment toggle(s) %v (see sensor/experiment.go)", unknown))
+		return
 	}
 	if req.Context == "" && in.AnchorMs == 0 {
 		// Include body parsing, delivery extraction and pacing in this session's age.
 		// An explicit caller anchor always wins over the deterministic test override.
 		in.AnchorMs = reqStart.UnixMilli()
+		// Say so. Without anchorMs the session's age starts when THIS request arrived, not when the page
+		// loaded the script — so a caller that fetches the script, does other work, and only then calls
+		// /sensor gets a first post claiming a session tens of milliseconds old that akamai receives
+		// seconds after it served the script (measured 2026-09-29: claimed 13ms, arrived 8.55s after the
+		// script fetch, where a real Chrome and hyper both post within 0.3-1.4s). Silent before now.
+		if os.Getenv("GOFAST_NOW_MS") == "" {
+			fmt.Fprintln(os.Stderr, "gofast serve: note: no anchorMs — the session age starts now, not at your script fetch. "+
+				"Send anchorMs (ms-epoch of the script GET) and post the sensor to akamai right after this reply.")
+		}
 		if v := os.Getenv("GOFAST_NOW_MS"); v != "" {
 			if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
 				in.AnchorMs = n
@@ -459,6 +524,31 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 	// SOURCE=wred builds the grid with akamai's own script, which needs none of these constants — it
 	// applies its own din/dvc and transpose. Resolving them anyway would refuse a delivery the sandbox
 	// can serve perfectly well, so skip the whole stage in that mode.
+	// GOFAST_SAVE_SCRIPTS=<dir> keeps every delivery the server is handed, named by its own hash.
+	//
+	// The unresolved-script dumps only fire on a REFUSAL, so a version that serves fine leaves nothing to
+	// look at — and akamai re-randomises the bytes per fetch, so once the caller moves on that exact body
+	// is gone. This exists for the question "they changed the script again, what is different now?", which
+	// cannot be answered from a version that already scrolled past.
+	if dir := os.Getenv("GOFAST_SAVE_SCRIPTS"); dir != "" && req.Script != "" && req.Context == "" {
+		if err := os.MkdirAll(dir, 0755); err == nil {
+			name := filepath.Join(dir, "delivery_"+sensor.ScriptFingerprint(req.Script)+".js")
+			if _, err := os.Stat(name); os.IsNotExist(err) {
+				if werr := os.WriteFile(name, []byte(req.Script), 0644); werr == nil {
+					fmt.Fprintf(os.Stderr, "gofast serve: saved this delivery -> %s\n", name)
+				}
+			}
+		}
+	}
+
+	// staticAjrInferred: this request's ajr format came from static extraction with its push/unshift
+	// INFERRED rather than stated (pipeline/ajrformat.go). It is confirmed against the payloads below.
+	staticAjrInferred := false
+	// staticAjrPartial: an ajr shape static extraction read but could not finish (a divisors head: the limit
+	// is known, the max/min reducer is not). It is passed to the payload inference as a hint.
+	var staticAjrPartial *sensor.AjrEncoding
+	// resolvedVia names where this session's delivery constants came from, for the per-post log line.
+	resolvedVia := "context"
 	if wredSource == nil && req.Context == "" && req.Script != "" {
 		// (1) PER-DELIVERY ScriptData (din order + dvc permutation + transpose key + section0).
 		//
@@ -514,17 +604,44 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 					st = st.Merge(got)
 					sdSrc = "static+cache-by-section0"
 				}
+			} else if st.Confidence.Din && st.Confidence.Dvc {
+				// SECTION0 IS THE ONLY THING MISSING on one live class: its script stores section0 in some
+				// form the table crack cannot read, while din, dvc and the seed all resolve. The seed is
+				// still refused on its own (a partial crack cannot be told from a complete one), so match
+				// the cache on the three constants that ARE readable — `gofast prime` writes exactly such
+				// an entry, and akamai re-randomising the bytes per fetch would otherwise make a primed
+				// version last a single session.
+				if got, ok := sensor.ScriptDataForFingerprint(st.Data.Din, st.Data.Dvc, st.SeedCandidate); ok {
+					st = st.Merge(got)
+					sec0 = st.Data.Ver
+					sdSrc = "static+cache-by-fingerprint"
+				}
 			}
-			// /sensor stops here: it only reads what the script states, so a delivery static extraction
-			// cannot read is a fast 422. /sensor-sandbox has akamai's own script solve the page in the wred
-			// sandbox and reads the missing constants off the payloads it built (serve_sandbox.go). Only
-			// missing fields are filled — Merge never overwrites a confident one.
+			// SECTION0 ONLY, AND ONLY LOCALLY. One live class carries no section0 string at all — static
+			// reads din, dvc, the ajr format and the transpose seed off it, and there is simply nothing to
+			// read for ver (sensor/localver.go). Rather than 422 a delivery that is otherwise fully solved,
+			// run the script once under node — no browser, ~2.7s, once per version because the result is
+			// cached below. GOFAST_AKRUN=0 turns it off and restores the pure-Go refusal.
+			if st.Confidence.Din && st.Confidence.Dvc && !st.Confidence.Ver {
+				if merged, ran, lerr := sensor.CompleteVerLocally(req.Script, st, ua, req.Bmsz); lerr != nil {
+					st.Notes = append(st.Notes, "node: "+lerr.Error())
+					fmt.Fprintf(os.Stderr, "gofast serve: node could not supply section0: %v\n", lerr)
+				} else if ran {
+					st, sec0, sdSrc = merged, merged.Data.Ver, "static+node"
+					fmt.Fprintf(os.Stderr, "gofast serve: section0 from a local node run (no browser): %s\n", sec0)
+				}
+			}
+			// /sensor stops here: it reads what the script states and, for the class above, asks node for
+			// the one value that is not stated. A delivery neither can resolve is a fast 422.
+			// /sensor-sandbox has akamai's own script solve the page in the wred sandbox and reads the
+			// missing constants off the payloads it built (serve_sandbox.go). Only missing fields are
+			// filled — Merge never overwrites a confident one.
 			if missing := st.MissingConstants(); len(missing) > 0 && mode == modeSandbox {
 				fmt.Fprintf(os.Stderr, "gofast serve: static extraction missing %v — solving the page in the sandbox\n", missing)
 				for _, n := range st.Notes {
 					fmt.Fprintf(os.Stderr, "gofast serve:   static said: %s\n", n)
 				}
-				if solved, werr := sandboxDelivery(req.PageUrl, ua, sec0); werr != nil {
+				if solved, werr := sandboxDelivery(req.PageUrl, ua, req.ScriptUrl, req.Script, sec0); werr != nil {
 					st.Notes = append(st.Notes, "sandbox: "+werr.Error())
 				} else {
 					before := st.MissingConstants()
@@ -562,6 +679,8 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 				return
 			}
 			in.ScriptData = st.Data
+			staticAjrInferred = st.AjrInferred && st.Data.Ajr != nil
+			staticAjrPartial = st.AjrPartial
 			if sdSrc == "" {
 				sdSrc = "static"
 			}
@@ -574,6 +693,7 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 			fmt.Fprintf(os.Stderr, "gofast serve: scriptData via %s (section0=%s key=%d dvc=%s)\n", sdSrc, sec0, in.ScriptData.Key, in.ScriptData.Dvc)
 		}
 		in.Section0 = sec0
+		resolvedVia = sdSrc
 
 		// LOGIN flow also needs the per-delivery transpose seed (baked constant) extracted from the script.
 		// This is NOT optional: without the exact seed the grid transposes with the wrong permutation and akamai
@@ -647,8 +767,37 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 				encoding, source = got.Ajr, "cache-by-section0"
 			}
 		}
+		// LOCAL NODE, NOT THE SANDBOX. The static reader names the head builder by statement shape, and new
+		// deliveries keep finding new spellings of it. Rather than 422 a version whose constants are all
+		// known, read the format off the payloads the script itself builds under node — no browser, a
+		// couple of seconds, shared with the section0 run when both are needed, and cached below so the
+		// version pays it once. The payloads are checked against this delivery's ver and key before any are
+		// read. GOFAST_AKRUN=0 turns it off.
+		// CONFIRM AN INFERRED FORMAT. When static had to infer push vs unshift, the script's own payloads
+		// settle it: node's reading is the script's actual output, so it wins on a disagreement (and says so,
+		// because that disagreement is a new delivery shape worth knowing about). Without node, the inference
+		// stands — it held on every delivery with payloads to check it against.
+		if encoding != nil && source == "scriptdata" && staticAjrInferred && req.Script != "" {
+			if got, lerr := sensor.ResolveAjrLocally(req.Script, ua, req.Bmsz, in.ScriptData, staticAjrPartial); lerr == nil {
+				if *got != *encoding {
+					fmt.Fprintf(os.Stderr, "gofast serve: ajr: static inferred %+v but the script's own payloads say %+v — using the payloads\n",
+						*encoding, *got)
+				}
+				encoding, source = got, "node"
+			} else {
+				fmt.Fprintf(os.Stderr, "gofast serve: ajr: could not confirm the inferred format (%v); keeping it\n", lerr)
+			}
+		}
+		if encoding == nil && req.Script != "" {
+			if got, lerr := sensor.ResolveAjrLocally(req.Script, ua, req.Bmsz, in.ScriptData, staticAjrPartial); lerr != nil {
+				fmt.Fprintf(os.Stderr, "gofast serve: node could not read the ajr format: %v\n", lerr)
+			} else {
+				encoding, source = got, "node"
+				fmt.Fprintf(os.Stderr, "gofast serve: ajr format from a local node run (no browser): %s\n", got.Describe())
+			}
+		}
 		if encoding == nil && mode == modeSandbox {
-			solved, serr := sandboxDelivery(req.PageUrl, ua, in.ScriptData.Ver)
+			solved, serr := sandboxDelivery(req.PageUrl, ua, req.ScriptUrl, req.Script, in.ScriptData.Ver)
 			switch {
 			case serr != nil:
 				httpError(w, http.StatusUnprocessableEntity, "ajr encoding: sandbox: "+serr.Error())
@@ -680,23 +829,28 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 			return
 		}
 		in.ScriptData.Ajr = encoding
-		if source == "sandbox" && req.Script != "" {
+		if (source == "sandbox" || source == "node") && req.Script != "" {
 			if err := sensor.ImportScriptData(req.Script, in.ScriptData); err != nil {
 				fmt.Fprintf(os.Stderr, "gofast serve: warning: could not cache the ajr format: %v\n", err)
 			}
 		}
-		fmt.Fprintf(os.Stderr, "gofast serve: ajr encoding via %s: %s (rotation=%d)\n", source, encoding.Kind, encoding.Rotate)
+		fmt.Fprintf(os.Stderr, "gofast serve: ajr encoding via %s: %s\n", source, encoding.Describe())
 	}
 
-	// PACING (RE_STATE Session 9): hyper's API round-trip (~2s) naturally spaced the 3 login posts ~2s apart, which
-	// reads as a human filling the form. Our local serve returns in ~2ms, so the SAME app fired all 3 within ~200ms —
-	// a hard bot tell akamai sees server-side (real inter-arrival times; unfakeable from the sensor). So make each
-	// LOGIN response take ~1.6–2.4s total (jittered so the gaps aren't identical), unless a slow first-post
-	// extraction or sandbox solve already consumed that. GOFAST_PACE_MS overrides the base (set 0 to disable).
-	// Wait BEFORE generation so an omitted sendTimeMs is sampled close to dispatch.
-	// Explicit caller timestamps remain unchanged, and disconnected callers stop waiting.
+	// PACING, now OFF by default (2026-09-18). It was added on the reasoning that firing three posts
+	// ~200ms apart is a hard bot tell the edge sees server-side, since real inter-arrival times cannot be
+	// faked from inside the sensor. It cost the caller ~8s per session.
+	//
+	// hyper refutes the premise, measured here: its three posts land 0.2-0.4s apart and it cleared 8 of 8
+	// and 7 of 7 on the same deliveries and IP where we were pacing at 4s. What it does instead is claim a
+	// plausible session age in the grid (ssts 11 / 1871 / 7270 while posting in under a second), which is
+	// what sensor/login.go's claimed-age floor now does too — so the sensor still describes a session in
+	// which the form was filled, without the caller waiting for it.
+	//
+	// GOFAST_PACE_MS restores it (e.g. 1600 for the old behaviour). Waiting happens BEFORE generation so
+	// an omitted sendTimeMs is sampled close to dispatch; disconnected callers stop waiting.
 	if sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) {
-		base := 1600
+		base := 0
 		if v := os.Getenv("GOFAST_PACE_MS"); v != "" {
 			if n, e := strconv.Atoi(v); e == nil {
 				base = n
@@ -803,6 +957,7 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 		httpError(w, http.StatusUnprocessableEntity, "generate: "+err.Error())
 		return
 	}
+	logPost(&req, ctxOut, resolvedVia, reqStart)
 
 	// Client-hint headers the caller MUST send on the sensor POST so the request's Sec-CH-UA agrees with the
 	// sensor's userAgentData brands (akamai cross-checks them). Derived from the sensor we just built. Empty for

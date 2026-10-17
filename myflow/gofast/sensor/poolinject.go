@@ -199,6 +199,17 @@ var chromeMajorRe = regexp.MustCompile(`Chrome/(\d+)`)
 //	      "Not_A Brand" v8 and sits SECOND, between Google Chrome and Chromium. A GTM beacon in the same
 //	      capture independently reported uafvl "Google Chrome;153.0.8010.36|Not_A Brand;8.0.0.0|
 //	      Chromium;153.0.8010.36", which agrees on all three.
+//	154 — read from the Chrome 154.0.8037.58 installed on the repo owner's machine
+//	      (navigator.userAgentData + getHighEntropyValues): GREASE is "Not A(Brand" v99 and sits THIRD,
+//	      after Chromium and Google Chrome.
+//
+// The four measured majors also pin the RULE chrome derives these from, which is why a fifth could be
+// added from one reading (TestChromeUACHFollowsChromesOwnRule): the seed is the major, the GREASE name is
+// "Not" + chars[seed%11] + "A" + chars[(seed+1)%11] + "Brand" over " (:-./);=?_", the version is
+// {8,99,24}[seed%3], and the order is one of six permutations picked by seed%6. It holds for 150-153 and
+// predicts 154 exactly as the browser reports it — so the reading is chrome's real brand list, not an
+// artifact of how it was read. The rule is NOT used to generate entries: a major still has to be measured
+// and listed, because the build number is not derivable from anything.
 //
 // GOFAST_CHROME_BUILD overrides the build half for a major that is listed. A major that is NOT listed
 // cannot be served safely — see KnownChromeUACH, which lets the request path refuse instead of shipping
@@ -211,6 +222,7 @@ var chromeUACH = map[string]struct {
 	"151": {"7922.138", []brandEntry{{"Not=A?Brand", "99"}, {"Google Chrome", ""}, {"Chromium", ""}}},
 	"152": {"7977.75", []brandEntry{{"Chromium", ""}, {"Not?A_Brand", "24"}, {"Google Chrome", ""}}},
 	"153": {"8010.36", []brandEntry{{"Google Chrome", ""}, {"Not_A Brand", "8"}, {"Chromium", ""}}},
+	"154": {"8037.58", []brandEntry{{"Chromium", ""}, {"Google Chrome", ""}, {"Not A(Brand", "99"}}},
 }
 
 // KnownChromeUACH reports whether the UA's Chrome major has a UA-CH profile. Callers that can refuse

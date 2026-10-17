@@ -37,6 +37,10 @@ var (
 )
 
 // scriptHash keys the caches: the ScriptData is a constant of the script delivery.
+// ScriptFingerprint is a short, stable name for one delivery's bytes, for callers that need to file a
+// script away without inventing a naming scheme (serve's GOFAST_SAVE_SCRIPTS).
+func ScriptFingerprint(script string) string { return scriptHash(script)[:12] }
+
 func scriptHash(script string) string {
 	sum := sha256.Sum256([]byte(script))
 	return hex.EncodeToString(sum[:])
@@ -141,6 +145,68 @@ func ScriptDataFor(script string) (ScriptData, bool) {
 	if sd, ok := cachedScriptData(hash); ok {
 		scriptDataMem.Store(hash, sd)
 		return sd, true
+	}
+	return ScriptData{}, false
+}
+
+// ScriptDataForFingerprint finds a cached delivery by the constants static extraction CAN read when
+// section0 is not one of them.
+//
+// WHY. akamai re-randomises a delivery's bytes per fetch, so the script-hash key misses on the next
+// session, and the section0 index needs the very value this class of delivery hides (RE_STATE
+// 2026-09-17: its section0 is not a 44-character literal anywhere in the script). Priming such a version
+// would then help exactly one session.
+//
+// din, dvc and the transpose key ARE readable on these deliveries, and all three are per-delivery
+// constants, so together they identify the version. A 23-element permutation, a letter permutation and a
+// seed agreeing by accident across two different versions is not a plausible collision.
+//
+// It is deliberately strict: all three must match, and the caller must have all three. A near-miss
+// returns nothing rather than a guess, because a wrong ver is a sensor the edge rejects outright.
+func ScriptDataForFingerprint(din []int, dvc string, key int) (ScriptData, bool) {
+	if len(din) != dinFieldCount || dvc == "" || key <= 0 {
+		return ScriptData{}, false
+	}
+	same := func(sd ScriptData) bool {
+		if sd.Ver == "" || sd.Key != key || sd.Dvc != dvc || len(sd.Din) != len(din) {
+			return false
+		}
+		for i := range din {
+			if sd.Din[i] != din[i] {
+				return false
+			}
+		}
+		return true
+	}
+	var out ScriptData
+	found := false
+	scriptDataMem.Range(func(_, v any) bool {
+		if sd := v.(ScriptData); same(sd) {
+			out, found = sd, true
+			return false
+		}
+		return true
+	})
+	if found {
+		return out, true
+	}
+	raw, err := os.ReadFile(scriptDataCachePath())
+	if err != nil {
+		return ScriptData{}, false
+	}
+	var m map[string]ScriptData
+	if json.Unmarshal(raw, &m) != nil {
+		return ScriptData{}, false
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys) // deterministic pick if the same delivery was cached twice
+	for _, k := range keys {
+		if same(m[k]) {
+			return m[k], true
+		}
 	}
 	return ScriptData{}, false
 }

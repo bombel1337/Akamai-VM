@@ -6,42 +6,169 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
 
-// AjrEncoding describes the head of ajr, which varies between script deliveries.
-// The September 12 capture hashes the sum; the September 16 delivery rotates
-// the five tail columns and joins them with commas. Neither is a global default
-// for a newly fetched script.
+// AjrEncoding describes the head of ajr, which varies between script deliveries. Seven kinds exist:
+//
+//	divisors    the divisor pairs of max(columns), capped at N entries  2026-09-29 (Chrome 154 browser)
+//	sum         btoa(sum of every column)                        older deliveries (cap2, sandbox dumps)
+//	product     btoa(product of the columns above 0)             2026-09-02
+//	sha256-sum  btoa(hex(sha256(sum of the truthy columns)))      2026-09-12
+//	rotate-tail the columns, reordered by a splice-and-push      2026-09-16 on
+//	charsum     no row at all: "<sum>|<R>", see CharsumAjr        2026-10-10 (accounts, 8F4dzyG2…)
+//	digitops    no row, one number: digit ops on delt % Mod, see DigitOpsAjr  2026-10-13 (accounts, LvaRmD7U…)
+//
+// None is a global default for a newly fetched script.
+//
+// "rotate-tail" is the script's `row.push.apply(row, row.splice(Start, Rotate))`: the Rotate columns
+// starting at Start are cut out and appended. Every delivery up to 2026-09-20 used Start 0, which is a
+// left rotation by Rotate; the 2026-09-21 delivery uses splice(3, 2). Encodings are kept CANONICAL (see
+// NewAjrMove): any move that amounts to a rotation is stored as Start 0, so a value cached before Start
+// existed and one derived today compare equal when they describe the same head.
 type AjrEncoding struct {
 	Kind   string `json:"kind"`
 	Rotate int    `json:"rotate,omitempty"`
+	Start  int    `json:"start,omitempty"`
+	// Prepend: the cut segment goes back on the FRONT (`unshift`) rather than the end (`push`). The
+	// 2026-09-21 delivery's `unshift(splice(3, 2))` is rotation 3; read as a push it would be rotation 0.
+	Prepend bool `json:"prepend,omitempty"`
+	// Reduce and Limit are for Kind "divisors" (see divisorsHead): which column statistic feeds the
+	// divisor listing, and how many list entries it stops at.
+	Reduce string `json:"reduce,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+	// Mod and Offset are for Kind "digitops" (see DigitOpsAjr): delt is taken modulo Mod, and Offset is
+	// subtracted from the digit-ops result.
+	Mod    int `json:"mod,omitempty"`
+	Offset int `json:"offset,omitempty"`
+}
+
+// ajrCols is the width of the ajr row: a picked mouse row keeps its five numeric columns, and the no-row
+// fallback builds five values.
+const ajrCols = 5
+
+// NewAjrMove canonicalises the script's `splice(start, count)`-then-push into an AjrEncoding.
+//
+// count is clamped the way Array.prototype.splice clamps it. The result is stored as a pure rotation
+// whenever the move amounts to one — splice(3, 2) on five columns cuts the last two and appends them
+// right back, which is rotation 0 — and with Start only when no rotation produces the same order.
+func NewAjrMove(start, count int, prepend bool) (AjrEncoding, error) {
+	if start < 0 || start >= ajrCols || count < 0 {
+		return AjrEncoding{}, fmt.Errorf("ajr splice(%d, %d) is outside a %d-column row", start, count, ajrCols)
+	}
+	if start+count > ajrCols {
+		count = ajrCols - start
+	}
+	enc := AjrEncoding{Kind: "rotate-tail", Rotate: count, Start: start, Prepend: prepend}
+	order := enc.order()
+	for r := 0; r < ajrCols; r++ {
+		rot := AjrEncoding{Kind: "rotate-tail", Rotate: r}
+		if sameOrder(rot.order(), order) {
+			return rot, nil
+		}
+	}
+	return enc, nil
+}
+
+// order is the column each head position takes, e.g. [2 3 4 0 1] for rotation 2.
+func (a AjrEncoding) order() []int {
+	s, c := a.Start, a.Rotate
+	if s+c > ajrCols {
+		c = ajrCols - s
+	}
+	var rest, cut []int
+	for i := 0; i < s; i++ {
+		rest = append(rest, i)
+	}
+	for i := s + c; i < ajrCols; i++ {
+		rest = append(rest, i)
+	}
+	for i := s; i < s+c; i++ {
+		cut = append(cut, i)
+	}
+	if a.Prepend {
+		return append(cut, rest...)
+	}
+	return append(rest, cut...)
+}
+
+func sameOrder(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (a AjrEncoding) Valid() error {
-	if a.Kind == "sha256-sum" && a.Rotate == 0 {
+	if a.Kind == "divisors" {
+		if (a.Reduce == "max" || a.Reduce == "min") && a.Limit >= 2 && a.Limit <= 16 && a.Rotate == 0 && a.Start == 0 && !a.Prepend {
+			return nil
+		}
+		return fmt.Errorf("unsupported ajr divisors encoding (reduce %q, limit %d)", a.Reduce, a.Limit)
+	}
+	if a.Kind == "digitops" {
+		if a.Mod > 0 && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Reduce == "" && a.Limit == 0 {
+			return nil
+		}
+		return fmt.Errorf("unsupported ajr digitops encoding (mod %d, offset %d)", a.Mod, a.Offset)
+	}
+	if (a.Kind == "sha256-sum" || a.Kind == "product" || a.Kind == "sum" || a.Kind == "charsum") && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Mod == 0 && a.Offset == 0 {
 		return nil
 	}
-	if a.Kind == "rotate-tail" && a.Rotate >= 0 && a.Rotate < 5 {
+	if a.Kind == "rotate-tail" && a.Start >= 0 && a.Start < ajrCols && a.Rotate >= 0 && a.Start+a.Rotate <= ajrCols {
 		return nil
 	}
-	return fmt.Errorf("unsupported ajr encoding %q (rotation %d)", a.Kind, a.Rotate)
+	return fmt.Errorf("unsupported ajr encoding %q (splice %d, %d)", a.Kind, a.Start, a.Rotate)
 }
 
 func (a AjrEncoding) head(tail []int) string {
 	if err := a.Valid(); err != nil {
 		panic(err) // never silently emit a guessed encoding
 	}
+	if a.Kind == "charsum" || a.Kind == "digitops" {
+		panic(a.Kind + " ajr is not built from a row; use RowlessAjr")
+	}
 	if a.Kind == "rotate-tail" {
-		if len(tail) != 5 {
+		if len(tail) != ajrCols {
 			panic("rotate-tail ajr requires five columns")
 		}
-		cols := make([]string, 5)
+		order := a.order()
+		cols := make([]string, ajrCols)
 		for i := range cols {
-			cols[i] = strconv.Itoa(tail[(i+a.Rotate)%5])
+			cols[i] = strconv.Itoa(tail[order[i]])
 		}
 		return strings.Join(cols, ",")
+	}
+	if a.Kind == "divisors" {
+		return a.divisorsHead(tail)
+	}
+	if a.Kind == "sum" {
+		// cap2 and the sandbox dumps: acc = 0; for each column acc += parseInt(col, 10); head = btoa(acc).
+		// Every column counts — no truthiness filter, unlike sha256-sum.
+		total := 0
+		for _, n := range tail {
+			total += n
+		}
+		return base64.StdEncoding.EncodeToString([]byte(strconv.Itoa(total)))
+	}
+	if a.Kind == "product" {
+		// The 2026-09-02 delivery: prod = 1; for each column v = parseInt(col, 10); if (v && v > 0) prod *= v;
+		// head = btoa(prod). Multiplied as float64 because that is what the script's Number does, and
+		// rendered the way JS stringifies a Number, so a product past 2^53 rounds exactly as the browser's.
+		prod := 1.0
+		for _, n := range tail {
+			if n > 0 {
+				prod *= float64(n)
+			}
+		}
+		return base64.StdEncoding.EncodeToString([]byte(strconv.FormatFloat(prod, 'f', -1, 64)))
 	}
 	sum := 0
 	for _, n := range tail {
@@ -53,39 +180,18 @@ func (a AjrEncoding) head(tail []int) string {
 
 // InferAjrEncoding requires a unique rule explaining at least two distinct
 // samples from the script's own output. Unknown or ambiguous forms are errors.
-func InferAjrEncoding(samples []string) (*AjrEncoding, error) {
-	candidates := []AjrEncoding{{Kind: "sha256-sum"}}
-	for rotation := 0; rotation < 5; rotation++ {
-		candidates = append(candidates, AjrEncoding{Kind: "rotate-tail", Rotate: rotation})
-	}
+func InferAjrEncoding(samples []string, hint ...*AjrEncoding) (*AjrEncoding, error) {
+	candidates := ajrCandidates(hint...)
 	seen := map[string]bool{}
 	for _, sample := range samples {
 		if seen[sample] {
 			continue
 		}
 		seen[sample] = true
-		parts := strings.Split(sample, "|")
-		if len(parts) != 3 {
-			return nil, fmt.Errorf("malformed ajr sample")
+		var err error
+		if candidates, err = filterAjrCandidates(candidates, sample); err != nil {
+			return nil, err
 		}
-		var tail []int
-		for _, column := range strings.Split(parts[2], ",") {
-			n, err := strconv.Atoi(column)
-			if err != nil {
-				return nil, fmt.Errorf("non-numeric ajr tail")
-			}
-			tail = append(tail, n)
-		}
-		remaining := candidates[:0]
-		for _, candidate := range candidates {
-			if candidate.Kind == "rotate-tail" && len(tail) != 5 {
-				continue
-			}
-			if candidate.head(tail) == parts[0] {
-				remaining = append(remaining, candidate)
-			}
-		}
-		candidates = remaining
 	}
 	if len(seen) < 2 || len(candidates) != 1 {
 		return nil, fmt.Errorf("ajr encoding unresolved: %d distinct samples, %d matching rules", len(seen), len(candidates))
@@ -93,10 +199,86 @@ func InferAjrEncoding(samples []string) (*AjrEncoding, error) {
 	return &candidates[0], nil
 }
 
+// AjrEncodingsExplaining returns every known encoding whose head is the one in this single ajr sample
+// (`head|idx|row`). One sample cannot pick a rule, but it can say whether ANY known rule commits to it —
+// which is the check a saved sensor needs (postedajr_test.go), and one that must not be restated per kind.
+func AjrEncodingsExplaining(sample string) []AjrEncoding {
+	out, err := filterAjrCandidates(ajrCandidates(), sample)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+// filterAjrCandidates keeps the candidates whose head for this sample's row equals the sample's head.
+func filterAjrCandidates(candidates []AjrEncoding, sample string) ([]AjrEncoding, error) {
+	parts := strings.Split(sample, "|")
+	if len(parts) == 2 {
+		// The charsum form commits to delt and the UA, not to a row, so the sample alone cannot be checked.
+		return nil, fmt.Errorf("two-number ajr sample (charsum form) needs its grid to check; see AjrEncodingFromPayloads")
+	}
+	if len(parts) != 3 {
+		return nil, fmt.Errorf("malformed ajr sample")
+	}
+	var tail []int
+	for _, column := range strings.Split(parts[2], ",") {
+		n, err := strconv.Atoi(column)
+		if err != nil {
+			return nil, fmt.Errorf("non-numeric ajr tail")
+		}
+		tail = append(tail, n)
+	}
+	var remaining []AjrEncoding
+	for _, candidate := range candidates {
+		if candidate.Kind == "rotate-tail" && len(tail) != ajrCols {
+			continue
+		}
+		if candidate.head(tail) == parts[0] {
+			remaining = append(remaining, candidate)
+		}
+	}
+	return remaining, nil
+}
+
+// ajrCandidates is every head rule this package can express, each once in canonical form. A hint from static
+// extraction (the divisors list limit) narrows it.
+func ajrCandidates(hint ...*AjrEncoding) []AjrEncoding {
+	// Every distinct column order a splice-and-push can produce, each once in canonical form. Deduplicating
+	// matters: splice(3, 2) and rotation 0 give the same head, and counting them as two rules would make
+	// every sample "ambiguous" when it is not.
+	candidates := []AjrEncoding{{Kind: "sha256-sum"}, {Kind: "product"}, {Kind: "sum"}}
+	have := map[AjrEncoding]bool{}
+	for _, prepend := range []bool{false, true} {
+		for start := 0; start < ajrCols; start++ {
+			for count := 0; start+count <= ajrCols; count++ {
+				enc, err := NewAjrMove(start, count, prepend)
+				if err == nil && !have[enc] {
+					have[enc] = true
+					candidates = append(candidates, enc)
+				}
+			}
+		}
+	}
+	// divisors: the reducer (max or min) is a decoder-hidden method name, so both are candidates and the
+	// samples decide. The list LIMIT is readable from the source, so a static hint pins it — without one, a
+	// few samples of numbers with few divisors cannot tell limits apart and inference correctly refuses.
+	for _, reduce := range []string{"max", "min"} {
+		for _, limit := range []int{2, 4, 6, 8, 10, 12} {
+			if len(hint) > 0 && hint[0] != nil && hint[0].Kind == "divisors" && hint[0].Limit > 0 && hint[0].Limit != limit {
+				continue
+			}
+			candidates = append(candidates, AjrEncoding{Kind: "divisors", Reduce: reduce, Limit: limit})
+		}
+	}
+	return candidates
+}
+
 // AjrEncodingFromPayloads uses a verified delivery key, preserving the ciphertext
 // exactly. It does not infer a rule from gofast-generated reference payloads.
-func AjrEncodingFromPayloads(payloads []string, key int, version string) (*AjrEncoding, error) {
+func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ...*AjrEncoding) (*AjrEncoding, error) {
 	var samples []string
+	charsum := map[string]bool{}
+	digitops := map[string]int{} // single-number sample -> its grid's delt
 	for _, wire := range payloads {
 		d := DecodeV3(wire)
 		if !d.OK || d.Section0 != version {
@@ -111,9 +293,182 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string) (*AjrEn
 		if !ok || json.Unmarshal([]byte(value), &sample) != nil {
 			return nil, fmt.Errorf("script output has no ajr field")
 		}
+		if strings.Count(sample, "|") == 1 {
+			if err := checkCharsumSample(sample, grid); err != nil {
+				return nil, err
+			}
+			charsum[sample] = true
+			continue
+		}
+		if _, err := strconv.Atoi(sample); err == nil {
+			deltRaw, ok := GetGridField(grid, "delt")
+			delt, err := strconv.Atoi(deltRaw)
+			if !ok || err != nil {
+				return nil, fmt.Errorf("one-number ajr %q: grid has no readable delt to check it against", sample)
+			}
+			digitops[sample+"@"+deltRaw] = delt
+			continue
+		}
 		samples = append(samples, sample)
 	}
-	return InferAjrEncoding(samples)
+	if len(digitops) > 0 {
+		if len(samples) > 0 || len(charsum) > 0 {
+			return nil, fmt.Errorf("ajr encoding unresolved: one-number samples beside other forms")
+		}
+		return digitOpsFromSamples(digitops)
+	}
+	if len(charsum) > 0 {
+		// Every sample was checked exactly against its own grid's delt and UA, so the hint (a row-based
+		// static reading) cannot outvote the script's own output.
+		if len(samples) > 0 || len(charsum) < 2 {
+			return nil, fmt.Errorf("ajr encoding unresolved: %d charsum samples beside %d row-based ones", len(charsum), len(samples))
+		}
+		return &AjrEncoding{Kind: "charsum"}, nil
+	}
+	return InferAjrEncoding(samples, hint...)
+}
+
+// Rowless reports whether the encoding commits to the post's delt (and UA) instead of a mouse row.
+func (a *AjrEncoding) Rowless() bool {
+	return a != nil && (a.Kind == "charsum" || a.Kind == "digitops")
+}
+
+// RowlessAjr is the ajr value of an encoding that commits to the post's delt (and UA) instead of a mouse row;
+// ok is false for the row-based kinds, which synthAjr builds.
+func RowlessAjr(enc *AjrEncoding, rng interface{ Intn(int) int }, delt int, ua string) (string, bool) {
+	if enc == nil {
+		return "", false
+	}
+	switch enc.Kind {
+	case "charsum":
+		return CharsumAjr(10000+rng.Intn(100000), delt, ua), true
+	case "digitops":
+		return DigitOpsAjr(*enc, delt), true
+	}
+	return "", false
+}
+
+// DigitOpsAjr is the whole ajr value of the 2026-10-13 accounts delivery (LvaRmD7U…), one number and no row:
+//
+//	function (o) {                                    // o[k] = dWE = now - bmak.startTs (= mst.delt)
+//	  var c = o[k] % Wf[27];                          // Mod: 1000
+//	  var z = c;
+//	  var K = parseInt(String.fromCharCode(Wf[28]), Wf[26]);  // Offset: fromCharCode(51) = "3"
+//	  for (var i = 0; i < 5; i++) {
+//	    var d = parseInt(c / Math.pow(10, i), 10) % 10;
+//	    z = DJ(d)(z, d + 1);                          // DJ: d % 4 -> 0 multiply, 1 add, 2 and 3 subtract
+//	  }
+//	  return (z - K).toString();
+//	}
+//
+// Found by trapping the `ajr` property set under akrun (the grid builder NEC passes it zhC = XcE()(…)), then
+// tapping parseInt, Math.pow and String.fromCharCode inside it. Node's own posts reproduce exactly with dWE =
+// delt (42 -> "192", 34 -> "163", 4 -> "17"); Mod 1000 was read by pushing Date.now far enough that c wrapped.
+// Bypass's posts on the same delivery do NOT follow it (11 of 12 values are unreachable) and still clear, so
+// the edge does not seem to check it strictly — this sends what the real script sends.
+func DigitOpsAjr(enc AjrEncoding, delt int) string {
+	if err := enc.Valid(); err != nil || enc.Kind != "digitops" {
+		panic(fmt.Sprintf("DigitOpsAjr with %+v", enc)) // never silently emit a guessed encoding
+	}
+	c := ((delt % enc.Mod) + enc.Mod) % enc.Mod
+	return strconv.Itoa(digitOps(c) - enc.Offset)
+}
+
+func digitOps(c int) int {
+	z, p := c, 1
+	for i := 0; i < 5; i++ {
+		d := (c / p) % 10
+		p *= 10
+		switch d % 4 {
+		case 0:
+			z *= d + 1
+		case 1:
+			z += d + 1
+		default:
+			z -= d + 1
+		}
+	}
+	return z
+}
+
+// digitOpsMod is the modulus the one delivery of this kind uses. Node posts come seconds-free (delt < Mod), so
+// they cannot reveal it; it was read off that delivery by forcing the clock forward (DigitOpsAjr).
+const digitOpsMod = 1000
+
+// digitOpsFromSamples reads the Offset off the script's own one-number samples and requires every distinct
+// sample to agree on it — two at least, as for charsum, so a coincidence is not taken for a rule.
+func digitOpsFromSamples(samples map[string]int) (*AjrEncoding, error) {
+	if len(samples) < 2 {
+		return nil, fmt.Errorf("ajr encoding unresolved: %d one-number sample(s), need 2", len(samples))
+	}
+	offset, first := 0, true
+	for key, delt := range samples {
+		v, _ := strconv.Atoi(key[:strings.Index(key, "@")])
+		off := digitOps(((delt%digitOpsMod)+digitOpsMod)%digitOpsMod) - v
+		if first {
+			offset, first = off, false
+		} else if off != offset {
+			return nil, fmt.Errorf("one-number ajr samples match no single digit-ops rule (offsets %d and %d)", offset, off)
+		}
+	}
+	return &AjrEncoding{Kind: "digitops", Mod: digitOpsMod, Offset: offset}, nil
+}
+
+// CharsumAjr is the whole ajr value of the 2026-10-10 accounts delivery (8F4dzyG2…), which carries no mev
+// row at all:
+//
+//	function (o) {                                         // o carries delt = now - bmak.startTs
+//	  var g = btoa(o.delt);                                // the decoded name is btoa, NOT String —
+//	  var u = btoa(navigator.userAgent.replace(/\\|"/g, '')); // a deobfuscated read of it says String
+//	  var r = Math.floor(Math.random() * 100000 + 10000);
+//	  return [charSum(g) + r + charSum(u), r].join('|');  // charSum: sum of charCodeAt over the string
+//	}
+//
+// Read off akamai's own posts in the wred sandbox (captures/sandbox/sandbox_8F4dzyG2….json): all six match
+// against their own mst.delt and din ua, e.g. delt 26 -> "50865|37193". The btoa was found by tapping
+// charCodeAt under akrun ("Mw==" = btoa("3")), because String() calls never reached the head.
+func CharsumAjr(r, delt int, ua string) string {
+	return strconv.Itoa(charsumHead(r, delt, ua)) + "|" + strconv.Itoa(r)
+}
+
+func charsumHead(r, delt int, ua string) int {
+	ua = strings.NewReplacer("\\", "", "\"", "").Replace(ua)
+	return charCodeSum(base64.StdEncoding.EncodeToString([]byte(strconv.Itoa(delt)))) + r +
+		charCodeSum(base64.StdEncoding.EncodeToString([]byte(ua)))
+}
+
+// charCodeSum is the script's sum of charCodeAt; base64 output is ASCII, so bytes are code units.
+func charCodeSum(s string) int {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		n += int(s[i])
+	}
+	return n
+}
+
+// checkCharsumSample holds a "<sum>|<R>" sample to the charsum rule against the delt and UA of the grid it
+// came from. Anything else two-numbered is refused rather than read as charsum.
+func checkCharsumSample(sample, grid string) error {
+	parts := strings.Split(sample, "|")
+	head, err1 := strconv.Atoi(parts[0])
+	r, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil {
+		return fmt.Errorf("two-part ajr %q is not two numbers", sample)
+	}
+	if r < 10000 || r >= 110000 {
+		return fmt.Errorf("two-part ajr %q: R is outside floor(random*100000+10000)", sample)
+	}
+	deltRaw, ok1 := GetGridField(grid, "delt")
+	uaRaw, ok2 := GetGridField(grid, "ua")
+	delt, err := strconv.Atoi(deltRaw)
+	var ua string
+	if !ok1 || !ok2 || err != nil || json.Unmarshal([]byte(uaRaw), &ua) != nil {
+		return fmt.Errorf("two-part ajr %q: grid has no readable delt/ua to check it against", sample)
+	}
+	if want := charsumHead(r, delt, ua); head != want {
+		return fmt.Errorf("two-part ajr %q matches no known rule (charsum would be %d for delt %d)", sample, want, delt)
+	}
+	return nil
 }
 
 // ResolveAjrEncoding runs the exact supplied script locally once per session.
@@ -128,4 +483,69 @@ func ResolveAjrEncoding(script, bmsz, ua, abck string, delivery ScriptData) (*Aj
 		return nil, err
 	}
 	return AjrEncodingFromPayloads(run.Sensors, delivery.Key, delivery.Ver)
+}
+
+// divisorsHead is the 2026-09-29 head, read off the delivery and confirmed against a real Chrome 154
+// browser session (five posts, five exact matches):
+//
+//	var row  = picked[1];                          // the row's columns, as strings
+//	var nums = row.map(Number);
+//	var m    = Math.<max|min>.apply(null, nums);   // the method name is decoder-hidden
+//	var head = 0;  if (m != null && !isNaN(m) && m > 0) head = divisors(m);
+//
+//	divisors = function (n) {                      // i = 1; out = []; s = Math.sqrt(n)
+//	  while (i <= s && out.length < LIMIT) {
+//	    if (n % i === 0) { if (n / i === i) out.push(i); else out.push(i, n / i); }
+//	    i = i + 1;
+//	  }
+//	  return out;
+//	};
+//
+// so 291 (= 3*97) gives "1,291,3,97", the prime 523 gives "1,523", and 513 stops at "1,513,3,171,9,57"
+// because the LIMIT of 6 is reached before 19*27. The list is the head verbatim (an Array becomes a
+// string joined with commas), and 0 stands in when there is no positive maximum.
+func (a AjrEncoding) divisorsHead(tail []int) string {
+	if len(tail) == 0 {
+		return "0"
+	}
+	m := tail[0]
+	for _, v := range tail[1:] {
+		if (a.Reduce == "max" && v > m) || (a.Reduce == "min" && v < m) {
+			m = v
+		}
+	}
+	if m <= 0 {
+		return "0"
+	}
+	var out []string
+	for i := 1; float64(i) <= math.Sqrt(float64(m)) && len(out) < a.Limit; i++ {
+		if m%i != 0 {
+			continue
+		}
+		if m/i == i {
+			out = append(out, strconv.Itoa(i))
+		} else {
+			out = append(out, strconv.Itoa(i), strconv.Itoa(m/i))
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// HeadFor renders the ajr head an encoding produces for a row, for callers outside the package (tests,
+// diagnostics) that need to check a served sensor against the rule.
+func HeadFor(enc AjrEncoding, row []int) string { return enc.head(row) }
+
+// Describe is a one-line human description for logs.
+func (a AjrEncoding) Describe() string {
+	switch a.Kind {
+	case "rotate-tail":
+		return fmt.Sprintf("rotate-tail splice(%d, %d) %s", a.Start, a.Rotate, map[bool]string{false: "push", true: "unshift"}[a.Prepend])
+	case "divisors":
+		return fmt.Sprintf("divisors of the row's %s, limit %d", a.Reduce, a.Limit)
+	case "charsum":
+		return "charsum of btoa(delt) and btoa(ua), plus R"
+	case "digitops":
+		return fmt.Sprintf("digit ops on delt %% %d, minus %d", a.Mod, a.Offset)
+	}
+	return a.Kind
 }

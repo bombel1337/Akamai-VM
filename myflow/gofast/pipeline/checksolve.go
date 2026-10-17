@@ -49,6 +49,10 @@ func (s step) apply(acc float64) float64 {
 		//   333 / 1.73 = 192.4855 -> ceil 193 (round gives 192)   [measured 193]
 		//   193 / 1.67 = 115.569  -> ceil 116 (round gives 116)   [measured 116]
 		// The first transition is the discriminating one, and round is wrong there.
+		//
+		// Re-checked 2026-09-22 when two deliveries refused with "no ordering lands": floor and round land
+		// on neither of them, and on a delivery that resolves only ceil lands. Rounding is not what they
+		// are missing.
 		return math.Ceil(acc / s.v)
 	}
 	return acc
@@ -568,6 +572,11 @@ func (s *CheckSolve) ProgramTables() []ProgramTables {
 		if back := ExtractAqTable(code, hits[0].Op); back != nil && !sameFloats(candidates, back) {
 			candidates = append(candidates, back)
 		}
+		// Keys below 1e4 (EIuHMgXB): neither reading above can see them, see extractAqTableTight. Last, so a
+		// delivery either of them resolves keeps its answer.
+		if tight := extractAqTableTight(code, hits[0].Op, len(hits)); tight != nil && !sameFloats(candidates, tight) {
+			candidates = append(candidates, tight)
+		}
 		if s.aqCorroborated {
 			// The corroborated alignment is a LAST resort (cont.42c), so it goes after the others.
 			if alt := extractAqTableCorroborated(code, hits[0].Op); alt != nil && !sameFloats(candidates, alt) {
@@ -730,29 +739,100 @@ func (s *CheckSolve) nestedIndices() []int {
 
 // walkArms enumerates every assignment of candidate arms and calls fn with each. fn reports whether to
 // stop. Only unresolved divisions contribute more than one candidate, so this is usually a single call.
+//
+// An operand is never used TWICE in one delivery. akamai's design gives each check its own operand out of
+// the fixed twelve — that is exactly what makes dvcLetterOf a one-to-one map — so an assignment handing an
+// unresolved check an operand another check already owns describes a delivery that cannot exist. Before
+// this rule a live delivery (2026-09-20) had a hidden divisor enumerated as 1.67 while another check was
+// already a resolved 1.67; the arithmetic landed, and the dvc came out `f+a+f+…`, refused downstream for
+// repeating a letter with no indication of which check was wrong.
+//
+// The rule only PRUNES: whenever it would rule out every assignment — a delivery that really does repeat
+// an operand, which none seen so far does — the enumeration is redone without it, so nothing that
+// resolves today can stop resolving.
 func (s *CheckSolve) walkArms(fn func(choice []int) bool) {
+	if s.walkArmsDistinct(fn) {
+		return
+	}
+	s.walkArmsAll(fn)
+}
+
+// walkArmsDistinct is walkArms with the one-operand-per-check rule applied. It reports whether any
+// assignment survived it.
+func (s *CheckSolve) walkArmsDistinct(fn func(choice []int) bool) bool {
+	// Operands owned by checks that resolved on their own. A check with one candidate IS its operand, so
+	// these are not up for negotiation; the ambiguous ones have to fit around them.
+	taken := map[float64]bool{}
+	s.eachArms(func(a []float64) {
+		if len(a) == 1 {
+			taken[a[0]] = true
+		}
+	})
+	any := false
+	s.walk(func(d, j int) bool {
+		a := s.armsAt(d)
+		if len(a) == 1 {
+			return true
+		}
+		return !taken[a[j]]
+	}, func(d, j int, enter bool) {
+		if a := s.armsAt(d); len(a) > 1 {
+			taken[a[j]] = enter // claimed while inside this branch, released on the way out
+		}
+	}, func(choice []int) bool {
+		any = true
+		return fn(choice)
+	})
+	return any
+}
+
+func (s *CheckSolve) walkArmsAll(fn func(choice []int) bool) {
+	s.walk(nil, nil, fn)
+}
+
+// walk is the shared enumerator. allow, when non-nil, rejects a candidate; mark, when non-nil, is called
+// as the walk enters and leaves each accepted candidate.
+func (s *CheckSolve) walk(allow func(d, j int) bool, mark func(d, j int, enter bool), fn func(choice []int) bool) {
 	all := len(s.Inline) + len(s.Nested)
 	choice := make([]int, all)
-	arms := func(d int) []float64 {
-		if d < len(s.Inline) {
-			return s.Inline[d].Arms
-		}
-		return s.Nested[d-len(s.Inline)].Arms
-	}
 	var walk func(d int) bool
 	walk = func(d int) bool {
 		if d == all {
 			return fn(choice)
 		}
-		for j := range arms(d) {
+		for j := range s.armsAt(d) {
+			if allow != nil && !allow(d, j) {
+				continue
+			}
 			choice[d] = j
-			if walk(d + 1) {
+			if mark != nil {
+				mark(d, j, true)
+			}
+			stop := walk(d + 1)
+			if mark != nil {
+				mark(d, j, false)
+			}
+			if stop {
 				return true
 			}
 		}
 		return false
 	}
 	walk(0)
+}
+
+// armsAt returns the candidate operands of the check at enumeration depth d.
+func (s *CheckSolve) armsAt(d int) []float64 {
+	if d < len(s.Inline) {
+		return s.Inline[d].Arms
+	}
+	return s.Nested[d-len(s.Inline)].Arms
+}
+
+func (s *CheckSolve) eachArms(fn func([]float64)) {
+	for d := 0; d < len(s.Inline)+len(s.Nested); d++ {
+		fn(s.armsAt(d))
+	}
 }
 
 // AllOrders returns EVERY check ordering that lands the accumulator on one of the delivery's Aq keys,

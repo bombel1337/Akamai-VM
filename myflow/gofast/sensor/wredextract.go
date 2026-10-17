@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -49,16 +50,35 @@ type WredDelivery struct {
 	Payloads []string
 	// AjrErr says why Data.Ajr is nil, when it is.
 	AjrErr error
+	// Pinned: the sandbox ran the caller's script bytes (ScriptPin), not a version it fetched itself.
+	Pinned bool
 }
 
 // SolveDeliveryViaWred solves pageURL in the sandbox and reads every delivery constant, including the
 // ajr format, off the payloads akamai's own script built. It does not post.
 func SolveDeliveryViaWred(pageURL, ua string) (WredDelivery, error) {
+	return SolveDeliveryViaWredPinned(pageURL, ua, nil)
+}
+
+// SolveDeliveryViaWredPinned is SolveDeliveryViaWred with the sandbox made to run pin's bytes (wredpin.go)
+// instead of fetching the script itself. nil pins nothing. WredDelivery.Pinned says whether the page
+// actually requested the pinned URL — when it did not, the sandbox ran whatever the page referenced.
+func SolveDeliveryViaWredPinned(pageURL, ua string, pin *ScriptPin) (WredDelivery, error) {
 	if os.Getenv("GOFAST_NO_WRED") == "1" {
 		return WredDelivery{}, fmt.Errorf("wred delivery: disabled by GOFAST_NO_WRED")
 	}
 	if pageURL == "" {
 		return WredDelivery{}, fmt.Errorf("wred delivery: no page url (the sandbox needs a page to solve)")
+	}
+	var proxy *pinProxy
+	if pin != nil {
+		p, perr := startPinProxy(*pin, nil)
+		if perr != nil {
+			return WredDelivery{}, fmt.Errorf("wred delivery: %w", perr)
+		}
+		defer p.Close()
+		// The page is loaded over http:// so the script request reaches the proxy readable (wredpin.go).
+		proxy, pageURL = p, "http://"+strings.TrimPrefix(strings.TrimPrefix(pageURL, "https://"), "http://")
 	}
 	w, err := OpenWred()
 	if err != nil {
@@ -69,6 +89,9 @@ func SolveDeliveryViaWred(pageURL, ua string) (WredDelivery, error) {
 	cfg := map[string]any{
 		"page_url": pageURL, "keep_payloads": true, "rounds": 3,
 		"behaviour": true, "typed": "test.user@example.com", "live_xhr": false,
+	}
+	if proxy != nil {
+		cfg["proxy"] = proxy.URL()
 	}
 	if ua != "" {
 		cfg["user_agent"] = ua
@@ -111,7 +134,10 @@ func SolveDeliveryViaWred(pageURL, ua string) (WredDelivery, error) {
 			out.Script = s.Source
 		}
 	}
-	return deliveryFromSandboxPayloads(out)
+	pinned := proxy != nil && proxy.Hits() > 0
+	solved, err := deliveryFromSandboxPayloads(out)
+	solved.Pinned = pinned
+	return solved, err
 }
 
 // deliveryFromSandboxPayloads fills Data from the payloads. Split out so it runs without a sandbox.

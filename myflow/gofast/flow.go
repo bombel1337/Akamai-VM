@@ -1,0 +1,1610 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand"
+	stdhttp "net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	http "github.com/bogdanfinn/fhttp"
+	"github.com/bogdanfinn/fhttp/cookiejar"
+	tls_client "github.com/bogdanfinn/tls-client"
+	"github.com/bogdanfinn/tls-client/profiles"
+
+	"gofast/sensor"
+)
+
+// flow.go — `gofast flow`: the app's Zalando login flow (zalando-solutions, zalando/new_login.go
+// ssoFlow), request for request, so the sensor and SBSD layers can be debugged end to end without the
+// app. Same TLS client and profile (tls-client, Chrome_152), same headers and header order, same page
+// sequence, same solver calls:
+//
+//	ipify -> GET www / -> pixel/sbsd/sensor scripts -> POST /api/consents -> GET /nike/ -> sbsd/sensor
+//	scripts -> SBSD x2 + sensors (<=3, until _abck validates) -> POST /sso/login -> /authorize ->
+//	/sso/authenticate -> /authenticate -> pixel/sbsd/sensor scripts -> GET /api/sso/consents ->
+//	[SBSD + sensors, 1s, username-lookup] x retries
+//
+// It stops at username-lookup, the first protected call and the one the sensor layer decides
+// (SENSOR_STATUS.md). The default e-mail is random, so the lookup answers "registration" and no account
+// is touched.
+//
+//	gofast flow                                  # one flow: our /sensor, bypass.fast SBSD
+//	gofast flow --flows 10 --alternate           # Round A: alternate ours / bypass sensors per flow
+//	gofast flow --sensor bypass --sbsd ours      # any mix of providers
+//	gofast flow --anchor off                     # what the app sends today: no anchorMs
+//	gofast flow --flows 10 --anchor alt          # interleave anchor on / off, totals per arm
+//
+// NOTE: --anchor only reaches the www sensors. On accounts (the login flow) the server re-anchors every
+// session at its first send and ignores anchorMs unless serve runs with GOFAST_ANCHOR=caller
+// (sensor/session.go, pinned by sensor/anchor_login_test.go). An on/off A/B is meaningful only with that set.
+//	gofast flow --proxy http://127.0.0.1:8888    # through powhttp, so the run lands in a HAR
+//	gofast flow --flows 10 --exp-alt "|perf_draw"            # ours vs ours: default arm vs one toggle
+//	gofast flow --flows 10 --exp tst_ratio                   # every flow on one arm (sensor/experiment.go)
+//	gofast flow --flows 10 --sensor bypass --alternate-sbsd  # SBSD ours (level 1) vs bypass, bypass sensors
+//	gofast flow ... --sbsd-lso                   # write bm_lso before the first SBSD post, as the real script does
+//	gofast flow --flows 10 --sbsd ours --sbsd-cfi alt  # our SBSD bodies with / without recomputed checksums (sbsd_cfi.go)
+//	gofast flow ... --save-sensors runs/x  then  gofast decodeposts runs/x   # keep + decode every accounts post
+//	gofast flow ... --log runs/x.log             # the whole printout (FLOW FAILED causes, SBSD bm_sc) to a file too
+//	gofast flow --flows 20 --alternate --exp clone_mouse_shift,clone_pin_7   # replay pool session 7 every time
+//	gofast flow --flows 20 --parallel 4 --alternate --proxy-list proxies.txt # 4 flows in flight (1..10), each printed
+//	                                             # whole when it ends; --stagger 2s between the workers' first flows
+//
+// Flow totals add `sbsd ok` (www challenge POSTs answered bm_sc 2 / judged) and `fallback` (sessions where
+// grid_clone fell back to the generator); each session line names its www-sbsd verdict and clone=#<pool index>.
+//
+// Every flow prints its timeline (each request, solver call, `_abck` after each sensor POST, the SBSD
+// cookies) and the run ends with the same totals `gofast harclear` prints. The bypass.fast key comes
+// from --bypass-key or $BYPASS_API_KEY. The local server (`gofast serve`) must already be running.
+
+//go:embed flowdata/consents_initial.json
+var flowInitialConsents []byte
+
+const (
+	flowUA             = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
+	flowSecChUa        = `"Chromium";v="154", "Google Chrome";v="154", "Not A(Brand";v="99"`
+	flowAcceptLanguage = "pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7"
+	flowViewport       = "2560"
+	flowAcceptNav      = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+	flowAccounts       = "https://accounts.zalando.com"
+	flowFastInitAbck   = "0~-1~-1~-1~-1"
+)
+
+type flowConfig struct {
+	sensor, sbsd string // "ours" | "bypass"
+	alternate    bool   // alternate the sensor provider per flow, starting with --sensor
+	altSbsd      bool   // alternate the SBSD provider per flow, starting with --sbsd
+	// sbsdLso writes bm_lso before the first SBSD post, as the real SBSD script does at init (B3a, 10-14: NH()
+	// runs when bm_lso is absent and bm_so/sbsd_o present, before the script's own POST). Without it bm_lso
+	// first appears after the first sensor post, so every SBSD POST we send lacks it.
+	sbsdLso bool
+	// sbsdCfi: our SBSD bodies' checksum pair (sbsd_cfi.go). "" = the server's default (on), "on"/"off" send cfi,
+	// "alt" = odd flows on, even flows off — the A/B for "are recomputed checksums enough".
+	sbsdCfi      string
+	exp          string // experiment arm for our sensors (sensor/experiment.go); "" = the server's default
+	expAlt       []string
+	saveDir      string   // --save-sensors: every accounts sensor post (wire, _abck after, key) + the script
+	logPath      string         // --log: everything the run prints, also written to this file
+	proxies      *flowProxyPool // --proxy-list: one exit IP per flow, handed out round robin
+	flows        int
+	parallel     int           // --parallel: flows in flight at once (1 = one after another, as before)
+	stagger      time.Duration // --stagger: gap between the parallel workers' first flows
+	anchor       bool // ours: send anchorMs = the sensor script GET
+	anchorAlt    bool // --anchor alt: odd flows send anchorMs, even flows do not
+	sbsdLevel    int
+	retries      int
+	delay        time.Duration // pause before the lookup, the app's z.Delay
+	pause        time.Duration // between flows
+	gofastURL    string
+	bypassURL    string
+	bypassKey    string
+	proxy        string
+	email        string
+	country      string
+	verbose      bool
+}
+
+func runFlow(args []string) error {
+	cfg := flowConfig{
+		sensor: "ours", sbsd: "bypass", flows: 1, parallel: 1, stagger: 2 * time.Second, anchor: true, sbsdLevel: 1, retries: 3,
+		delay: time.Second, pause: 5 * time.Second, gofastURL: "http://127.0.0.1:8080",
+		bypassURL: "https://api.bypass.fast/v1/solve/akamai", bypassKey: os.Getenv("BYPASS_API_KEY"), country: "pl",
+	}
+	val := func(i *int) (string, error) {
+		if *i+1 >= len(args) {
+			return "", fmt.Errorf("flow: %s needs a value", args[*i])
+		}
+		*i++
+		return args[*i], nil
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		var v string
+		var err error
+		switch a {
+		case "--alternate":
+			cfg.alternate = true
+			continue
+		case "--alternate-sbsd":
+			cfg.altSbsd = true
+			continue
+		case "--sbsd-lso":
+			cfg.sbsdLso = true
+			continue
+		case "-v", "--verbose":
+			cfg.verbose = true
+			continue
+		}
+		if v, err = val(&i); err != nil {
+			return err
+		}
+		switch a {
+		case "--sensor":
+			cfg.sensor = v
+		case "--sbsd":
+			cfg.sbsd = v
+		case "--flows":
+			cfg.flows, err = strconv.Atoi(v)
+		case "--parallel":
+			if cfg.parallel, err = strconv.Atoi(v); err == nil && (cfg.parallel < 1 || cfg.parallel > 10) {
+				// More sessions in flight send one fingerprint faster; the 10-11 decay was keyed on something
+				// constant in our posts. Up to 5 matched the sequential rounds; 6..10 is the load test (10-17).
+				err = fmt.Errorf("want 1..10")
+			}
+		case "--stagger":
+			cfg.stagger, err = time.ParseDuration(v)
+		case "--anchor":
+			cfg.anchor = v != "off"
+			cfg.anchorAlt = v == "alt"
+		case "--sbsd-level":
+			cfg.sbsdLevel, err = strconv.Atoi(v)
+		case "--sbsd-cfi":
+			if cfg.sbsdCfi = v; v != "on" && v != "off" && v != "alt" {
+				err = fmt.Errorf("want on, off or alt")
+			}
+		case "--retries":
+			cfg.retries, err = strconv.Atoi(v)
+		case "--delay":
+			cfg.delay, err = time.ParseDuration(v)
+		case "--pause":
+			cfg.pause, err = time.ParseDuration(v)
+		case "--gofast":
+			cfg.gofastURL = strings.TrimRight(v, "/")
+		case "--bypass-url":
+			cfg.bypassURL = v
+		case "--bypass-key":
+			cfg.bypassKey = v
+		case "--proxy":
+			cfg.proxy = v
+		case "--email":
+			cfg.email = v
+		case "--country":
+			cfg.country = v
+		case "--exp":
+			cfg.exp = v
+		case "--exp-alt":
+			// "a|b": odd flows take arm a, even flows arm b. An empty side is the default arm ("|perf_draw").
+			cfg.expAlt = strings.Split(v, "|")
+			if len(cfg.expAlt) != 2 {
+				err = fmt.Errorf(`want two arms separated by "|", e.g. "|perf_draw" or "perf_draw|perf_draw,tst_ratio"`)
+			}
+		case "--save-sensors":
+			cfg.saveDir = v
+		case "--log":
+			cfg.logPath = v
+		case "--proxy-list":
+			// A file with one proxy URL per line (http://user:pass@host:port); blank lines and # comments are
+			// skipped. Flow n uses line (n-1) % count, so every flow can leave through its own exit IP.
+			var raw []byte
+			if raw, err = os.ReadFile(v); err == nil {
+				cfg.proxies = &flowProxyPool{dead: map[int]bool{}}
+				for _, ln := range strings.Split(string(raw), "\n") {
+					if ln = strings.TrimSpace(ln); ln != "" && !strings.HasPrefix(ln, "#") {
+						cfg.proxies.urls = append(cfg.proxies.urls, proxyLineURL(ln))
+					}
+				}
+				if len(cfg.proxies.urls) == 0 {
+					err = fmt.Errorf("no proxies in the file")
+				}
+				// Shuffled once per run: taken in file order, flow n got line ~n, so under --alternate every
+				// odd line went to one arm and every even line to the other, run after run (e2e-5: the www hard
+				// challenge came up 5/9 ours vs 0/10 bypass, served before any SBSD or sensor post, so not by our bodies).
+				rand.Shuffle(len(cfg.proxies.urls), func(i, j int) {
+					cfg.proxies.urls[i], cfg.proxies.urls[j] = cfg.proxies.urls[j], cfg.proxies.urls[i]
+				})
+			}
+		default:
+			return fmt.Errorf("flow: unknown flag %q (see the comment at the top of flow.go)", a)
+		}
+		if err != nil {
+			return fmt.Errorf("flow: %s %q: %w", a, v, err)
+		}
+	}
+	for _, p := range []string{cfg.sensor, cfg.sbsd} {
+		if p != "ours" && p != "bypass" {
+			return fmt.Errorf("flow: provider %q: want ours or bypass", p)
+		}
+	}
+	// --alternate with --alternate-sbsd is one switch, not two: both flip on even flows, so the arms are
+	// "sensor+SBSD ours" vs "sensor+SBSD bypass" (Track C) when --sensor and --sbsd name the same provider.
+	both := cfg.alternate && cfg.altSbsd
+	if both && cfg.sensor != cfg.sbsd {
+		return fmt.Errorf("flow: --alternate with --alternate-sbsd needs --sensor and --sbsd to name the same provider")
+	}
+	alts := 0
+	for _, on := range []bool{cfg.alternate || cfg.altSbsd, cfg.anchorAlt, cfg.expAlt != nil, cfg.sbsdCfi == "alt"} {
+		if on {
+			alts++
+		}
+	}
+	if alts > 1 {
+		return fmt.Errorf("flow: --alternate, --alternate-sbsd, --exp-alt, --anchor alt and --sbsd-cfi alt each alternate per flow; use one at a time")
+	}
+	for _, arm := range append([]string{cfg.exp}, cfg.expAlt...) {
+		if _, unknown := sensor.NormalizeExperiment(arm); len(unknown) > 0 {
+			return fmt.Errorf("flow: unknown experiment toggle(s) %v (see sensor/experiment.go)", unknown)
+		}
+		// An --exp REPLACES the default arm (clone_mouse_shift,grid_clone). clone_* toggles only modify
+		// grid_clone, so naming one without grid_clone or a clone_pin_<n> silently runs the plain generator —
+		// e2e-1 (10-14) lost a whole ours arm to `--exp clone_mouse_shift`.
+		if arm != "" && strings.Contains(arm, "clone_") && !strings.Contains(arm, "grid_clone") && !strings.Contains(arm, "clone_pin_") {
+			return fmt.Errorf("flow: --exp %q names clone_* toggles without grid_clone, so it would run the plain generator; "+
+				"add grid_clone (the default arm is clone_mouse_shift,grid_clone — or omit --exp)", arm)
+		}
+	}
+	if cfg.parallel > 1 && (cfg.proxies == nil || len(cfg.proxies.urls) < 2*cfg.parallel) {
+		// Flows in flight must not share an exit IP, and a dead line is skipped, so ask for slack.
+		return fmt.Errorf("flow: --parallel %d needs a --proxy-list with at least %d lines (one exit IP per flow in flight, plus spares)",
+			cfg.parallel, 2*cfg.parallel)
+	}
+	if (cfg.sensor == "bypass" || cfg.sbsd == "bypass" || cfg.alternate || cfg.altSbsd) && cfg.bypassKey == "" {
+		return fmt.Errorf("flow: bypass.fast is used but no key: pass --bypass-key or set BYPASS_API_KEY")
+	}
+
+	if cfg.logPath != "" {
+		stop, err := flowTeeStdout(cfg.logPath)
+		if err != nil {
+			return fmt.Errorf("flow: --log: %w", err)
+		}
+		defer stop()
+		fmt.Printf("gofast flow %s  (%s)\n", strings.Join(args, " "), time.Now().Format(time.RFC3339))
+	}
+	fmt.Printf("gofast flow: %d flow(s) x%d parallel, sensor=%s%s sbsd=%s%s(level %d) anchor=%v exp=%q exp-alt=%q proxy=%q gofast=%s\n",
+		cfg.flows, cfg.parallel, cfg.sensor, map[bool]string{true: " (alternating)"}[cfg.alternate], cfg.sbsd,
+		map[bool]string{true: " (alternating)"}[cfg.altSbsd], cfg.sbsdLevel, cfg.anchor, cfg.exp, cfg.expAlt, cfg.proxy, cfg.gofastURL)
+	if cfg.sensor == "ours" || cfg.sbsd == "ours" || cfg.alternate || cfg.altSbsd {
+		if err := flowCheckServer(&cfg); err != nil {
+			return err
+		}
+	}
+
+	sessions := make([]*clearSession, cfg.flows)
+	if cfg.parallel <= 1 {
+		for n := 1; n <= cfg.flows; n++ {
+			s, err := cfg.runOne(n, os.Stdout)
+			if err != nil {
+				return err
+			}
+			sessions[n-1] = s
+			if n < cfg.flows && cfg.pause > 0 {
+				time.Sleep(cfg.pause)
+			}
+		}
+	} else {
+		sessions = cfg.runParallel()
+	}
+	var done []*clearSession
+	for _, s := range sessions {
+		if s != nil {
+			done = append(done, s)
+		}
+	}
+	printClearTotals(done)
+	return nil
+}
+
+// runParallel runs the flows on cfg.parallel workers. Flow numbers are handed out in order, so the flows in
+// flight at any moment are neighbours — under --alternate both arms share the same minutes, and a bad proxy
+// hour hits both. Each flow's printout is buffered and printed whole when it ends, so --log stays readable.
+func (cfg *flowConfig) runParallel() []*clearSession {
+	sessions := make([]*clearSession, cfg.flows)
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	var printMu sync.Mutex
+	say := func(b []byte) {
+		printMu.Lock()
+		os.Stdout.Write(b)
+		printMu.Unlock()
+	}
+	for w := 0; w < cfg.parallel; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			if w > 0 && cfg.stagger > 0 {
+				time.Sleep(time.Duration(w)*cfg.stagger + time.Duration(rand.Int63n(int64(cfg.stagger)/2+1)))
+			}
+			for n := range jobs {
+				say([]byte(fmt.Sprintf("--- flow %d/%d started (worker %d) %s\n", n, cfg.flows, w+1, time.Now().Format("15:04:05"))))
+				var buf bytes.Buffer
+				s, err := cfg.runOne(n, &buf)
+				if err != nil {
+					fmt.Fprintf(&buf, "\n=== flow %d/%d  NOT RUN: %v\n", n, cfg.flows, err)
+				}
+				say(buf.Bytes())
+				sessions[n-1] = s
+				if cfg.pause > 0 {
+					time.Sleep(cfg.pause)
+				}
+			}
+		}(w)
+	}
+	for n := 1; n <= cfg.flows; n++ {
+		jobs <- n
+	}
+	close(jobs)
+	wg.Wait()
+	return sessions
+}
+
+// runOne runs flow n and writes its timeline and session row to out. The error is a setup failure (no TLS
+// client, no live proxy left); a flow that fails on the site still returns its session.
+func (cfg *flowConfig) runOne(n int, out io.Writer) (*clearSession, error) {
+	prov := cfg.sensor
+	if cfg.alternate && n%2 == 0 {
+		prov = map[string]string{"ours": "bypass", "bypass": "ours"}[cfg.sensor]
+	}
+	proxy, line := cfg.proxy, -1
+	if cfg.proxies != nil {
+		if line, proxy = cfg.proxies.take(); line < 0 {
+			return nil, fmt.Errorf("every proxy in the list died at ipify")
+		}
+	}
+	// The proxy check below logs before the flow's header exists; hold it and print it under the header.
+	var vet bytes.Buffer
+	r, err := newFlowRun(cfg, n, prov, proxy, &vet)
+	if err != nil {
+		cfg.proxies.release(line)
+		return nil, err
+	}
+	// A proxy that fails the ipify check is dead before any site traffic, whatever the provider. Without
+	// this, a dead line N in the list failed flow N every run, and under --alternate that is always the
+	// same arm: proxies.txt line 5 cost "ours" flow 5 in pin-3, pin-4 and pin-5 (400 at 0.07 s).
+	if cfg.proxies != nil && len(cfg.proxies.urls) > 1 {
+		for tries := 0; tries < 5; tries++ {
+			r.start = time.Now() // logf stamps against it; run() restarts it
+			perr := r.publicIP()
+			if perr == nil {
+				break
+			}
+			fmt.Fprintf(&vet, "  flow %d: proxy line %d dead at ipify (%v) — moving to the next proxy\n", n, line+1, perr)
+			cfg.proxies.kill(line)
+			if line, proxy = cfg.proxies.take(); line < 0 {
+				out.Write(vet.Bytes())
+				return nil, fmt.Errorf("every proxy in the list died at ipify")
+			}
+			if r, err = newFlowRun(cfg, n, prov, proxy, &vet); err != nil {
+				out.Write(vet.Bytes())
+				cfg.proxies.release(line)
+				return nil, err
+			}
+		}
+	}
+	defer cfg.proxies.release(line)
+	r.anchor = cfg.anchor && !(cfg.anchorAlt && n%2 == 0)
+	if cfg.altSbsd && n%2 == 0 {
+		r.sbsdProv = map[string]string{"ours": "bypass", "bypass": "ours"}[cfg.sbsd]
+	}
+	switch cfg.sbsdCfi {
+	case "on", "off":
+		r.sbsdCfi = cfg.sbsdCfi
+	case "alt":
+		r.sbsdCfi = map[bool]string{true: "on", false: "off"}[n%2 == 1]
+	}
+	if cfg.expAlt != nil {
+		r.exp, _ = sensor.NormalizeExperiment(cfg.expAlt[(n-1)%2])
+	} else {
+		r.exp, _ = sensor.NormalizeExperiment(cfg.exp)
+	}
+	fmt.Fprintf(out, "\n=== flow %d/%d  sensor=%s sbsd=%s anchor=%v exp=%q email=%s proxy-line=%d\n", n, cfg.flows, prov, r.sbsdProv, r.anchor, r.exp, r.email, line+1)
+	out.Write(vet.Bytes())
+	r.out = out
+	if ferr := r.run(); ferr != nil {
+		r.logf("FLOW FAILED: %v", ferr)
+	}
+	s := r.session()
+	fprintSessions(out, fmt.Sprintf("flow %d", n), []*clearSession{s}, false)
+	return s, nil
+}
+
+// flowProxyPool hands out --proxy-list lines round robin, one per flow. A line that dies at the ipify check is
+// never handed out again, and a line in use by a running flow is not handed to another (--parallel), so two
+// flows in flight never share an exit IP. Sequentially this is the old order: flow n gets the line after
+// flow n-1's.
+type flowProxyPool struct {
+	mu   sync.Mutex
+	urls []string
+	next int
+	dead map[int]bool
+	busy map[int]bool
+}
+
+// take returns the next live, idle line and its URL, or -1 when every line is dead.
+func (p *flowProxyPool) take() (int, string) {
+	for {
+		p.mu.Lock()
+		if p.busy == nil {
+			p.busy = map[int]bool{}
+		}
+		live := 0
+		for i := 0; i < len(p.urls); i++ {
+			j := (p.next + i) % len(p.urls)
+			if p.dead[j] {
+				continue
+			}
+			live++
+			if !p.busy[j] {
+				p.next = j + 1
+				p.busy[j] = true
+				p.mu.Unlock()
+				return j, p.urls[j]
+			}
+		}
+		p.mu.Unlock()
+		if live == 0 {
+			return -1, ""
+		}
+		time.Sleep(time.Second) // every live line is in use: wait for a flow to finish
+	}
+}
+
+func (p *flowProxyPool) release(i int) {
+	if p == nil || i < 0 {
+		return
+	}
+	p.mu.Lock()
+	delete(p.busy, i)
+	p.mu.Unlock()
+}
+
+func (p *flowProxyPool) kill(i int) {
+	if p == nil || i < 0 {
+		return
+	}
+	p.mu.Lock()
+	p.dead[i] = true
+	delete(p.busy, i)
+	p.mu.Unlock()
+}
+
+// flowTeeStdout copies everything printed to stdout into path as well, until stop is called: the per-flow
+// timelines (FLOW FAILED causes, every SBSD bm_sc) exist nowhere else, and six runs lost them to the terminal.
+func flowTeeStdout(path string) (stop func(), err error) {
+	f, err := os.Create(path)
+	if err != nil {
+		return nil, err
+	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	orig := os.Stdout
+	os.Stdout = pw
+	done := make(chan struct{})
+	go func() {
+		io.Copy(io.MultiWriter(orig, f), pr)
+		close(done)
+	}()
+	return func() {
+		pw.Close()
+		<-done
+		os.Stdout = orig
+		f.Close()
+	}, nil
+}
+
+// flowCheckServer makes sure --gofast is a gofast server and records which binary it is, next to the
+// results. Anything else listening on the port is an error, not a warning: on 2026-10-04 Apache (httpd) held
+// 0.0.0.0:8080 while gofast held only [::]:8080, so 127.0.0.1:8080 answered every /sensor with Apache's 404.
+func flowCheckServer(cfg *flowConfig) error {
+	resp, err := stdhttp.Get(cfg.gofastURL + "/healthz")
+	if err != nil {
+		return fmt.Errorf("flow: %s/healthz: %v (is `gofast serve` running there?)", cfg.gofastURL, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || strings.TrimSpace(string(body)) != "ok" {
+		return fmt.Errorf("flow: %s is not a gofast server (/healthz answered %d %.80q). Another program holds the port: "+
+			"start serve on a free one (`gofast serve --addr 127.0.0.1:18080`) and pass --gofast http://127.0.0.1:18080",
+			cfg.gofastURL, resp.StatusCode, body)
+	}
+	build := resp.Header.Get("X-Gofast-Build")
+	if build == "" {
+		fmt.Printf("gofast flow: WARNING: %s is a gofast binary older than the build stamp — rebuild it before a measured run\n", cfg.gofastURL)
+		return nil
+	}
+	fmt.Printf("gofast flow: server build %s\n", build)
+	if strings.Contains(build, "STALE") {
+		fmt.Println("gofast flow: WARNING: the server binary is older than its source — rebuild it before a measured run")
+	}
+	// Refuse an arm the server does not know: it answers the first /sensor with 400 and every flow of that arm
+	// dies before accounts (10-11 and 10-12: an exp7 server fed pool_* and mouse60 arms, 25 flows lost).
+	known := map[string]bool{}
+	for _, n := range strings.Split(resp.Header.Get("X-Gofast-Experiments"), ",") {
+		known[n] = true
+	}
+	for _, arm := range append([]string{cfg.exp}, cfg.expAlt...) {
+		for _, t := range strings.Split(arm, ",") {
+			t = strings.TrimSpace(t)
+			if strings.HasPrefix(t, "clone_pin_") && known["clone_pin_<n>"] {
+				continue
+			}
+			if t != "" && t != "none" && !known[t] {
+				return fmt.Errorf("flow: the server at %s (build %s) does not know the experiment toggle %q — restart it with the newest gofast-exp*.exe",
+					cfg.gofastURL, build, t)
+			}
+		}
+	}
+	return nil
+}
+
+// flowRun is one fresh flow: its own TLS client and cookie jar, like one app task.
+type flowRun struct {
+	cfg        *flowConfig
+	n          int
+	sensorProv string
+	sbsdProv   string // "ours" | "bypass" for this flow (see --alternate-sbsd)
+	sbsdCfi    string // "on" | "off" | "" (server default) for our SBSD bodies (see --sbsd-cfi)
+	exp        string // this flow's experiment arm for our sensors (normalised; "" = default)
+	expServed  string // the arm the server actually built the accounts posts with (from the context)
+	sensorKey  int    // transpose key of our posts (from the context), for --save-sensors
+	clone      int    // 1 + the grid_pool session our accounts posts replay (0 = none), from the context
+	fallback   int    // accounts posts that asked for grid_clone but came from the generator
+	sbsdWWW    string // bm_sc state after the first www challenge POST: "2" accepted, "3" refused, "-" none set
+	anchor     bool   // this flow sends anchorMs (see --anchor)
+	email      string
+	out        io.Writer // this flow's printout: stdout, or a buffer printed whole when the flow ends (--parallel)
+	c          tls_client.HttpClient
+	api        *stdhttp.Client // solver calls
+	start      time.Time
+
+	ip, origin, domain, pageURL string
+	xsrf, csrf, flowID          string
+
+	sensorURL, sensorScript string
+	sensorScriptAt          time.Time
+	sensorCtx, fastSession  string
+	fastScriptID            string
+	posts                   int
+	ctxPage                 string
+
+	sbsdURL, sbsdV, sbsdScript string
+	sbsdSolvedFor              string
+	pixelURL                   string
+
+	// results
+	accounts  bool
+	ver       string
+	abck      []string
+	timeline  []string
+	firstPost time.Time
+	gap       time.Duration
+	sbsdWho   map[string]int
+	lookups   []int
+}
+
+// proxyLineURL accepts a proxy as a URL (http://user:pass@host:port) or in the providers' export format
+// host:port:user:pass (PacketStream and most residential dashboards), and returns the URL.
+func proxyLineURL(ln string) string {
+	if strings.Contains(ln, "://") {
+		return ln
+	}
+	if f := strings.SplitN(ln, ":", 4); len(f) == 4 {
+		return "http://" + url.UserPassword(f[2], f[3]).String() + "@" + f[0] + ":" + f[1]
+	}
+	return "http://" + ln
+}
+
+func newFlowRun(cfg *flowConfig, n int, sensorProv, proxy string, out io.Writer) (*flowRun, error) {
+	jar, _ := cookiejar.New(nil)
+	opts := []tls_client.HttpClientOption{
+		tls_client.WithTimeoutSeconds(30),
+		tls_client.WithClientProfile(profiles.Chrome_152),
+		tls_client.WithCookieJar(jar),
+		tls_client.WithRandomTLSExtensionOrder(),
+		tls_client.WithNotFollowRedirects(),
+	}
+	// The site traffic goes through this flow's proxy (--proxy-list rotates it); the solver calls below keep
+	// --proxy (powhttp, for the HAR) or go direct, so a residential IP is never spent on localhost/bypass.fast.
+	if proxy != "" {
+		opts = append(opts, tls_client.WithProxyUrl(proxy), tls_client.WithInsecureSkipVerify())
+	}
+	c, err := tls_client.NewHttpClient(tls_client.NewNoopLogger(), opts...)
+	if err != nil {
+		return nil, fmt.Errorf("flow: tls client: %w", err)
+	}
+	tr := &stdhttp.Transport{Proxy: nil}
+	if cfg.proxy != "" {
+		if pu, err := url.Parse(cfg.proxy); err == nil {
+			// explicit ProxyURL also proxies localhost, so the local solver calls land in the HAR too
+			tr.Proxy = stdhttp.ProxyURL(pu)
+		}
+	}
+	email := cfg.email
+	if email == "" {
+		email = fmt.Sprintf("%s%d@pisz.to", flowRandName(), 1000000+rand.Intn(8999999))
+	}
+	return &flowRun{
+		cfg: cfg, n: n, sensorProv: sensorProv, sbsdProv: cfg.sbsd, email: email, c: c, out: out,
+		api:    &stdhttp.Client{Timeout: 6 * time.Minute, Transport: tr},
+		origin: "https://www.zalando." + cfg.country, sbsdWho: map[string]int{},
+	}, nil
+}
+
+func flowRandName() string {
+	first := []string{"Natalia", "Ewa", "Anna", "Marta", "Piotr", "Jakub", "Kamil", "Ola"}
+	last := []string{"Kubiak", "Sokolowski", "Nowak", "Wisniewski", "Lewandowski", "Zielinski"}
+	return first[rand.Intn(len(first))] + last[rand.Intn(len(last))]
+}
+
+func (r *flowRun) logf(format string, a ...any) {
+	fmt.Fprintf(r.out, "  [%6.2fs] %s\n", time.Since(r.start).Seconds(), fmt.Sprintf(format, a...))
+}
+
+// session turns the flow's result into the row `gofast harclear` prints, so the totals are the same table.
+func (r *flowRun) session() *clearSession {
+	// With --anchor alt the two arms are told apart in the totals: "ours/anchor" vs "ours/none".
+	arm := r.sensorProv
+	if r.sensorProv == "ours" && r.cfg.anchorAlt {
+		arm += map[bool]string{true: "/anchor", false: "/none"}[r.anchor]
+	}
+	// --exp-alt / --exp: the experiment arm; --alternate-sbsd: the SBSD provider. Both name the arm in the
+	// totals so each round reads off one table.
+	if r.sensorProv == "ours" && (r.cfg.expAlt != nil || r.exp != "" || r.expServed != "") {
+		exp := r.expServed
+		if exp == "" && len(r.abck) == 0 && r.exp != "" {
+			exp = r.exp // never reached accounts: label it with the arm it asked for, not "default"
+		}
+		if exp == "" {
+			exp = "default"
+		}
+		arm += "/" + exp
+		if r.exp != "" && r.expServed != r.exp && len(r.abck) > 0 {
+			arm += "(asked:" + r.exp + ")" // the server did not build the arm the flow asked for
+		}
+	}
+	if r.cfg.altSbsd {
+		arm += "/sbsd-" + r.sbsdProv
+	}
+	if r.cfg.sbsdCfi == "alt" {
+		arm += "/cfi-" + r.sbsdCfi
+	}
+	s := &clearSession{har: "flow", idx: r.n, start: r.start, posts: r.abck, origins: map[string]int{arm: 1 + len(r.abck)},
+		ver: r.ver, timeline: r.timeline, gap: r.gap, sbsd: r.sbsdWho, lookups: r.lookups,
+		clone: r.clone, fallback: r.fallback, sbsdWWW: r.sbsdWWW, flow: true}
+	if r.sensorProv == "ours" {
+		s.anchor = map[bool]string{true: "sent", false: "none"}[r.anchor]
+	}
+	for i, st := range r.abck {
+		if st == "0" {
+			s.clearedAt = i + 1
+			break
+		}
+	}
+	return s
+}
+
+// ---- the flow (zalando/new_login.go ssoFlow) -----------------------------------------------------------
+
+func (r *flowRun) run() error {
+	r.start = time.Now()
+	if r.ip == "" { // already checked when the flow loop vetted the proxy
+		if err := r.publicIP(); err != nil {
+			return err
+		}
+	}
+	r.domain = r.origin
+	if err := r.visitShopPage(r.origin+"/", "none", "", 0); err != nil {
+		return fmt.Errorf("homepage: %w", err)
+	}
+	var err error
+	if r.xsrf, err = r.cookie(r.origin, "frsx"); err != nil {
+		return err
+	}
+	if err := r.loadPageScripts(true); err != nil {
+		return err
+	}
+	if err := r.postConsents(); err != nil {
+		return err
+	}
+	if err := r.visitShopPage(r.origin+"/nike/", "same-origin", r.origin+"/", 0); err != nil {
+		return fmt.Errorf("/nike/: %w", err)
+	}
+	if err := r.loadPageScripts(false); err != nil {
+		return err
+	}
+	if err := r.solveAkamai(); err != nil {
+		return err
+	}
+	authorize, err := r.ssoLogin()
+	if err != nil {
+		return err
+	}
+	r.domain = flowAccounts
+	r.accounts = true
+	if err := r.followToAuthenticate(authorize); err != nil {
+		return err
+	}
+	if err := r.loadPageScripts(true); err != nil {
+		return err
+	}
+	if r.csrf, err = r.cookie(flowAccounts, "csrf-token"); err != nil {
+		return err
+	}
+	if err := r.accountsConsents(); err != nil {
+		return err
+	}
+	for i := 1; i <= r.cfg.retries; i++ {
+		if err := r.solveAkamai(); err != nil {
+			return err
+		}
+		time.Sleep(r.cfg.delay)
+		next, status, err := r.usernameLookup()
+		r.lookups = append(r.lookups, status)
+		sent := flowAbckState(r.cookieOr(flowAccounts, "_abck"))
+		r.timeline = append(r.timeline, fmt.Sprintf("L%d@%s", status, sent))
+		if err == nil {
+			r.logf("username-lookup %d next=%q  (attempt %d)", status, next, i)
+			return nil
+		}
+		r.logf("username-lookup attempt %d/%d: %v", i, r.cfg.retries, err)
+		if status != 403 && status != 429 {
+			return err
+		}
+	}
+	return fmt.Errorf("username-lookup still refused after %d attempts", r.cfg.retries)
+}
+
+func (r *flowRun) publicIP() error {
+	req, _ := http.NewRequest(http.MethodGet, "https://api.ipify.org?format=json", nil)
+	resp, body, err := r.do(req)
+	if err != nil {
+		return fmt.Errorf("ipify: %w", err)
+	}
+	var out struct{ IP string }
+	json.Unmarshal(body, &out)
+	r.ip = out.IP
+	r.logf("ipify %d ip=%s", resp.StatusCode, r.ip)
+	return nil
+}
+
+// visitShopPage loads a www page (the homepage with sec-fetch-site none, /nike/ same-origin) and reads
+// its akamai script paths. An SBSD hard challenge served in its place is solved and the page loaded once
+// more, as the app does.
+func (r *flowRun) visitShopPage(pageURL, site, referer string, challenges int) error {
+	var h http.Header
+	if site == "none" {
+		h = flowHeaders(
+			"upgrade-insecure-requests", "1", "user-agent", flowUA, "accept", flowAcceptNav,
+			"sec-ch-ua", flowSecChUa, "sec-ch-ua-mobile", "?0", "sec-ch-ua-platform", `"Windows"`,
+			"sec-fetch-site", "none", "sec-fetch-mode", "navigate", "sec-fetch-user", "?1", "sec-fetch-dest", "document",
+			"accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage, "priority", "u=0, i")
+	} else {
+		h = flowHeaders(
+			"sec-ch-ua", flowSecChUa, "sec-ch-ua-mobile", "?0", "sec-ch-ua-platform", `"Windows"`,
+			"upgrade-insecure-requests", "1", "user-agent", flowUA, "accept", flowAcceptNav,
+			"sec-fetch-site", site, "sec-fetch-mode", "navigate", "sec-fetch-user", "?1", "sec-fetch-dest", "document",
+			"referer", referer, "accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage,
+			"cookie", "", "priority", "u=0, i")
+	}
+	req, _ := http.NewRequest(http.MethodGet, pageURL, nil)
+	req.Header = h
+	resp, body, err := r.do(req)
+	if err != nil {
+		return err
+	}
+	r.logf("GET %s %d (%d bytes)", flowShortURL(pageURL), resp.StatusCode, len(body))
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	if ch, ok := flowParseChallenge(body); ok {
+		if challenges > 0 {
+			return fmt.Errorf("still served the SBSD challenge after solving it")
+		}
+		r.logf("SBSD hard challenge t=%s — solving", ch.t)
+		r.pageURL = pageURL
+		if err := r.solveSbsdChallenge(ch); err != nil {
+			return err
+		}
+		return r.visitShopPage(pageURL, site, referer, challenges+1)
+	}
+	if p, v, ok := flowParseSbsd(body); ok {
+		r.sbsdURL, r.sbsdV = r.origin+p, v
+	} else if r.sbsdURL == "" {
+		return fmt.Errorf("no SBSD script on the page")
+	}
+	sp, ok := flowParseSensor(body)
+	if !ok {
+		return fmt.Errorf("no sensor script on the page")
+	}
+	r.sensorURL = r.origin + sp
+	r.pixelURL = flowParsePixel(body)
+	if strings.HasSuffix(pageURL, "/nike/") {
+		if r.flowID, err = flowExtractFlowID(body); err != nil {
+			return err
+		}
+	}
+	r.pageURL = pageURL
+	return nil
+}
+
+// loadPageScripts downloads the page's akamai scripts as the browser does on load.
+func (r *flowRun) loadPageScripts(pixel bool) error {
+	if pixel && r.pixelURL != "" {
+		if _, err := r.getScript(r.pixelURL, false); err != nil {
+			return fmt.Errorf("pixel script: %w", err)
+		}
+	}
+	body, err := r.getScript(r.sbsdURL+"?v="+r.sbsdV, false)
+	if err != nil {
+		return fmt.Errorf("sbsd script: %w", err)
+	}
+	r.sbsdScript = body
+	body, err = r.getScript(r.sensorURL, true)
+	if err != nil {
+		return fmt.Errorf("sensor script: %w", err)
+	}
+	r.sensorScript, r.sensorScriptAt = body, time.Now()
+	return nil
+}
+
+func (r *flowRun) getScript(u string, priority bool) (string, error) {
+	kv := []string{
+		"sec-ch-ua-platform", `"Windows"`, "dpr", "1", "viewport-width", flowViewport, "user-agent", flowUA,
+		"sec-ch-ua", flowSecChUa, "sec-ch-ua-mobile", "?0", "accept", "*/*", "sec-fetch-site", "same-origin",
+		"sec-fetch-mode", "no-cors", "sec-fetch-dest", "script", "referer", r.pageURL,
+		"accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage, "cookie", ""}
+	if priority {
+		kv = append(kv, "priority", "u=1, i")
+	}
+	req, _ := http.NewRequest(http.MethodGet, u, nil)
+	req.Header = flowHeaders(kv...)
+	resp, body, err := r.do(req)
+	if err != nil {
+		return "", err
+	}
+	if r.cfg.verbose {
+		r.logf("GET %s %d (%d bytes)", flowShortURL(u), resp.StatusCode, len(body))
+	}
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("GET %s: HTTP %d", flowShortURL(u), resp.StatusCode)
+	}
+	return string(body), nil
+}
+
+func (r *flowRun) postConsents() error {
+	req, _ := http.NewRequest(http.MethodPost, r.origin+"/api/consents", bytes.NewReader(flowInitialConsents))
+	req.Header = flowHeaders(
+		"content-length", "", "sec-ch-ua-platform", `"Windows"`, "viewport-width", flowViewport, "x-xsrf-token", r.xsrf,
+		"sec-ch-ua", flowSecChUa, "sec-ch-ua-mobile", "?0", "dpr", "1", "x-usercentrics-version", "2", "user-agent", flowUA,
+		"content-type", "application/json", "accept", "*/*", "origin", r.origin, "sec-fetch-site", "same-origin",
+		"sec-fetch-mode", "cors", "sec-fetch-dest", "empty", "referer", r.origin+"/",
+		"accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage, "cookie", "", "priority", "u=1, i")
+	resp, _, err := r.do(req)
+	if err != nil {
+		return fmt.Errorf("consents: %w", err)
+	}
+	r.logf("POST /api/consents %d", resp.StatusCode)
+	if resp.StatusCode != 201 {
+		return fmt.Errorf("consents: HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (r *flowRun) ssoLogin() (string, error) {
+	payload := "original_uri=" + url.QueryEscape(r.origin+"/nike/") +
+		"&original_request_id=" + url.QueryEscape(r.flowID) + "&view=login"
+	req, _ := http.NewRequest(http.MethodPost, r.origin+"/sso/login", strings.NewReader(payload))
+	req.Header = flowHeaders(
+		"content-length", "", "sec-ch-ua-platform", `"Windows"`, "viewport-width", flowViewport, "x-xsrf-token", r.xsrf,
+		"sec-ch-ua", flowSecChUa, "sec-ch-ua-mobile", "?0", "dpr", "1", "user-agent", flowUA,
+		"content-type", "application/x-www-form-urlencoded", "accept", "*/*", "origin", r.origin,
+		"sec-fetch-site", "same-origin", "sec-fetch-mode", "cors", "sec-fetch-dest", "empty", "referer", r.origin+"/nike/",
+		"accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage, "cookie", "", "priority", "u=1, i")
+	resp, body, err := r.do(req)
+	if err != nil {
+		return "", fmt.Errorf("/sso/login: %w", err)
+	}
+	r.logf("POST /sso/login %d", resp.StatusCode)
+	if resp.StatusCode != 200 || !strings.Contains(string(body), "/authorize") {
+		return "", fmt.Errorf("/sso/login: HTTP %d: %.200s", resp.StatusCode, body)
+	}
+	return strings.TrimSpace(string(body)), nil
+}
+
+// followToAuthenticate walks /authorize -> /sso/authenticate -> /authenticate and reads the accounts page.
+func (r *flowRun) followToAuthenticate(next string) error {
+	first := true
+	for hop := 0; hop < 6; hop++ {
+		var h http.Header
+		if first {
+			h = flowHeaders(
+				"sec-ch-ua", flowSecChUa, "sec-ch-ua-mobile", "?0", "sec-ch-ua-platform", `"Windows"`,
+				"upgrade-insecure-requests", "1", "user-agent", flowUA, "accept", flowAcceptNav,
+				"sec-fetch-site", "cross-site", "sec-fetch-mode", "navigate", "sec-fetch-user", "?1", "sec-fetch-dest", "document",
+				"referer", r.origin+"/", "accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage,
+				"priority", "u=0, i")
+		} else {
+			h = flowHeaders(
+				"upgrade-insecure-requests", "1", "user-agent", flowUA, "accept", flowAcceptNav,
+				"sec-fetch-site", "cross-site", "sec-fetch-mode", "navigate", "sec-fetch-user", "?1", "sec-fetch-dest", "document",
+				"sec-ch-ua", flowSecChUa, "sec-ch-ua-mobile", "?0", "sec-ch-ua-platform", `"Windows"`,
+				"referer", r.origin+"/", "accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage,
+				"cookie", "", "priority", "u=0, i")
+		}
+		first = false
+		req, err := http.NewRequest(http.MethodGet, next, nil)
+		if err != nil {
+			return err
+		}
+		req.Header = h
+		resp, body, err := r.do(req)
+		if err != nil {
+			return err
+		}
+		r.logf("GET %s %d", flowShortURL(next), resp.StatusCode)
+		switch {
+		case resp.StatusCode == 302:
+			loc := resp.Header.Get("Location")
+			if strings.HasPrefix(loc, "/") {
+				loc = flowAccounts + loc
+			}
+			next = flowPreserveRequestIDPlus(loc)
+			continue
+		case resp.StatusCode == 200 && req.URL.Path == "/authenticate":
+			r.pageURL = next
+			sp, ok := flowParseSensor(body)
+			if !ok {
+				return fmt.Errorf("/authenticate: no sensor script")
+			}
+			p, v, ok := flowParseSbsd(body)
+			if !ok {
+				return fmt.Errorf("/authenticate: no SBSD script")
+			}
+			r.sensorURL, r.sbsdURL, r.sbsdV = flowAccounts+sp, flowAccounts+p, v
+			r.pixelURL = flowParsePixel(body)
+			return nil
+		default:
+			return fmt.Errorf("GET %s: HTTP %d", flowShortURL(next), resp.StatusCode)
+		}
+	}
+	return fmt.Errorf("too many redirects before /authenticate")
+}
+
+func (r *flowRun) accountsConsents() error {
+	zcid, _ := flowGetQuery(r.pageURL, "zalando_client_id")
+	req, _ := http.NewRequest(http.MethodGet, flowAccounts+"/api/sso/consents", nil)
+	req.Header = flowHeaders(
+		"x-frontend-type", "browser", "sec-ch-ua-platform", `"Windows"`, "viewport-width", flowViewport,
+		"sec-ch-ua", flowSecChUa, "x-zalando-client-id", zcid, "sec-ch-ua-mobile", "?0", "dpr", "1", "user-agent", flowUA,
+		"content-type", "application/json", "accept", "*/*", "sec-fetch-site", "same-origin", "sec-fetch-mode", "cors",
+		"sec-fetch-dest", "empty", "referer", r.pageURL, "accept-encoding", "gzip, deflate, br, zstd",
+		"accept-language", flowAcceptLanguage, "cookie", "", "priority", "u=1, i")
+	resp, _, err := r.do(req)
+	if err != nil {
+		return fmt.Errorf("accounts consents: %w", err)
+	}
+	r.logf("GET /api/sso/consents %d", resp.StatusCode)
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("accounts consents: HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (r *flowRun) usernameLookup() (next string, status int, err error) {
+	body, _ := json.Marshal(map[string]string{"email": r.email})
+	req, _ := http.NewRequest(http.MethodPost, flowAccounts+"/api/sso/username-lookup", bytes.NewReader(body))
+	req.Header = flowHeaders(
+		"content-length", "", "ot-tracer-spanid", fmt.Sprintf("%016x", rand.Uint64()), "sec-ch-ua-platform", `"Windows"`,
+		"x-csrf-token", r.csrf,
+		"x-flow-id", fmt.Sprintf("rendering-engine-%08x-%04x-%04x-%04x-%012x", rand.Uint32(), rand.Uint32()&0xffff,
+			rand.Uint32()&0xffff, rand.Uint32()&0xffff, rand.Uint64()&0xffffffffffff),
+		"x-xsrf-token", "", "sec-ch-ua", flowSecChUa, "sec-ch-ua-mobile", "?0", "ot-tracer-sampled", "true",
+		"ot-tracer-traceid", fmt.Sprintf("%016x", rand.Uint64()), "viewport-width", flowViewport, "dpr", "1",
+		"user-agent", flowUA, "content-type", "application/json", "accept", "*/*", "origin", flowAccounts,
+		"sec-fetch-site", "same-origin", "sec-fetch-mode", "cors", "sec-fetch-dest", "empty",
+		"referer", flowEncodeReferer(r.pageURL)+"&view=verify-email",
+		"accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage, "cookie", "", "priority", "u=1, i")
+	resp, raw, err := r.do(req)
+	if err != nil {
+		return "", 0, err
+	}
+	if resp.StatusCode != 200 {
+		return "", resp.StatusCode, fmt.Errorf("HTTP %d: %.120s", resp.StatusCode, raw)
+	}
+	var out struct{ Next string }
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return "", resp.StatusCode, err
+	}
+	return out.Next, resp.StatusCode, nil
+}
+
+// ---- akamai: SBSD x2 then sensors until _abck validates (zalando/akamai.go solveAkamai) ------------------
+
+func (r *flowRun) solveAkamai() error {
+	if err := r.solveSbsdPassive(); err != nil {
+		return err
+	}
+	return r.solveSensors()
+}
+
+func (r *flowRun) solveSbsdPassive() error {
+	key := r.pageURL + "|" + r.sbsdV
+	if r.sbsdSolvedFor == key {
+		return nil
+	}
+	for i := 0; i < 2; i++ {
+		bmSo, err := r.cookie(r.domain, "bm_so")
+		if err != nil {
+			if bmSo, err = r.cookie(r.domain, "bm_o"); err != nil {
+				return fmt.Errorf("sbsd: no bm_so cookie")
+			}
+		}
+		t0 := time.Now()
+		body, err := r.sbsdPayload(r.sbsdURL+"?v="+r.sbsdV, bmSo)
+		if err != nil {
+			return err
+		}
+		took := time.Since(t0)
+		if err := r.postSbsd(r.sbsdURL, body, fmt.Sprintf("sbsd#%d %s %dms", i+1, r.sbsdProv, took.Milliseconds())); err != nil {
+			return err
+		}
+	}
+	r.sbsdSolvedFor = key
+	return nil
+}
+
+type flowChallenge struct{ path, v, t string }
+
+func (r *flowRun) solveSbsdChallenge(ch flowChallenge) error {
+	scriptURL := fmt.Sprintf("%s%s?v=%s&t=%s", r.domain, ch.path, ch.v, ch.t)
+	body, err := r.getScript(scriptURL, false)
+	if err != nil {
+		return err
+	}
+	r.sbsdScript = body
+	o, err := r.cookie(r.domain, "sbsd_o")
+	if err != nil {
+		if o, err = r.cookie(r.domain, "bm_so"); err != nil {
+			return fmt.Errorf("sbsd challenge: no sbsd_o or bm_so cookie")
+		}
+	}
+	payload, err := r.sbsdPayload(scriptURL, o)
+	if err != nil {
+		return err
+	}
+	return r.postSbsd(fmt.Sprintf("%s%s?t=%s", r.domain, ch.path, ch.t), payload, "sbsd challenge "+r.sbsdProv)
+}
+
+// sbsdPayload asks the configured SBSD provider for one body, with the input bypass.fast takes.
+func (r *flowRun) sbsdPayload(scriptURL, sbsdO string) (string, error) {
+	in := map[string]any{
+		"mode": "sbsd", "url": r.pageURL, "ua": flowUA, "script": base64.StdEncoding.EncodeToString([]byte(r.sbsdScript)),
+		"script_url": scriptURL, "sbsd_o": sbsdO, "accept_language": flowAcceptLanguage,
+	}
+	target := r.cfg.bypassURL
+	if r.sbsdProv == "ours" {
+		in["level"] = r.cfg.sbsdLevel
+		if r.sbsdCfi != "" {
+			in["cfi"] = r.sbsdCfi == "on"
+		}
+		target = r.cfg.gofastURL + "/sbsd" // the production route; levels 0..6 (the lab levels live on /sbsd-experiment)
+		if r.cfg.sbsdLevel > 6 {
+			target = r.cfg.gofastURL + "/sbsd-experiment"
+		}
+	}
+	raw, err := r.solver(target, in)
+	if err != nil {
+		return "", fmt.Errorf("sbsd %s: %w", r.sbsdProv, err)
+	}
+	var out struct {
+		Body      string `json:"body"`
+		LevelName string `json:"levelName"` // /sbsd-experiment
+		Level     any    `json:"level"`     // /sbsd: the rung's name
+	}
+	json.Unmarshal(raw, &out)
+	if name, ok := out.Level.(string); ok && out.LevelName == "" {
+		out.LevelName = name
+	}
+	if out.Body == "" {
+		return "", fmt.Errorf("sbsd %s: empty body: %.200s", r.sbsdProv, raw)
+	}
+	who := r.sbsdProv
+	if out.LevelName != "" {
+		who += ":" + strings.Fields(out.LevelName)[0]
+	}
+	if r.accounts {
+		r.sbsdWho[who]++
+	}
+	return out.Body, nil
+}
+
+func (r *flowRun) postSbsd(postURL, payload, label string) error {
+	if r.cfg.sbsdLso {
+		r.ensureBmLso()
+	}
+	b, _ := json.Marshal(map[string]string{"body": payload})
+	req, _ := http.NewRequest(http.MethodPost, postURL, bytes.NewReader(b))
+	req.Header = r.akamaiPostHeaders("application/json")
+	resp, _, err := r.do(req)
+	if err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
+	set := flowSetCookies(resp)
+	bms := len(set["bm_s"])
+	bmsc := set["bm_sc"]
+	// The www challenge (`?t=`) POST is the one SBSD verdict that reads off a cookie: bm_sc 2~1~<t> accepted,
+	// 3~1~<t> refused. It split ours/bypass 100% on 10-13 (SBSD_STATUS), so the totals count it per session.
+	if strings.HasPrefix(label, "sbsd challenge") && r.sbsdWWW == "" {
+		r.sbsdWWW = "-"
+		if bmsc != "" {
+			r.sbsdWWW = bmsc[:1]
+		}
+	}
+	if i := strings.Index(bmsc, "~"); i > 0 && len(bmsc) > 12 {
+		bmsc = bmsc[:12] + "…"
+	}
+	r.logf("%s -> POST %s %d  bm_s=%d bm_sc=%s", label, flowShortURL(postURL), resp.StatusCode, bms, bmsc)
+	if resp.StatusCode != 200 && resp.StatusCode != 202 {
+		return fmt.Errorf("%s: HTTP %d", label, resp.StatusCode)
+	}
+	return nil
+}
+
+func (r *flowRun) solveSensors() error {
+	if r.ctxPage != r.pageURL {
+		r.sensorCtx, r.fastSession, r.posts, r.ctxPage = "", "", 0, r.pageURL
+	}
+	for range 3 {
+		i := r.posts
+		abck, err := r.cookie(r.domain, "_abck")
+		if err != nil {
+			return fmt.Errorf("sensor: no _abck cookie")
+		}
+		bmsz, err := r.cookie(r.domain, "bm_sz")
+		if err != nil {
+			return fmt.Errorf("sensor: no bm_sz cookie")
+		}
+		t0 := time.Now()
+		sd, err := r.sensorData(abck, bmsz)
+		if err != nil {
+			return err
+		}
+		took := time.Since(t0)
+		b, _ := json.Marshal(map[string]string{"sensor_data": sd})
+		req, _ := http.NewRequest(http.MethodPost, r.sensorURL, bytes.NewReader(b))
+		req.Header = r.akamaiPostHeaders("text/plain;charset=UTF-8")
+		at := time.Now()
+		resp, body, err := r.do(req)
+		if err != nil {
+			return fmt.Errorf("sensor post: %w", err)
+		}
+		r.posts++
+		r.ensureBmLso()
+		newAbck := r.cookieOr(r.domain, "_abck")
+		state := flowAbckState(newAbck)
+		since := ""
+		if r.posts == 1 {
+			since = fmt.Sprintf("  (%.1fs after the script GET)", at.Sub(r.sensorScriptAt).Seconds())
+		}
+		r.logf("sensor#%d %s %dms -> POST %d _abck ~%s~%s", r.posts, r.sensorProv, took.Milliseconds(), resp.StatusCode, state, since)
+		if r.accounts {
+			if len(r.abck) == 0 {
+				r.firstPost, r.gap = at, at.Sub(r.sensorScriptAt)
+				if d := sensor.DecodeV3(sd); d.OK {
+					r.ver = d.Section0
+				}
+			}
+			r.abck = append(r.abck, state)
+			r.timeline = append(r.timeline, state)
+			r.savePost(sd, state, at)
+		}
+		if resp.StatusCode != 201 || !strings.Contains(string(body), "success") {
+			return fmt.Errorf("sensor post: HTTP %d: %.120s", resp.StatusCode, body)
+		}
+		if flowCookieValid(newAbck, i) {
+			break
+		}
+	}
+	return nil
+}
+
+// sensorData asks the flow's sensor provider for the next sensor of this page's sequence.
+func (r *flowRun) sensorData(abck, bmsz string) (string, error) {
+	if r.sensorProv == "ours" {
+		in := map[string]any{
+			"abck": abck, "bmsz": bmsz, "version": "3", "pageUrl": r.pageURL, "userAgent": flowUA,
+			"scriptUrl": r.sensorURL, "acceptLanguage": flowAcceptLanguage, "ip": r.ip,
+		}
+		if r.sensorCtx != "" {
+			in["context"] = r.sensorCtx
+		} else {
+			in["script"] = r.sensorScript
+			if r.anchor {
+				in["anchorMs"] = r.sensorScriptAt.UnixMilli()
+			}
+			if r.exp != "" {
+				in["experiment"] = r.exp
+			}
+		}
+		raw, err := r.solver(r.cfg.gofastURL+"/sensor", in)
+		if err != nil && r.sensorCtx == "" && strings.Contains(err.Error(), "HTTP 422") {
+			// A script version /sensor cannot read statically (SERVE_API.md): the sandbox resolves it once and
+			// caches the constants, so later sessions on this version stay on /sensor. This session pays the
+			// ~25 s solve before its first post, so its gap is not comparable with the others.
+			r.logf("sensor ours: 422 on a new script version -> /sensor-sandbox (one-off, ~25 s; this session's timing is skewed)")
+			t0 := time.Now()
+			raw, err = r.solver(r.cfg.gofastURL+"/sensor-sandbox", in)
+			r.logf("sensor-sandbox %dms err=%v", time.Since(t0).Milliseconds(), err)
+		}
+		if err != nil {
+			return "", fmt.Errorf("sensor ours: %w", err)
+		}
+		var out struct {
+			SensorData string `json:"sensorData"`
+			Context    string `json:"context"`
+		}
+		json.Unmarshal(raw, &out)
+		if out.SensorData == "" {
+			return "", fmt.Errorf("sensor ours: empty sensorData: %.200s", raw)
+		}
+		r.sensorCtx = out.Context
+		// The arm the SERVER built on accounts (the request's, or its $GOFAST_EXP when the request sent none),
+		// so the totals name what was posted. Only the login flow carries an arm: a www context always reads
+		// back empty, and overwriting r.exp with it lost the arm before the accounts session ever asked for
+		// it (10-10 runs a2-1/a2-2: every flow came out "default").
+		if info, ok := sensor.DescribeContext(out.Context); ok && r.accounts {
+			r.expServed, r.sensorKey, r.clone, r.fallback = info.Exp, info.Key, info.Clone, info.Fallback
+		}
+		return out.SensorData, nil
+	}
+
+	id := sha256.Sum256([]byte(r.sensorScript))
+	scriptID := hex.EncodeToString(id[:])
+	in := map[string]any{
+		"mode": "sensor", "url": r.pageURL, "ua": flowUA, "abck": abck, "bm_sz": bmsz, "script_url": r.sensorURL,
+		"accept_language": flowAcceptLanguage, "config": map[string]bool{"mouse": true, "keyboard": true},
+	}
+	if r.fastSession != "" {
+		in["session"] = r.fastSession
+	}
+	if r.fastScriptID == scriptID {
+		in["script_id"] = scriptID
+	} else {
+		in["script"] = base64.StdEncoding.EncodeToString([]byte(r.sensorScript))
+	}
+	raw, err := r.solver(r.cfg.bypassURL, in)
+	if err != nil && in["script_id"] != nil && (strings.Contains(err.Error(), "script_cache_miss") || strings.Contains(err.Error(), "missing_script") || strings.Contains(err.Error(), "HTTP 409")) {
+		delete(in, "script_id")
+		in["script"] = base64.StdEncoding.EncodeToString([]byte(r.sensorScript))
+		raw, err = r.solver(r.cfg.bypassURL, in)
+	}
+	if err != nil {
+		return "", fmt.Errorf("sensor bypass: %w", err)
+	}
+	var out struct {
+		SensorData string `json:"sensor_data"`
+		Session    string `json:"session"`
+	}
+	json.Unmarshal(raw, &out)
+	if out.SensorData == "" {
+		return "", fmt.Errorf("sensor bypass: empty sensor_data: %.200s", raw)
+	}
+	r.fastScriptID, r.fastSession = scriptID, out.Session
+	return out.SensorData, nil
+}
+
+// solver posts a JSON body to a solver (bypass.fast or the local gofast) and returns the raw answer.
+// Bodies over 8 KiB are gzipped for bypass.fast, as its docs ask.
+func (r *flowRun) solver(target string, in any) ([]byte, error) {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	toBypass := !strings.HasPrefix(target, r.cfg.gofastURL)
+	gz := toBypass && len(body) > 8<<10
+	if gz {
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		zw.Write(body)
+		zw.Close()
+		body = buf.Bytes()
+	}
+	req, err := stdhttp.NewRequest(stdhttp.MethodPost, target, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if gz {
+		req.Header.Set("Content-Encoding", "gzip")
+	}
+	if r.cfg.bypassKey != "" {
+		req.Header.Set("X-API-Key", r.cfg.bypassKey)
+	}
+	resp, err := r.api.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		if !toBypass {
+			// Our own server's refusals carry the extractor's notes after "detail:", which is the diagnosis.
+			return nil, fmt.Errorf("HTTP %d: %.2000s", resp.StatusCode, bytes.TrimSpace(raw))
+		}
+		return nil, fmt.Errorf("HTTP %d: %.300s", resp.StatusCode, bytes.TrimSpace(raw))
+	}
+	var st struct {
+		Success *bool `json:"success"`
+	}
+	if json.Unmarshal(raw, &st) == nil && st.Success != nil && !*st.Success {
+		return nil, fmt.Errorf("success=false: %.300s", bytes.TrimSpace(raw))
+	}
+	return raw, nil
+}
+
+func (r *flowRun) akamaiPostHeaders(contentType string) http.Header {
+	return flowHeaders(
+		"content-length", "", "sec-ch-ua-platform", `"Windows"`, "dpr", "1", "viewport-width", flowViewport,
+		"user-agent", flowUA, "sec-ch-ua", flowSecChUa, "content-type", contentType, "sec-ch-ua-mobile", "?0",
+		"accept", "*/*", "origin", r.domain, "sec-fetch-site", "same-origin", "sec-fetch-mode", "cors",
+		"sec-fetch-dest", "empty", "referer", r.pageURL, "accept-encoding", "gzip, deflate, br, zstd",
+		"accept-language", flowAcceptLanguage, "cookie", "", "priority", "u=1, i")
+}
+
+// ensureBmLso writes the bm_lso cookie akamai's scripts set client-side: bm_so + "~" + epoch-ms. Nothing
+// server-side sets it. The SBSD script writes it at init, before its own POST, from bm_so or (on the hard
+// challenge) sbsd_o — read off the real script in Chrome on 10-14 (B3a). Without --sbsd-lso it is only written
+// after the first sensor post.
+func (r *flowRun) ensureBmLso() {
+	if _, err := r.cookie(r.domain, "bm_lso"); err == nil {
+		return
+	}
+	bmSo, err := r.cookie(r.domain, "bm_so")
+	if err != nil {
+		if bmSo, err = r.cookie(r.domain, "sbsd_o"); err != nil {
+			return
+		}
+	}
+	u, _ := url.Parse(r.domain)
+	r.c.SetCookies(u, []*http.Cookie{{Name: "bm_lso", Value: fmt.Sprintf("%s~%d", bmSo, time.Now().UnixMilli())}})
+}
+
+// ---- plumbing ----------------------------------------------------------------------------------------
+
+func (r *flowRun) do(req *http.Request) (*http.Response, []byte, error) {
+	resp, err := r.c.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	return resp, body, err
+}
+
+func (r *flowRun) cookie(domain, name string) (string, error) {
+	u, err := url.Parse(domain)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range r.c.GetCookies(u) {
+		if c.Name == name {
+			return c.Value, nil
+		}
+	}
+	return "", fmt.Errorf("cookie %s not found on %s", name, domain)
+}
+
+func (r *flowRun) cookieOr(domain, name string) string { v, _ := r.cookie(domain, name); return v }
+
+// flowHeaders builds a header set in the given order. "cookie" and "content-length" with an empty value
+// only fix their position; the client fills them in.
+func flowHeaders(kv ...string) http.Header {
+	h := http.Header{}
+	var order []string
+	for i := 0; i+1 < len(kv); i += 2 {
+		k, v := kv[i], kv[i+1]
+		order = append(order, k)
+		if v == "" && (k == "cookie" || k == "content-length") {
+			continue
+		}
+		h[k] = []string{v}
+	}
+	h[http.HeaderOrderKey] = order
+	h[http.PHeaderOrderKey] = []string{":method", ":authority", ":scheme", ":path"}
+	return h
+}
+
+func flowSetCookies(resp *http.Response) map[string]string {
+	out := map[string]string{}
+	for _, c := range resp.Cookies() {
+		out[c.Name] = c.Value
+	}
+	return out
+}
+
+// flowAbckState is the state token of an `_abck` value: "0" validated, "-1" not.
+func flowAbckState(v string) string {
+	parts := strings.Split(v, "~")
+	if len(parts) < 2 {
+		return "-"
+	}
+	return parts[1]
+}
+
+// flowCookieValid is the app's akamai.IsCookieValid: the cookie's request threshold is set and reached.
+func flowCookieValid(cookie string, requestCount int) bool {
+	parts := strings.Split(cookie, "~")
+	if len(parts) < 2 {
+		return false
+	}
+	t, err := strconv.Atoi(parts[1])
+	return err == nil && t != -1 && requestCount >= t
+}
+
+func flowShortURL(u string) string {
+	p, err := url.Parse(u)
+	if err != nil {
+		return u
+	}
+	s := strings.Split(p.Host, ".")[0] + p.Path
+	if len(s) > 60 {
+		s = s[:28] + "…" + s[len(s)-28:]
+	}
+	return s
+}
+
+var (
+	flowSensorExpr    = regexp.MustCompile(`<script type="text/javascript"\s+(?:nonce=".*")?\s+src="((?i)[a-z\d/\-_]+)"></script>`)
+	flowSbsdExpr      = regexp.MustCompile(`(?is)\bsrc\s*=\s*["']([^"'\?]+)\?[^"']*?\bv=([^"'&]+)`)
+	flowChallengeExpr = regexp.MustCompile(`(?is)\bsrc\s*=\s*["']([^"'\?]+)\?[^"']*?\bv=([^"'&]+)(?:&amp;|&)t=([^"'&]+)`)
+	flowPixelExpr     = regexp.MustCompile(`(?is)<script[^>]*\bsrc\s*=\s*"([^"]*/akam/[^"]+)"[^>]*>`)
+	flowFlowIDExpr    = regexp.MustCompile(`"flowId"\s*:\s*("(?:[^"\\]|\\.)*")`)
+)
+
+func flowParseSensor(body []byte) (string, bool) {
+	m := flowSensorExpr.FindSubmatch(body)
+	if m == nil {
+		return "", false
+	}
+	return strings.ReplaceAll(string(m[1]), "&amp;", "&"), true
+}
+
+func flowParseSbsd(body []byte) (path, v string, ok bool) {
+	m := flowSbsdExpr.FindSubmatch(body)
+	if m == nil {
+		return "", "", false
+	}
+	return strings.ReplaceAll(string(m[1]), "&amp;", "&"), string(m[2]), true
+}
+
+func flowParseChallenge(body []byte) (flowChallenge, bool) {
+	if !bytes.Contains(body, []byte("sec-if-cpt-container")) {
+		return flowChallenge{}, false
+	}
+	m := flowChallengeExpr.FindSubmatch(body)
+	if m == nil {
+		return flowChallenge{}, false
+	}
+	return flowChallenge{string(m[1]), string(m[2]), string(m[3])}, true
+}
+
+// flowParsePixel returns the pixel script URL (absolute, as the page writes it), or "" when the page has none.
+func flowParsePixel(body []byte) string {
+	m := flowPixelExpr.FindSubmatch(body)
+	if m == nil {
+		return ""
+	}
+	return string(m[1])
+}
+
+func flowExtractFlowID(body []byte) (string, error) {
+	m := flowFlowIDExpr.FindSubmatch(body)
+	if m == nil {
+		return "", errors.New("flowId not found on /nike/")
+	}
+	var id string
+	if err := json.Unmarshal(m[1], &id); err != nil || id == "" {
+		return "", fmt.Errorf("flowId: bad value %s", m[1])
+	}
+	return id, nil
+}
+
+// flowPreserveRequestIDPlus rewrites a raw "+" in request_id to %2B: /sso/authenticate decodes a raw "+"
+// as a space and corrupts the id for every later step (the app's preserveAuthRequestIDPlus).
+func flowPreserveRequestIDPlus(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.RawQuery == "" {
+		return raw
+	}
+	parts := strings.Split(u.RawQuery, "&")
+	for i, kv := range parts {
+		k, v, found := strings.Cut(kv, "=")
+		if dk, err := url.PathUnescape(k); err == nil && dk == "request_id" && found && strings.Contains(v, "+") {
+			parts[i] = k + "=" + strings.ReplaceAll(v, "+", "%2B")
+		}
+	}
+	u.RawQuery = strings.Join(parts, "&")
+	return u.String()
+}
+
+func flowUnescape(s string) string {
+	if d, err := url.PathUnescape(s); err == nil {
+		return d
+	}
+	return s
+}
+
+func flowGetQuery(raw, key string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	for _, kv := range strings.Split(u.RawQuery, "&") {
+		k, v, _ := strings.Cut(kv, "=")
+		if flowUnescape(k) == key {
+			return flowUnescape(v), nil
+		}
+	}
+	return "", nil
+}
+
+// flowEncodeReferer re-encodes a URL's query in its original key order, the way the browser holds the
+// /authenticate URL; request_id keeps its raw "+" (the app's encodeReferer).
+func flowEncodeReferer(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	var parts []string
+	seen := map[string]bool{}
+	for _, kv := range strings.Split(u.RawQuery, "&") {
+		if kv == "" {
+			continue
+		}
+		k, v, found := strings.Cut(kv, "=")
+		k = flowUnescape(k)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		if !found {
+			parts = append(parts, url.QueryEscape(k))
+			continue
+		}
+		esc := url.QueryEscape(flowUnescape(v))
+		if k == "request_id" {
+			esc = strings.ReplaceAll(esc, "%2B", "+")
+		}
+		parts = append(parts, url.QueryEscape(k)+"="+esc)
+	}
+	u.RawQuery = strings.Join(parts, "&")
+	return u.String()
+}
