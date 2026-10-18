@@ -1,12 +1,17 @@
-# `gofast serve` — /sensor and /sensor-sandbox
+# `gofast serve` — /sensor, /sensor-sandbox and /sbsd
 
-Two routes, same request and response shape. They differ only in how a script version's constants
-(`ver`, `key`, `din`, `dvc` and the `ajr` head format) are resolved on the FIRST request of a session.
-Both build the sensor with gofast's own generator, so both return the same Windows/AMD sensor.
+`/sensor` and `/sensor-sandbox` share one request and response shape. They differ only in how a script version's
+constants (`ver`, `key`, `din`, `dvc` and the `ajr` head format) are resolved on the FIRST request of a session.
+Both build the sensor with gofast's own generator, so both return the same Windows/AMD sensor. `/sbsd` (below) is
+the SBSD solver, in bypass.fast's shape.
 
 ```powershell
-.\gofast-fast.exe serve --addr 127.0.0.1:18080
+$env:GOFAST_SBSD_AUTOLEARN = "1"; $env:BYPASS_API_KEY = "<bypass.fast key, only for learning new SBSD builds>"
+.\gofast.exe serve --addr 127.0.0.1:18080
 ```
+
+Port 8080 is held by another program on the dev PC; clients (`gofast flow --gofast`, the app's `GOFAST_URL`) default
+to or must name `http://127.0.0.1:18080`. node must be on PATH (`/sbsd` runs `jsrun/sbsdrun.js` per body).
 
 `GET /version` returns the build (commit, `dirty`, exe sha256 and mtime, `stale` when a `*.go` beside the exe is newer
 than the exe); `/healthz` carries the same one-liner in `X-Gofast-Build`, and the startup line prints it. Record it next
@@ -87,23 +92,32 @@ A drop-in for bypass.fast's SBSD mode: same request, same response, so the app s
 Answer: `{"body": "...", "script_id": "<build>", "session": "", "success": true, "cost": 0}` plus gofast's own
 `postUrl` (POST `{"body": <body>}` there), `level` (`fresh`) and `passthrough`. Errors are `success: false` with an
 `error` and a status: 400 bad input, 409 build not learned, 422 cannot build, 502 bypass.fast failed during autolearn.
-Gzip request bodies (`Content-Encoding: gzip`) are accepted, as the app sends them to bypass.fast.
+Gzip request bodies (`Content-Encoding: gzip`) are accepted, as the app sends them to bypass.fast. Send no `level`:
+the default is the production body. Use it for the www hard challenge (`?t=` script URL) too.
 
-- The body is the level-1 ("fresh") body: in two end-to-end rounds with our sensors and no provider call it passed
-  18/18 username lookups against bypass's 20/20 (PLAN 10-15). `ua`, `sbsd_o` and `accept_language` are accepted but
-  do not enter it — the real script reads bm_so only to gate its own POST (RE_STATE 10-14, B3a).
+- **The body:** the build's template with fresh times and tid, and its **two checksum signals recomputed for
+  `sbsd_o`** (`sbsd_cfi.go`). They are VM checksums over the bm_so cookie, the epoch signal and a hash of all other
+  signals (RE_STATE 2026-10-16), so `sbsd_o` must be the session's real `bm_so` (or `sbsd_o` on a challenge). node
+  runs the build's own script with that cookie and `Date.now` pinned to the body's epoch (~0.5 s). Any doubt —
+  NaN, a key not found, an environment test that failed in node (`Cd` not "") — is a **422 `checksums: …`**, never a
+  body with stale checksums. Live 10-17: www challenge accepted 60/60, lookups 192/196 over 200 flows.
+  `"cfi": false` in the request (or `GOFAST_SBSD_CFI=0`) sends the uncorrected body — the A/B control only.
 - **New builds:** run serve with `GOFAST_SBSD_AUTOLEARN=1` and a key (the request's `x-api-key` header, else
   `$BYPASS_API_KEY`). The first request of an unknown build is answered with bypass.fast's own body, unchanged
   (`"passthrough": true`), and the build is learned from it; later requests of that build make no provider call.
   Learned builds persist in `$GOFAST_SBSD_BUILDS` (default `sbsd_builds.json`). Without autolearn an unknown build
-  is a 409.
-- **Known gap:** on the www **hard challenge** (`?t=` script URL) the edge refuses our body (`bm_sc=3~1~`, every time
-  so far) — the session still reached username-lookup 200 each time it was measured, but bypass's body is accepted
-  there. A client that wants the challenge accepted can keep sending `?t=` script URLs to bypass.fast.
+  is a 409. (Plan v5 replaces this provider call with static script reading.)
+- **Ambiguous seeds:** when several transpose seeds decode the learning body, the build is settled before any body is
+  built: node's own POST and the plaintext it encrypted pick the true seed, and the stored templates are re-decoded
+  (log: `SETTLED by node`).
+- **Self-check:** every provider body taken in (autolearn, a new page's template) is checked — blank its checksums,
+  recompute in node, compare (log: `sbsd cfi self-check … OK | MISMATCH`). `GOFAST_SBSD_CFI_CHECK=1` does the same for
+  every request (one extra provider call each). Inputs are saved to `<debug dir>/sbsd_cfi/<build>_<host>.*`.
 - Responses are paced 500-900 ms from arrival like a script that collects signals first (`GOFAST_SBSD_DELAY_MS`).
 - `level` (0..6) is accepted for experiments; the lab levels stay on /sbsd-experiment. 5 = `device` (level 1 with a
   fresh device per call drawn from the store's templates, `sbsd/device.go`); 6 = `live_retimed` (bypass's live body for
-  this page load through level 1's time placement — one provider call per body, research only).
+  this page load through level 1's time placement — one provider call per body, research only). The checksum fix
+  applies to levels 1 and 5.
 
 ## POST /sbsd-experiment — research only: one rung of the SBSD strictness ladder
 
@@ -148,3 +162,9 @@ Static extraction resolves the common shape. It still refuses, and therefore nee
 | `GOFAST_SANDBOX_TRIES` | when the pin is missed: solves one request may spend looking for its own script version, default 3 (~25 s each); an off-version solve is cached for that version |
 | `GOFAST_PACE_MS` | login-flow response pacing, default 1600 (0 disables) |
 | `GOFAST_SCRIPTDATA_CACHE`, `GOFAST_SEED_CACHE`, `GOFAST_DEBUG_DIR` | cache and dump locations |
+| `GOFAST_SBSD_AUTOLEARN=1` | learn unknown SBSD builds from one bypass.fast body (key: `x-api-key`, else `BYPASS_API_KEY`) |
+| `GOFAST_SBSD_BUILDS` | the SBSD build store, default `sbsd_builds.json` |
+| `GOFAST_SBSD_CFI=0` | do not recompute the SBSD checksums (control arm only) |
+| `GOFAST_SBSD_CFI_CHECK=1` | per request: also fetch bypass's body and check our checksums against it |
+| `GOFAST_SBSD_DELAY_MS` | SBSD response pacing `min-max`, default `500-900`; `0` disables |
+| `GOFAST_JSRUN` | the jsrun directory (node oracles), default `jsrun` |

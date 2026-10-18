@@ -12347,3 +12347,21 @@ and node-settled seed). Cleared by p3 20/20, lookup 200 on the first try 20/20, 
 (4 sessions got no challenge), 0 flow failures. The SBSD script had rotated AGAIN (…/cGo4Dlo/FTwoX, the third build
 today) and was learned and served without intervention. Compare 10-13: our SBSD refused 0/N, lookups 12/17.
 bypass.fast is now only needed to learn a new build's template (one call per build and page).
+
+### 2026-10-17 15:16 / 16:20 — load: 2 x 100 flows on 10 workers, ours/ours (`runs/load-10x10{,-b}.log`)
+
+Run A (stagger 2s): lookups 96/99 reaching accounts, www SBSD 25/25. Run B (stagger 8s): 96/97, SBSD 35/35.
+Together: SBSD challenge accepted 60/60; lookup refused 4/196, each `403 edge_error: halt, wait 60` on the FIRST
+attempt after a normal cleared session (p3), on different IPs, with pool sessions that cleared in other flows.
+`FALLBACK=2` on those rows is the two RETRY posts (the pool session has no post 4/5), not a cause. Run A's three fell
+in the ramp-up minute, run B's one mid-run (flow 60), so not ramp-up rate; sporadic ~2%, most likely per exit IP.
+The other failures were proxies (417 Expectation Failed, unexpected EOF).
+
+### 2026-10-18 — Plan v5: new SBSD builds by static script reading (probe)
+
+User decisions: no browsers; learn new builds by reading the script statically; rotate real devices; 422 on an
+unmappable build (PLAN.md "Plan v5"). Probe: decompiled SBSD programs state the mapping (`out_progs/prog_12_*.js`:
+`signals["IM516"] = ver`, `IM810 = Cv`, `IM394 = Cd`, `IM253 = Cgs`), so expression → name is readable per build.
+But the 16 programs are not literal in the source (0/16 in a7c7; decoded at runtime), `pipeline.ExtractStringTables`
+finds the SBSD tables (13 in a7c7, 15 in 3ee9) and `CrackTable` cracks none, and the opcode bytes differ per build
+(`0x53…0xfd` vs `0x56…0x42` for the same plugins program). Next: S1, the SBSD string decoder.

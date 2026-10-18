@@ -1,15 +1,22 @@
 # SBSD status — handoff (2026-10-03)
 
-> **Work plan: [PLAN.md](PLAN.md), "Plan v4" (2026-10-15), Gap 1 → H3.** How a body is bound to the session is now
-> known (10-16 note below); the next step is recomputing the two checksum signals per request. B3b (`/sbsd-sandbox`,
-> the real script in wred) stays as the fallback.
+> **Work plan: [PLAN.md](PLAN.md), "Plan v5" (2026-10-18): new builds without bypass, by static script reading.**
+> Our SBSD bodies are accepted (10-17 note below); the one provider call left is autolearn's body per new build.
+
+**10-17 note — solved for known builds (RE_STATE 10-17 entries, PLAN.md Plan v4 progress).** `/sbsd` now recomputes
+both checksum signals per request: node runs the build's own script with the session's `bm_so`, `Date.now` pinned to
+the body's epoch and our body as template (`sbsd_cfi.go`, `jsrun/sbsdrun.js`; exact on two Chrome builds). Ambiguous
+transpose seeds are settled from node's own POSTs. Live: www challenge accepted 4/4 vs 0/5 without the fix; all-ours
+20/20 lookups and 16/16 SBSD; 2 × 100 flows on 10 workers 192/196 lookups and 60/60 SBSD. So `sbsd_o` DOES enter the
+body (through the two checksums), correcting the 10-14 "only gates its own POST" reading below. Still needed from
+bypass.fast: one body per NEW build and page, for the template.
 
 **10-16 note — the binding is found (ghostwire, real Chrome; RE_STATE "2026-10-16 — the SBSD checksum").** Two
 signals per body are checksums computed by small VM programs inside the script: chain 1 mixes hex slices of the
 `bm_so` cookie, digits of the epoch signal (`Date.now()` at start) and browser tests; chain 2 does the same, starting
 from a hash of all signal values (`h = ((h<<5)-h) % 1234567 + c` over sorted keys, chars 32..126). This explains
 every refused case below: other session (bm_so), moved times (epoch digits + hash), any changed signal (hash), while
-perf/tid are outside `signals`. Bodies can be edited if both values are recomputed. Next: PLAN.md Plan v4 Gap 1, H3.
+perf/tid are outside `signals`. Bodies can be edited if both values are recomputed. (Done 10-17, note above.)
 
 **10-10 note.** All 2026-10-10 `gofast flow` runs used bypass.fast for SBSD (`--sbsd` default). www `/nike/` served the
 SBSD hard challenge on every flow and bypass solved it (`bm_sc=2~1~<t>`); accounts SBSD posts 2x per session; 41/41

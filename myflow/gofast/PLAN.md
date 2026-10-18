@@ -20,6 +20,48 @@ Status (2026-10-16): **Gap 1's cause is found (H2 done).** Two signals are check
 `bm_so` cookie, the epoch signal and a hash of all the other signals (RE_STATE "2026-10-16 — the SBSD checksum").
 Every refusal so far is explained by those two values being stale. **Next: H3** (node recomputes them per request).
 
+Status (2026-10-18): **Gap 1 is closed** (H3 + H4 done 10-17): `/sbsd` recomputes both checksums per request in node
+and settles ambiguous transpose seeds from node's own POSTs. Live: A/B 4/4 vs 0/5; `--sensor ours --sbsd ours` 20/20
+lookups, www SBSD 16/16; 2 × 100 flows on 10 workers 192/196 lookups, SBSD 60/60. The app (zalando-solutions) now
+calls `/sensor` + `/sbsd` on 127.0.0.1:18080. **Work now follows "Plan v5" directly below** (Gap 2: new builds
+without bypass, by static script reading); Plan v4 is the record.
+
+# Plan v5 (2026-10-18): new SBSD builds without bypass — static script reading
+
+The only provider call left: autolearn's one bypass.fast body per new SBSD build and page (a few a day). It supplies
+the build's **template**: ~120 signal names (re-randomised per build) with real-device values. **User decisions
+(10-18):** no browsers at all (not even once per build); learn a new build by **reading the script statically**;
+**rotate real devices** per session from the stored templates; answer **422** when a build cannot be mapped.
+(Rejected: node name-mapping by mock values; a realistic node mock; a real Chrome per build.)
+
+**Why it can work.** Decompiled with this repo's decompiler (`helper/*.js`), the script's VM programs state the
+mapping outright — `out_progs/prog_12_*.js`: `signals["IM516"] = "<ver>"`, `signals["IM810"] = Cv.toString()`,
+`signals["IM394"] = getCd()`, `signals["IM253"] = getCgs()`. Each signal's EXPRESSION (`navigator.userAgent…`) is
+the same in every build; only the name changes. So: names from the new build's programs, values from a stored build
+whose program had the same expression.
+
+**What is missing (probe 10-18).** The 16 programs are NOT literal in the source (0/16 in a7c7; the script decodes
+them at runtime with its string decoder, seeded by a self-hash), and `pipeline/strings.go`'s cracker finds the SBSD
+string tables (13 in a7c7, 15 in 3ee9) but cracks none — the SBSD obfuscation differs from the sensor script's. The
+opcode bytes are re-shuffled per build (`0x53…0xfd` vs `0x56…0x42` for the same program).
+
+## Steps
+- **S1 — SBSD string decoder (offline, new RE):** recover the string tables and the 16 base64 programs from the
+  source alone. Pass: byte-equal to the programs node captured (a7c7 `cfi_20261016_progs_calls.json`; 3ee9 via a
+  node `SBSD_FULL=1` run's `atob` taps).
+- **S2 — opcode table per build:** read the interpreter's handlers from the same source (the bundle
+  `opcodes_from_dump.js` now takes from a browser dump). Pass: a7c7's 16 programs decompile with no `unknown op`.
+- **S3 — signal map:** collect `signals[NAME] = expr` from all programs, normalise expr, and account for signals
+  written by plain JS (count unknown). Pass: a7c7 ↔ 3ee9 ↔ here.har map onto each other 120/120.
+- **S4 — template + device rotation in `/sbsd`:** new names + real values from a stored template (a different donor
+  per session, `sbsd/device.go`), then fresh times and node checksums as now; 422 naming any unmapped signal. Pass:
+  rebuilt 3ee9 template agrees with its real body on every device-independent signal.
+- **S5 — live:** A/B mapped vs bypass-learned templates (`sbsd ok`, lookups); then autolearn's bypass call goes
+  behind a flag and `BYPASS_API_KEY` becomes optional.
+
+Until S4 ships, autolearn keeps learning new builds from bypass.fast. The checksums still run the build's script in
+node — that is not a template source; porting them to Go becomes possible after S2.
+
 # Plan v4 (2026-10-15): close the last two SBSD gaps, and run rounds in parallel
 
 Two provider dependencies remain (10-15 hand-off below):
@@ -31,7 +73,7 @@ Two provider dependencies remain (10-15 hand-off below):
 
 ## Step 0 — `gofast flow --parallel N` (code, done 10-15)
 Rounds of 10-20 flows ran one after another (~1 min each + 5 s pause); every step below needs several rounds.
-- `--parallel N` (1..5): N workers take flow numbers in order, so the flows in flight are neighbours and under
+- `--parallel N` (1..5; 1..10 since 10-17): N workers take flow numbers in order, so the flows in flight are neighbours and under
   `--alternate` both arms share the same minutes (a bad proxy hour hits both — what drowned the 10-11 arm rounds).
   Arm assignment by flow number is unchanged.
 - Each flow's printout is buffered and printed whole when it ends (`--- flow n started` lines show progress), so
@@ -178,6 +220,20 @@ every change; always a bypass control arm.
     node (`jsrun/sbsdrun.js`, with the real cookie and `Date.now` pinned to the chosen epoch) and force the
     template's signal values into the store before the hash (Object.prototype setters, as in the capture), then
     take the two checksum signals from node's body. B3b (wred, real script) stays the fallback.
+- 10-17, **H3 done** (`sbsd_cfi.go`, `jsrun/sbsdrun.js`): node, given only the session's `bm_so`, the pinned epoch
+  and the body as template, reproduces Chrome's two checksums byte for byte on a7c7 and here.har
+  (`TestSbsdFixChecksumsReproducesChrome{,Here}`). Fixes on the way: the mock's `document.cookie` is a jar (the
+  script's own `bm_lso` write had wiped it → the NaN), Document members the chain-1 tests probe, chain-2 key = the
+  template's last key. `/sbsd` recomputes both per request (default on; `"cfi": false` = control).
+- 10-17, **H4 done:** `runs/cfi-ab.log` (bypass sensors, `--sbsd-cfi alt`): www challenge accepted 4/4 with
+  recomputed checksums vs 0/5 without.
+- 10-17, a 0/16 round (`runs/e2e-cfi.log`) was a NEW build learned with an ambiguous transpose seed (7642 vs 11404):
+  the smaller candidate decoded to valid but scrambled JSON. Fixed: `sbsdSettleByNode` (node's own POST + its
+  plaintext tap pick the true seed) + `Build.Resettle`; a self-check vs the provider body runs on every autolearn.
+- 10-17, `runs/e2e-cfi2.log` (`--sensor ours --sbsd ours`, 20 flows, a third build): lookups 20/20, www SBSD 16/16.
+- 10-17, load (`--parallel` cap raised to 10): `runs/load-10x10{,-b}.log`, 2 × 100 flows: lookups 192/196, SBSD
+  60/60. The 4 refusals are `403 halt` on the first attempt after a normal p3 session, on different IPs, not tied to
+  ramp-up (stagger 8 s still had one); `FALLBACK=2` on those rows is the two retry posts, not the cause.
 
 # Plan v3 (2026-10-13): our API for BOTH sensor and SBSD
 
