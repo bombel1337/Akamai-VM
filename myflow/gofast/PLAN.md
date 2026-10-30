@@ -315,7 +315,10 @@ Chrome 154.0.8037.x (156.0.8078.48 since 10-28), many canvas and voice hashes; p
 - The user's rule, enforced in code: `GOFAST_SBSD_REFERENCE` is removed from serve; every provider call of serve
   (`forwardToBypass`) refuses unless `GOFAST_DEBUG_EXTERNAL=1` (debugging only; loopback endpoints are not external).
   `gofast sbsd reference` stays as the CLI for 1-2 comparison requests.
-- Not measured live yet: a 30-flow all-ours run after the deploy (www challenge and lookups vs runs\ab156-1030).
+- Live 17:47 (runs\dst-1030.log, 30 all-ours flows, 4 workers, --www --submit-sensor on): **www hard challenge
+  7/7** (ab156-1030 the same morning: 0/5), accounts `_abck` 28/28 by p3, lookups 26/28 (24 first try; 2 flows
+  403 `halt` on all 3 attempts). 2 flows died before a sensor session on the network (accounts /authorize GET, an
+  SBSD script fetch timing out), not on our bodies.
 
 # Plan v5 (2026-10-18): new SBSD builds without bypass — static script reading
 
