@@ -40,8 +40,9 @@ func TestSessionSignalsConsistency(t *testing.T) {
 
 	in := SensorInput{
 		UserAgent: ua,
-		PageUrl:   "https://" + tmpl.OrigInputs.PageUrlHost,
-		ScriptUrl: "https://www.zalando.pl/x/" + tmpl.OrigInputs.ScriptToken + "/y",
+		// not Zalando hosts: those go to the real-grid generator (IsLoginFlow); this test covers Generate
+		PageUrl:   "https://shop.example/",
+		ScriptUrl: "https://shop.example/x/" + tmpl.OrigInputs.ScriptToken + "/y",
 		Bmsz:      "x~" + strconv.Itoa(tmpl.SeedExample) + "~y",
 		AnchorMs:  anchor,
 	}

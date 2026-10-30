@@ -45,9 +45,22 @@ var loginTmpl = func() loginTemplate {
 	return t
 }()
 
-// IsLoginFlow reports whether the request targets the accounts.zalando.com login sensor.
+// IsLoginFlow reports whether the request's sensor is built from the real grid (this file, grid_clone): the
+// accounts.zalando.com login pages AND the www.zalando.* shop pages.
+//
+// The shop serves the same script as accounts (same ver, key, din/dvc) and its sensors carry the same grid
+// (bypass.fast's www and accounts posts: 94/131 fields alike). Until 2026-10-30 only accounts came here; a www
+// page fell through to session.go's Generate, the 2026-06 replay of one old captured grid, transposed under
+// its own key with a fixed meta `6,24,0,0,2,70` and a summer date, so not one www sensor we sent could be
+// parsed (harcompare on the app's HAR: "grid does not parse with key"), and the app's username lookup after a
+// www challenge was refused where bypass.fast's identical flow passed.
 func IsLoginFlow(pageURL, scriptURL string) bool {
-	return strings.Contains(pageURL, "accounts.zalando.com") || strings.Contains(scriptURL, "accounts.zalando.com")
+	for _, u := range []string{pageURL, scriptURL} {
+		if strings.Contains(u, "accounts.zalando.com") || strings.Contains(u, "://www.zalando.") {
+			return true
+		}
+	}
+	return false
 }
 
 // login_canonical.json is the REAL pre-transpose grid, captured byte-exact from the live akamai script via
@@ -835,6 +848,7 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		}
 	}
 
+	g = addCurrentGenFields(g)
 	transposed := transpose(g, ":", transposeSeed)
 	return loginPrefix(cipherSeed, postIdx) + encodeV3(section0, loginMeta(postIdx, sc.MetaB, sc.MetaF), cipherSeed, transposed)
 }

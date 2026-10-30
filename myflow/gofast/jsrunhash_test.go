@@ -25,7 +25,7 @@ func TestJsrunHashMatchesDeployScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := string(src)
+	s := strings.ReplaceAll(string(src), "\r", "") // a CRLF checkout (core.autocrlf) is the same script
 	i := strings.Index(s, "function Get-JsrunHash")
 	j := strings.Index(s[i:], "\n}\n")
 	if i < 0 || j < 0 {

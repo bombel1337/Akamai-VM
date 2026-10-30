@@ -174,6 +174,7 @@ func TestVendorPerPostFieldsVary(t *testing.T) {
 // TestVendorShape checks the structural facts: the reduced first post, full grids afterwards, and that
 // our sensors bind to the delivery the same way the vendor's do.
 func TestVendorShape(t *testing.T) {
+	t.Setenv("GOFAST_GEN1030", "off") // the reference predates the 2026-10-30 fields (scriptgen.go addCurrentGenFields)
 	fx := loadFixtureForTest(t)
 
 	first := fx.FirstPost()

@@ -15,6 +15,7 @@ import (
 // runs the real generator end to end, per post, and asserts them together on the bytes that would go out.
 // It is the last thing that can fail offline; after this only the live run can say anything new.
 func TestPreflightCallerSession(t *testing.T) {
+	t.Setenv("GOFAST_GEN1030", "off") // the reference predates the 2026-10-30 fields (scriptgen.go addCurrentGenFields)
 	const (
 		callerUA     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
 		callerSecCh  = `"Google Chrome";v="153", "Not_A Brand";v="8", "Chromium";v="153"`

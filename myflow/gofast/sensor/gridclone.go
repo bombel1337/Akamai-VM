@@ -217,6 +217,7 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 		}
 	}
 
+	g = addCurrentGenFields(g)
 	transposed := transpose(g, ":", transposeSeed)
 	return "3;0;1;" + strconv.Itoa(f3) + ";" + strconv.Itoa(cipherSeed) + ";" +
 		encodeV3(section0, meta, cipherSeed, transposed), true
@@ -464,7 +465,7 @@ func adaptSwwOnly(g string) string {
 		return g
 	}
 	trimmed := sww
-	for _, k := range legacySwwKeys {
+	for _, k := range legacySww() {
 		trimmed = deleteObjectKey(trimmed, k)
 	}
 	if trimmed != sww {

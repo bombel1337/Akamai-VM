@@ -40,11 +40,20 @@ import (
 // legacySwwKeys are the sww members the current script no longer emits: `ext` and every even-numbered
 // key. Listed explicitly rather than computed from parity so that a future capture showing one of them
 // alive again is a one-line edit with a visible diff.
+//
+// `ext` came back on 2026-10-30 (addCurrentGenFields), so it is dropped only with GOFAST_GEN1030=off.
 var legacySwwKeys = []string{
-	"ext",
 	"s026", "s028", "s030", "s032", "s034", "s036", "s038", "s040", "s042", "s044", "s046", "s048",
 	"s050", "s052", "s054", "s056", "s058", "s060", "s062", "s064", "s066", "s068", "s070", "s072",
 	"s074",
+}
+
+// legacySww is legacySwwKeys plus `ext` when the 2026-10-30 field set is switched off.
+func legacySww() []string {
+	if config.Get("GOFAST_GEN1030") == "off" {
+		return append([]string{"ext"}, legacySwwKeys...)
+	}
+	return legacySwwKeys
 }
 
 // newTopLevelField is one field the current script emits that our canonical predates. `before` names the
@@ -81,7 +90,7 @@ func adaptToCurrentScriptGen(canon string) string {
 	if config.Get("GOFAST_SWW") != "legacy" {
 		if sww, ok := GetGridField(canon, "sww"); ok {
 			trimmed := sww
-			for _, k := range legacySwwKeys {
+			for _, k := range legacySww() {
 				trimmed = deleteObjectKey(trimmed, k)
 			}
 			if trimmed != sww {
@@ -97,6 +106,32 @@ func adaptToCurrentScriptGen(canon string) string {
 		}
 	}
 	return canon
+}
+
+// addCurrentGenFields adds the fields the script served on 2026-10-30 emits and our grids (login_canonical,
+// grid_pool) predate. Measured on bypass.fast's posts of that day (their.har; runs\ab-1030 has them too),
+// www and accounts alike, every post the same value:
+//
+//	oed       [0,0,0,0,0]   every post, between pmte and tab
+//	rext      "0"           the full posts (those with the s1xx block), between s184 and fwd
+//	sww.ext   "1|0,0,0"     the full sww (not the opening post's reduced {"s024":-1}), between s024 and swrt
+//
+// Ours had none of the three (129 fields against 131 on a full post). Fields already present are left
+// alone. GOFAST_GEN1030=off leaves the grid as it was.
+func addCurrentGenFields(g string) string {
+	if config.Get("GOFAST_GEN1030") == "off" {
+		return g
+	}
+	g = insertGridFieldBefore(g, "tab", "oed", "[0,0,0,0,0]")
+	if strings.Contains(g, `"s184":`) {
+		g = insertGridFieldBefore(g, "fwd", "rext", `"0"`)
+	}
+	if sww, ok := GetGridField(g, "sww"); ok && strings.Contains(sww, `"swrt":`) {
+		if nw := insertGridFieldBefore(sww, "swrt", "ext", `"1|0,0,0"`); nw != sww {
+			g = SetGridField(g, "sww", nw)
+		}
+	}
+	return g
 }
 
 // deleteObjectKey removes `"key":<value>` from a JSON object's TEXT, together with exactly one adjoining

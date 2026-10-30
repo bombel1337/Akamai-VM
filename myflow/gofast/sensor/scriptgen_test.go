@@ -80,6 +80,7 @@ func keyOrder(obj string) []string {
 // TestSwwMatchesCurrentScriptGen pins the trimmed sww: the even keys and `ext` are gone, every odd key
 // survives, and the order is the vendor's.
 func TestSwwMatchesCurrentScriptGen(t *testing.T) {
+	t.Setenv("GOFAST_GEN1030", "off") // the reference predates the 2026-10-30 fields (scriptgen.go addCurrentGenFields)
 	canon := generateFullPost(t, 2)
 	sww, ok := GetGridField(canon, "sww")
 	if !ok {

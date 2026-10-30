@@ -68,6 +68,7 @@ func init() {
 	def("sensor", "GOFAST_AJR", "from the delivery", `"numeric" forces the old numeric ajr head`)
 	def("sensor", "GOFAST_SWW", "current", `"legacy" keeps the canonical's sww field as captured`)
 	def("sensor", "GOFAST_S1XX", "on", `"off" skips inserting the current script generation's new fields`)
+	def("sensor", "GOFAST_GEN1030", "on", `"off" skips the fields the 2026-10-30 script added (oed, rext, sww.ext)`)
 	def("sensor", "GOFAST_RANDOM_PROFILE", "off", `"1" picks a random device profile per session`)
 	def("sensor", "GOFAST_RETARGET", "off", `"1" rewrites a sandbox sensor's device to the caller's platform (breaks the clear; experiments)`)
 	def("sensor", "GOFAST_VENDOR_DIR", "sensor/vendor", "vendor fixture folder")
