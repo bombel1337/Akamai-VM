@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gofast/sensor"
 )
 
 // FirstPost is the first SBSD message, `{"ver","signals","perf","s":"f","tid"}`, with the signals kept in the
@@ -293,14 +295,67 @@ func refreshTimes(signals []KV, target int64, anchorKey string) []KV {
 		if epochMs.MatchString(s) {
 			n, _ := strconv.ParseInt(s, 10, 64)
 			out[i].Raw = JSString(strconv.FormatInt(n+delta, 10))
-		} else if m := jsDate.FindStringSubmatch(s); m != nil {
-			if t, err := time.Parse(jsLayout, m[1]+" "+m[2]); err == nil {
-				moved := t.Add(time.Duration(secShift) * time.Second)
-				out[i].Raw = JSString(moved.Format(jsLayout[:len(jsLayout)-len(" -0700")]) + " GMT" + m[2] + m[3])
+		} else if moved, ok := moveDate(s, secShift); ok {
+			out[i].Raw = JSString(moved)
+		} else if k, plain := unshiftDate(s); k != 0 {
+			// an encoding build's Date string (static v2): moved as plain text, then encoded again by the same shift
+			if moved, ok := moveDate(plain, secShift); ok {
+				out[i].Raw = JSString(shiftAlpha(moved, k))
 			}
 		}
 	}
 	return out
+}
+
+// moveDate moves a JavaScript Date string by secs seconds. A Europe/Warsaw date follows the clock change, so a
+// summer donor's "GMT+0200 (… Summer Time)" stamped in winter reads "GMT+0100 (… Standard Time)" as Chrome's does.
+func moveDate(s string, secs int64) (string, bool) {
+	m := jsDate.FindStringSubmatch(s)
+	if m == nil {
+		return "", false
+	}
+	t, err := time.Parse(jsLayout, m[1]+" "+m[2])
+	if err != nil {
+		return "", false
+	}
+	return sensor.DateLike(s, t.Add(time.Duration(secs)*time.Second))
+}
+
+// encAlphabet is the alphabet the encoding builds shift device values in (PLAN.md "The value encoding";
+// sbsdstatic.js valueEncoders): a character in it moves k places, any other character is unchanged.
+const encAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890([.:{'"
+
+// shiftAlpha moves every alphabet character of s k places along encAlphabet.
+func shiftAlpha(s string, k int) string {
+	n := len(encAlphabet)
+	var b strings.Builder
+	for _, r := range s {
+		if i := strings.IndexRune(encAlphabet, r); i >= 0 {
+			b.WriteByte(encAlphabet[((i+k)%n+n)%n])
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// unshiftDate finds the shift k under which an encoded value is a Date string, and returns k and the plain date
+// (0 and "" when there is none). The spaces and the offset's sign are not in the alphabet, so they stay where a
+// Date string has them; that rules out almost every value before any decoding is tried.
+func unshiftDate(s string) (int, string) {
+	if len(s) < 33 || s[3] != ' ' || s[7] != ' ' || s[10] != ' ' || s[15] != ' ' || s[24] != ' ' ||
+		(s[28] != '+' && s[28] != '-') {
+		return 0, ""
+	}
+	for k := 1; k < len(encAlphabet); k++ {
+		plain := shiftAlpha(s, -k)
+		if m := jsDate.FindStringSubmatch(plain); m != nil {
+			if _, err := time.Parse(jsLayout, m[1]+" "+m[2]); err == nil {
+				return k, plain
+			}
+		}
+	}
+	return 0, ""
 }
 
 // postLatencyMs is how much older than the instant a body is made the body is when it reaches the edge, beyond perf: in the real

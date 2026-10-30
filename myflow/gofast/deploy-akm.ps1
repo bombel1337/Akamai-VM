@@ -125,8 +125,7 @@ AKM_ADMIN_TOKEN=CHANGE_ME_at_least_12_chars
 AKM_HISTORY_DAYS=30
 GOFAST_ADDR=127.0.0.1:8190
 # GOFAST_HOME=data          (the default: the data folder beside the exe)
-# BYPASS_API_KEY=
-# GOFAST_SBSD_AUTOLEARN=1
+# production calls no external API: no BYPASS_API_KEY, GOFAST_SBSD_AUTOLEARN or GOFAST_DEBUG_EXTERNAL here
 # GOFAST_PYTHON=C:\Python312\python.exe
 '@ | Set-Content -Encoding ascii (Join-Path $stage '.env.example')
 

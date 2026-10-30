@@ -121,7 +121,12 @@ the default is the production body. Use it for the www hard challenge (`?t=` scr
   is listed under "failed builds" on the Builds tab. After a learn, a background check (`sbsd_check.go`) stores an
   ok/failed verdict with the build. Learned builds persist in `$GOFAST_SBSD_BUILDS` (default `sbsd_builds.json`).
   `GOFAST_SBSD_STATIC=0` turns this off (an unknown build is then a 409).
-- **bypass.fast autolearn (research fallback only, not for production):** with `GOFAST_SBSD_AUTOLEARN=1` and a key
+- **No external API in production (10-30).** serve calls no solver unless `GOFAST_DEBUG_EXTERNAL=1` is set for a
+  debugging session (startup prints `external solver APIs: off (production)`); every provider call of serve goes
+  through `forwardToBypass`, which refuses otherwise. Autolearn, level 6, variants and `GOFAST_SBSD_CFI_CHECK` all
+  need it. Comparing against bypass is done from the CLI with 1-2 requests (`gofast sbsd reference <build>`,
+  `gofast flow --sbsd bypass`), never by the server.
+- **bypass.fast autolearn (debugging only):** with `GOFAST_DEBUG_EXTERNAL=1`, `GOFAST_SBSD_AUTOLEARN=1` and a key
   (the request's `x-api-key` header, else `$BYPASS_API_KEY`) a build static learning refuses is answered with
   bypass.fast's own body, unchanged (`"passthrough": true`), and learned from it.
 - **Ambiguous seeds:** when several transpose seeds decode the learning body, the build is settled before any body is
@@ -180,7 +185,8 @@ until it reads 12/12.
 | `GOFAST_SANDBOX_TRIES` | when the pin is missed: solves one request may spend looking for its own script version, default 3 (~25 s each); an off-version solve is cached for that version |
 | `GOFAST_PACE_MS` | login-flow response pacing, default 1600 (0 disables) |
 | `GOFAST_SCRIPTDATA_CACHE`, `GOFAST_SEED_CACHE`, `GOFAST_DEBUG_DIR` | cache and dump locations |
-| `GOFAST_SBSD_AUTOLEARN=1` | learn unknown SBSD builds from one bypass.fast body (key: `x-api-key`, else `BYPASS_API_KEY`) |
+| `GOFAST_DEBUG_EXTERNAL=1` | debugging only, never in production: lets serve call bypass.fast at all (off = every provider call refused) |
+| `GOFAST_SBSD_AUTOLEARN=1` | with `GOFAST_DEBUG_EXTERNAL=1`: learn unknown SBSD builds from one bypass.fast body (key: `x-api-key`, else `BYPASS_API_KEY`) |
 | `GOFAST_SBSD_STATIC=0` | do NOT learn unknown SBSD builds from the script. Default since 10-19 (Plan v5 S5): an unknown build is taken from `sbsd_builds_static.json` if an A/B round learned it, else learned from the script alone (~7 s, node + python) into the main store; a build it cannot read answers 422, or goes to bypass when `GOFAST_SBSD_AUTOLEARN=1` is also set. No bypass key needed |
 | `GOFAST_SBSD_STATIC_DIR`, `GOFAST_PYTHON` | static-learning donor reads (default `sbsdstatic`), the python with numpy/scipy (default `python`) |
 | `GOFAST_SBSD_BUILDS` | the SBSD build store, default `sbsd_builds.json` |

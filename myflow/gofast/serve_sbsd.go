@@ -77,6 +77,27 @@ func sbsdBypassURL() string {
 	return "https://api.bypass.fast/v1/solve/akamai"
 }
 
+// externalOn reports whether serve may call a solver outside this machine. Production never does (the user's rule
+// since 10-27): every provider call of serve goes through forwardToBypass, which refuses unless
+// GOFAST_DEBUG_EXTERNAL=1 is set for a debugging session. A loopback endpoint (the tests' fake provider) is not
+// external. The CLI's own comparisons (`gofast sbsd reference`, `gofast flow --sbsd bypass`) are not serve and
+// stay as they are.
+func externalOn() bool { return config.Get("GOFAST_DEBUG_EXTERNAL") == "1" }
+
+var errExternalOff = errors.New("external solver APIs are off on this server (GOFAST_DEBUG_EXTERNAL=1 only for debugging)")
+
+func externalAllowed(endpoint string) bool {
+	if externalOn() {
+		return true
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
 // readSbsdRequest returns the raw JSON of the request (gunzipped when the client compressed it, as the app does
 // for bypass.fast) and whether it was compressed.
 func readSbsdRequest(w http.ResponseWriter, r *http.Request) (raw []byte, gz bool, err error) {
@@ -95,6 +116,9 @@ func readSbsdRequest(w http.ResponseWriter, r *http.Request) (raw []byte, gz boo
 // forwardToBypass sends the client's own request to the provider, minus the fields only gofast understands, and
 // returns the body of the answer.
 func forwardToBypass(raw []byte, gz bool, apiKey string) (string, error) {
+	if !externalAllowed(sbsdBypassURL()) {
+		return "", errExternalOff
+	}
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return "", err
@@ -204,7 +228,7 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 	id := sbsd.BuildID(string(script))
 	var b sbsd.Build
 	var known bool
-	autolearn := config.Get("GOFAST_SBSD_AUTOLEARN") == "1"
+	autolearn := config.Get("GOFAST_SBSD_AUTOLEARN") == "1" && externalAllowed(sbsdBypassURL())
 	// the A/B's "stored" arm asks for a template from a real body. Since static learning is the default, the store
 	// holds the static one for a new build, so "stored" alone got the static template (10-27: both arms static).
 	// With autolearn on, a statically learned build is learned again from bypass.fast for this arm.
@@ -266,7 +290,6 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 		}
 	}
 	if !known && sbsdStaticOn() && !realBody {
-		sbsdReferenceInBackground(st, id, script, req.ScriptURL) // GOFAST_SBSD_REFERENCE: real values from the next request on
 		if sb, serr := sbsdStaticLearnLocked(st, id, script, req.ScriptURL); serr == nil {
 			b, known = sb, true
 		} else if !autolearn {

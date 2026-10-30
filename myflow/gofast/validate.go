@@ -274,7 +274,9 @@ func validateOne(idx int, sd, script string, asciiFold bool, seed int) error {
 			return fmt.Errorf("body has %d non-ASCII byte(s) and --ascii-fold needs to re-encode the "+
 				"grid, which needs the transpose seed — pass --seed <n>", n)
 		}
-		folded := strings.ReplaceAll(canon, asciiFoldFrom, asciiFoldTo)
+		// winter (standard time) as well since the dates follow the clock change (sensor/cetzone.go)
+		folded := strings.NewReplacer(asciiFoldFrom, asciiFoldTo,
+			"czas środkowoeuropejski standardowy", "Central European Standard Time").Replace(canon)
 		if folded == canon {
 			return fmt.Errorf("body has %d non-ASCII byte(s) that --ascii-fold does not know how to "+
 				"substitute (it only rewrites %q)", n, asciiFoldFrom)

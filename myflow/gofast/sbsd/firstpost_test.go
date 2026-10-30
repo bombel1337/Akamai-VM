@@ -429,3 +429,38 @@ func TestProfileGroupsCoverTheVaryingFields(t *testing.T) {
 		}
 	}
 }
+
+// TestRefreshTimesMovesEncodedDates: an encoding build's Date strings (both copies, page and worker shift) were left
+// at the donor's date and summer offset (10-30, build 80be: "Sat Oct 17 … GMT+0200" where Chrome said "Fri Oct 30 …
+// GMT+0100"). The worker copy below is bypass.fast's real one of 80be (shift -3).
+func TestRefreshTimesMovesEncodedDates(t *testing.T) {
+	worker := "Cof L'q Z7 Y7Y3 X7(72(XX DJQ+7X77 8zbkqo:i Brolmb:k Pq:ka:oa Qfjb)"
+	k, plain := unshiftDate(worker)
+	if plain != "Fri Oct 30 2026 10:05:11 GMT+0100 (Central European Standard Time)" || shiftAlpha(plain, k) != worker {
+		t.Fatalf("unshiftDate(80be's worker date) = %d %q", k, plain)
+	}
+	donor := "Sat Oct 17 2026 10:00:28 GMT+0200 (Central European Summer Time)"
+	e0 := time.Date(2026, 10, 17, 8, 0, 28, 500e6, time.UTC).UnixMilli()
+	signals := []KV{
+		{"a1", JSString(strconv.FormatInt(e0, 10))},
+		{"a2", JSString(shiftAlpha(donor, -1))}, // page copy
+		{"a3", JSString(shiftAlpha(donor, -3))}, // worker copy
+		{"a4", JSString(donor)},
+		{"a5", JSString("Vhm21")}, // other encoded device data: untouched
+	}
+	target := time.Date(2026, 10, 30, 9, 5, 11, 200e6, time.UTC).UnixMilli()
+	out := refreshTimes(signals, target, "a1")
+	want := "Fri Oct 30 2026 10:05:11 GMT+0100 (Central European Standard Time)"
+	for i, sh := range map[int]int{1: -1, 2: -3, 3: 0} {
+		var s string
+		json.Unmarshal(out[i].Raw, &s)
+		if got := shiftAlpha(s, -sh); got != want {
+			t.Errorf("%s: %q decodes to %q, want %q", out[i].Key, s, got, want)
+		}
+	}
+	var s string
+	json.Unmarshal(out[4].Raw, &s)
+	if s != "Vhm21" {
+		t.Errorf("a5 changed to %q", s)
+	}
+}

@@ -75,11 +75,11 @@ const (
 	tmplHal    = "891516457083"                                                      // din.hal == sts/2 (send-epoch/2)
 )
 
-// akamaiDate renders ms as `new Date(ms).toString()` for Europe/Warsaw summer time (CEST, +0200) — the format
-// akamai's sww.s025/s026 carry. Fixed +0200 zone + Polish DST name (no tzdata dependency).
+// akamaiDate renders ms as `new Date(ms).toString()` for Europe/Warsaw in Polish — the format akamai's
+// sww.s025/s026 carry. Summer or standard time by the date (cetzone.go, no tzdata dependency).
 func akamaiDate(ms int64) string {
-	t := time.UnixMilli(ms).In(time.FixedZone("CEST", 2*3600))
-	return t.Format("Mon Jan 02 2006 15:04:05") + " GMT+0200 (czas środkowoeuropejski letni)"
+	s, _ := DateLike(tmplDate, time.UnixMilli(ms))
+	return s
 }
 
 // akamaiDateLike re-renders `ms` in the ZONE the canonical's own Date string carries, keeping its offset
@@ -90,21 +90,15 @@ func akamaiDate(ms int64) string {
 // claim two timezones — the same class of self-contradiction as the UA/UA-CH mismatch. Deriving the zone
 // from the template means a re-baseline onto any machine stays coherent with no tzdata dependency.
 //
+// A Europe/Warsaw template follows the clock change (its summer +0200 becomes +0100 with the standard-time name
+// in winter); any other zone keeps its fixed offset and name.
+//
 // Falls back to akamaiDate when the template is not a Date.toString() we recognise.
 func akamaiDateLike(template string, ms int64) string {
-	m := dateZoneRe.FindStringSubmatch(template)
-	if m == nil {
-		return akamaiDate(ms)
+	if s, ok := DateLike(template, time.UnixMilli(ms)); ok {
+		return s
 	}
-	sign := 1
-	if m[1] == "-" {
-		sign = -1
-	}
-	hh, _ := strconv.Atoi(m[2])
-	mm, _ := strconv.Atoi(m[3])
-	offset := sign * (hh*3600 + mm*60)
-	t := time.UnixMilli(ms).In(time.FixedZone("", offset))
-	return t.Format("Mon Jan 02 2006 15:04:05") + " GMT" + m[1] + m[2] + m[3] + m[4]
+	return akamaiDate(ms)
 }
 
 // dateZoneRe matches the trailing " GMT+0200 (zone name)" of a Date.toString().
@@ -291,12 +285,9 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		g = SetGridField(g, "ucs", strconv.Quote(strconv.Itoa(uaCharSum(ua))))
 	}
 	// The device-clock Date strings live in sww (s025, and s026 on canonicals old enough to carry the
-	// even keys). Set both by key; a canonical without s026 simply has nothing to set.
-	for _, k := range []string{"s025", "s026"} {
-		if cur, ok := GetGridField(g, k); ok {
-			g = SetGridField(g, k, strconv.Quote(akamaiDateLike(strings.Trim(cur, `"`), anchorMs)))
-		}
-	}
+	// even keys). Set both by key; a canonical without s026 simply has nothing to set. fpt's timezone offset
+	// follows the same zone.
+	g = refreshZone(g, anchorMs)
 
 	// ---- BEHAVIORAL BLOCK — fresh per POST, calibrated to hyper's WORKING same-session sensors (sensor/hyper.json).
 	// Every field evolves per POST and stays internally CONSISTENT (the checks hyper passes): mc==#mev, tovl≈mevl,

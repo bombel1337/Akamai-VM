@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"gofast/akamai/config"
@@ -139,50 +138,8 @@ func sbsdFetchReference(key string, script []byte, scriptURL string, n int) ([]s
 	return samples, b, nil
 }
 
-// GOFAST_SBSD_REFERENCE=1 (serve, 10-30): a build the server has not seen gets its reference template in the
-// background — two bypass.fast bodies, learned and stored over the static template — so from the next request on it is
-// served real values. The builds of 10-29/30 changed every 30-60 minutes, and their static templates were refused
-// by the www challenge (0/13) while bypass's bodies of the same builds passed (4/4). The request that met the build
-// is answered from the static template as before; one reference per build, BYPASS_API_KEY.
-var sbsdReferenceBusy sync.Map
-
-func sbsdReferenceOn() bool { return config.Get("GOFAST_SBSD_REFERENCE") == "1" }
-
-func sbsdReferenceInBackground(st *sbsd.Store, id string, script []byte, scriptURL string) {
-	if !sbsdReferenceOn() {
-		return
-	}
-	if _, busy := sbsdReferenceBusy.LoadOrStore(id, true); busy {
-		return
-	}
-	go func() {
-		key := config.Get("BYPASS_API_KEY")
-		if key == "" {
-			fmt.Fprintf(os.Stderr, "gofast serve: sbsd build %s: reference: no BYPASS_API_KEY\n", id)
-			return
-		}
-		_, b, err := sbsdFetchReference(key, script, scriptURL, 2)
-		if err != nil {
-			sbsdReferenceBusy.Delete(id) // try again on a later request
-			fmt.Fprintf(os.Stderr, "gofast serve: sbsd build %s: reference: %v\n", id, err)
-			return
-		}
-		// the request's own static learn (~7 s) stores its template after this (~2 s) would: wait for it, so the
-		// reference is not overwritten (a build static learning refuses is stored after the wait)
-		for i := 0; i < 90; i++ {
-			if sb, ok := st.Get(id); ok && strings.HasPrefix(sb.From, "static") {
-				break
-			}
-			time.Sleep(time.Second)
-		}
-		if err := st.Put(b); err != nil {
-			fmt.Fprintf(os.Stderr, "gofast serve: sbsd build %s: reference: store: %v\n", id, err)
-			return
-		}
-		sbsdStaticCacheDonor(script, id)
-		fmt.Fprintf(os.Stderr, "gofast serve: sbsd build %s: reference template stored (bypass.fast, Chrome %s)\n", id, sensor.ChromeMajor)
-	}()
-}
+// (On 10-30 serve briefly had a GOFAST_SBSD_REFERENCE mode that fetched these bodies for every new build in the
+// background. Removed: production never calls an external API. The CLI above is the debugging path.)
 
 // bypassSolve posts one request to bypass.fast's solve endpoint (gzip above 8 KB, as the app does).
 func bypassSolve(key string, in any) ([]byte, error) {

@@ -370,7 +370,12 @@ func runServe(args []string) error {
 	// how an SBSD build the store does not hold gets learned: a 409 "not learned" means both are off
 	fmt.Fprintf(os.Stderr, "gofast serve: sbsd unknown builds: static learning %s (GOFAST_SBSD_STATIC=%q), bypass autolearn %s\n",
 		map[bool]string{true: "ON", false: "OFF"}[sbsdStaticOn()], config.Get("GOFAST_SBSD_STATIC"),
-		map[bool]string{true: "ON", false: "off"}[config.Get("GOFAST_SBSD_AUTOLEARN") == "1"])
+		map[bool]string{true: "ON", false: "off"}[config.Get("GOFAST_SBSD_AUTOLEARN") == "1" && externalAllowed(sbsdBypassURL())])
+	if externalOn() {
+		fmt.Fprintf(os.Stderr, "gofast serve: WARNING: GOFAST_DEBUG_EXTERNAL=1 — this server may call bypass.fast; debugging only, never in production\n")
+	} else {
+		fmt.Fprintf(os.Stderr, "gofast serve: external solver APIs: off (production)\n")
+	}
 	if b.Stale {
 		fmt.Fprintf(os.Stderr, "gofast serve: WARNING: this binary is older than %s — rebuild before a measured run\n", b.StaleBy)
 	}

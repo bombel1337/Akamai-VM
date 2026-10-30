@@ -122,11 +122,7 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 	g = SetGridField(g, "tid", strconv.Quote(sc.Tid))
 	g = SetGridField(g, "sts", strconv.FormatInt(stsMs, 10))
 	g = SetGridField(g, "hal", halfEpoch(stsMs))
-	for _, k := range []string{"s025", "s026"} {
-		if cur, ok := GetGridField(g, k); ok {
-			g = SetGridField(g, k, strconv.Quote(akamaiDateLike(strings.Trim(cur, `"`), anchorMs)))
-		}
-	}
+	g = refreshZone(g, anchorMs) // s025/s026 and fpt's timezone offset, in the clock change's zone at anchorMs
 	hz1 := stsMs / 4064256
 	g = SetGridField(g, "hz1", strconv.FormatInt(hz1, 10))
 	g = SetGridField(g, "dd2", strconv.FormatInt(hz1/23, 10))

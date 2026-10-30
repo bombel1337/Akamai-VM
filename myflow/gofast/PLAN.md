@@ -290,11 +290,11 @@ Chrome 154.0.8037.x (156.0.8078.48 since 10-28), many canvas and voice hashes; p
   swapped among the opaque `X[i]` results, list lengths (`0&0` for `0&0&0&0&0`, `000` for `000000`), node's mock
   answers (`260`, `e`, `undefined&0`), our donor's Chrome 154 brands/version, and a **stale date**: our `data.ts`
   says Sat Oct 17 10:00:28 GMT+0200 (the 3ee9 donor's) — refreshTimes does not touch an ENCODED date string, and it
-  keeps the summer offset after the 10-25 DST change (Chrome: GMT+0100 "standardowy"). Not fixed yet.
+  keeps the summer offset after the 10-25 DST change (Chrome: GMT+0100 "standardowy"). Fixed later on 10-30 (below).
 - Builds now change every 30-60 min (3fbb, cf80, c8a1, b041, 3741, f1ea, 80be, 25be in 18 h), so a manual reference
   per build cannot keep up. Built: `gofast sbsd reference <build> --push` (manual) and `GOFAST_SBSD_REFERENCE=1`
-  (serve: a new build gets 2 bypass bodies in the background and serves them from the next request on). Off until
-  deployed with it set.
+  (serve: a new build gets 2 bypass bodies in the background and serves them from the next request on). The serve
+  mode was removed the same day (no external API in production); the CLI stays.
 - sbsdtemplate.py: encoding donors usable (`recode`), same-signal-count donors preferred, CODE needs a digit
   ("join" was taken for a code). Leave-one-out: 3720 from 38e7 18 wrong vs 25 from 3ee9; the 126-builds from each
   other still ~20 wrong (the opaque results and code positions) — static stays the fallback.
@@ -302,6 +302,20 @@ Chrome 154.0.8037.x (156.0.8078.48 since 10-28), many canvas and voice hashes; p
   which did not cache their static reads in `sbsdstatic/`, so they were no donors. The encoding-first pick then took
   an older 118-signal build that sends an array test. sbsdtemplate.py `donor_statics` now also reads
   `sbsdstatic/learned/<id>/static.json`, and the donor is f1ea (www) / 3741 (accounts) again.
+
+**10-30 (later): the stale date and the DST change fixed; serve calls no external API.**
+- Every donor (grid pool, SBSD templates) was recorded in summer. Since the 10-25 clock change Chrome in Europe/Warsaw
+  says `GMT+0100 (… Standard Time / czas środkowoeuropejski standardowy)` and fpt's getTimezoneOffset is `-60`
+  (bypass's 10-30 grids and SBSD bodies; Chrome's 80be post); ours said `GMT+0200 (… Summer Time)` and `-120`.
+  `sensor/cetzone.go`: the EU rule without tzdata (`CentralEuropeanOffset`), `DateLike` re-renders a Europe/Warsaw
+  date in the zone of its instant, `refreshZone` moves the sensor's s025/s026 and fpt's offset together (grid_clone
+  and the login generator). SBSD `refreshTimes` now also moves ENCODED dates (`unshiftDate`: the shift under which
+  the value is a Date string, moved, encoded back) — the 80be page and worker copies. Tests: `cetzone_test.go`,
+  `TestRefreshTimesMovesEncodedDates` (bypass's real worker date of 80be).
+- The user's rule, enforced in code: `GOFAST_SBSD_REFERENCE` is removed from serve; every provider call of serve
+  (`forwardToBypass`) refuses unless `GOFAST_DEBUG_EXTERNAL=1` (debugging only; loopback endpoints are not external).
+  `gofast sbsd reference` stays as the CLI for 1-2 comparison requests.
+- Not measured live yet: a 30-flow all-ours run after the deploy (www challenge and lookups vs runs\ab156-1030).
 
 # Plan v5 (2026-10-18): new SBSD builds without bypass — static script reading
 
