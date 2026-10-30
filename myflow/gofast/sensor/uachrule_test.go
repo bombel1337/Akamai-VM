@@ -37,20 +37,13 @@ func TestChromeUACHFollowsChromesOwnRule(t *testing.T) {
 	}
 }
 
-// chromeBrandsFor returns the whole brand list chrome builds for a major: the GREASE brand, Chromium and
-// Google Chrome, permuted by the seed. An entry's empty Version means "this major", as the table spells it.
-func chromeBrandsFor(seed int) []brandEntry {
-	chars := []string{" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"}
-	versions := []string{"8", "99", "24"}
-	parts := []brandEntry{
-		{"Not" + chars[seed%11] + "A" + chars[(seed+1)%11] + "Brand", versions[seed%3]},
-		{"Chromium", ""},
-		{"Google Chrome", ""},
+// TestNewestBuildOf picks the highest build of the asked major from a release-history answer.
+func TestNewestBuildOf(t *testing.T) {
+	got := newestBuildOf("155", []string{"155.0.8059.62", "155.0.8059.85", "155.0.8059.9", "156.0.8100.1", "15.0.1.2"})
+	if got != "8059.85" {
+		t.Errorf("newest 155 build = %q, want 8059.85", got)
 	}
-	orders := [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {2, 0, 1}, {1, 2, 0}, {2, 1, 0}}
-	var out []brandEntry
-	for _, i := range orders[seed%6] {
-		out = append(out, parts[i])
+	if got := newestBuildOf("199", []string{"155.0.8059.85"}); got != "" {
+		t.Errorf("a major with no release = %q, want none", got)
 	}
-	return out
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"gofast/akamai/config"
 )
 
 // roolink.go fetches a delivery's ScriptData from RooLink's /parse endpoint.
@@ -47,14 +48,14 @@ func scriptHash(script string) string {
 }
 
 func roolinkBase() string {
-	if v := os.Getenv("ROOLINK_BASE_URL"); v != "" {
+	if v := config.Get("ROOLINK_BASE_URL"); v != "" {
 		return strings.TrimRight(v, "/")
 	}
 	return roolinkDefaultBase
 }
 
 func scriptDataCachePath() string {
-	if v := os.Getenv("GOFAST_SCRIPTDATA_CACHE"); v != "" {
+	if v := config.Get("GOFAST_SCRIPTDATA_CACHE"); v != "" {
 		return v
 	}
 	return scriptDataCacheDef
@@ -267,7 +268,7 @@ func ParseScript(script, apiKey string) (ScriptData, error) {
 		return sd, nil
 	}
 	if apiKey == "" {
-		apiKey = os.Getenv("ROOLINK_API_KEY")
+		apiKey = config.Get("ROOLINK_API_KEY")
 	}
 	if apiKey == "" {
 		return ScriptData{}, fmt.Errorf("roolink parse: no API key (pass one or set ROOLINK_API_KEY)")

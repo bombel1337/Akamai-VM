@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
-	"os"
 	"strconv"
 	"time"
+	"gofast/akamai/config"
 )
 
 // Context is the opaque session-continuation state (mirrors the hyper-style `context`). The
@@ -109,7 +109,7 @@ func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, e
 		// pacing gives post1 ≈ 2 s and post2 ≈ 4 s — the vendor's shape (27 ms, 3.2 s, first movement ~3 s).
 		//
 		// GOFAST_ANCHOR=caller restores the caller's anchor, for harness runs that align sts to a vendor arm.
-		if IsLoginFlow(in.PageUrl, in.ScriptUrl) && os.Getenv("GOFAST_ANCHOR") != "caller" {
+		if IsLoginFlow(in.PageUrl, in.ScriptUrl) && config.Get("GOFAST_ANCHOR") != "caller" {
 			first := in.SendTimeMs
 			if first == 0 {
 				first = nowMsFn()
@@ -128,7 +128,7 @@ func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, e
 		// devl (login-flow, per-delivery): caller's if given, else GOFAST_DEVL, else derive from scriptUrl.
 		devl := in.Devl
 		if devl == "" {
-			devl = os.Getenv("GOFAST_DEVL")
+			devl = config.Get("GOFAST_DEVL")
 		}
 		if devl == "" {
 			devl = deriveDevl(in.ScriptUrl)
@@ -211,7 +211,7 @@ func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, e
 		if c.TSeed != 0 {
 			tseed = c.TSeed
 		}
-		if v := os.Getenv("GOFAST_TSEED"); v != "" {
+		if v := config.Get("GOFAST_TSEED"); v != "" {
 			if n, e := strconv.Atoi(v); e == nil {
 				tseed = n
 			}

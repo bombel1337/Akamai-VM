@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"gofast/akamai/config"
+	"gofast/akamai/proc"
 	"gofast/sbsd"
 )
 
@@ -48,7 +50,7 @@ func sbsdCfiWanted(req sbsdExperimentRequest, level int) bool {
 	if req.Cfi != nil {
 		return *req.Cfi
 	}
-	return os.Getenv("GOFAST_SBSD_CFI") != "0"
+	return config.Get("GOFAST_SBSD_CFI") != "0"
 }
 
 // sbsdFixChecksums returns body with its two checksum signals recomputed for bmSo, plus what the oracle reported.
@@ -160,14 +162,14 @@ func runSbsdOracle(script []byte, ua string, env ...string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", oracle, scriptFile, ua)
+	cmd := proc.Hidden(exec.CommandContext(ctx, "node", oracle, scriptFile, ua))
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("oracle: %w: %.300s", err, stderr.String())
+		return nil, fmt.Errorf("oracle: %w: %s", err, stderrTail(stderr.String()))
 	}
 	var line string
 	sc := bufio.NewScanner(bytes.NewReader(out))
@@ -262,7 +264,7 @@ func sbsdCfiCheckProvider(raw []byte, b sbsd.Build, providerBody string) (verdic
 		fmt.Fprintf(os.Stderr, "gofast serve: sbsd cfi self-check build %s %s: skipped, transpose seed ambiguous\n", b.ID, host)
 		return "AMBIGUOUS"
 	}
-	if os.Getenv("GOFAST_DEBUG_DUMP") != "0" {
+	if config.Get("GOFAST_DEBUG_DUMP") != "0" {
 		dir := filepath.Join(debugDumpDir(), "sbsd_cfi")
 		if os.MkdirAll(dir, 0o755) == nil {
 			stem := filepath.Join(dir, b.ID+"_"+host)

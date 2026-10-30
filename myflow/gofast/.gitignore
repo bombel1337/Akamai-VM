@@ -32,3 +32,10 @@ gofast-*.exe
 gofast-*.exe~
 
 proxies.txt
+
+# akm hosted service: secrets stay on the server; deploy-akm.ps1 output
+.env
+dist-akm/
+# `deploy-akm.ps1 -Local` installs the running service into akm/ next to its source
+akm/gofast.exe
+akm/data/

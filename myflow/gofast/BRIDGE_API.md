@@ -1,5 +1,9 @@
 # gofast bridge — the working API (`_abck ~0~`)
 
+> **Historical (2026-09-17).** No longer "the API to use today": the app calls `/sensor` + `/sbsd` on `gofast serve`
+> (akm.kubap.pl), see [SERVE_API.md](SERVE_API.md). The bridge is kept as a research fallback (WORKFLOW.md "The
+> sandbox bridge").
+
 This is the API to use **today**. It clears Akamai's `_abck` end-to-end and lets your app run its
 login flow through a cleared session. Verified live on 2026-09-11: `/warm` → `cleared:true, _abck ~0~`,
 `/request` → HTTP 200 on the protected page.

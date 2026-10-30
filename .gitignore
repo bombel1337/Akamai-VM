@@ -1,0 +1,27 @@
+# Local-only material: big, machine-specific, or full of live session cookies. Code, docs and the stores the tests
+# read (sbsdstatic/, sbsd_builds.json, captures/sbsd/, testdata/) stay tracked. More rules in myflow/gofast/.gitignore.
+
+# browser / flow captures (some are 100 MB+, over GitHub's file limit)
+*.har
+
+# flow run output and verification dumps
+myflow/gofast/runs/
+artifacts/
+
+# logs and result dumps of ad-hoc runs
+*.log
+myflow/gofast/*-result.json
+*.bak-*
+
+# debug dumps the server writes on every exchange (GOFAST_DEBUG_DIR default)
+myflow/gofast/jsrun/debug/
+
+# python bytecode
+__pycache__/
+*.pyc
+
+# scratch tests that need a local HAR (zz_har_test: bypass.har + myflow.har)
+zz_*_test.go
+
+# written by a test run from inside sensor/ (GOFAST_CHROME_BUILDS default resolved there)
+myflow/gofast/sensor/sensor/

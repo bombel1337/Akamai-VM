@@ -3,6 +3,10 @@
 const fs = require('fs');
 const path = require('path');
 const BUNDLE = process.argv[2] || path.join(__dirname, '..', 'ghostwire', 'akamai', 'vm_bundle.json');
+// optional output path (default helper/opcodes.js); a per-build table elsewhere still requires the helper modules
+const OUT = path.resolve(process.argv[3] || path.join(__dirname, 'helper', 'opcodes.js'));
+const HELPER = path.relative(path.dirname(OUT), path.join(__dirname, 'helper')).split(path.sep).join('/') || '.';
+const REQ = (f) => JSON.stringify((HELPER.startsWith('.') ? HELPER : './' + HELPER) + '/' + f);
 const B = JSON.parse(fs.readFileSync(BUNDLE, 'utf8'));
 const ops = B.opcodes, syms = B.symbols;
 const slotNum = {}; for (const k in syms) { const s = syms[k]; if (s && typeof s.val === 'number') slotNum[k] = s.val; }
@@ -121,13 +125,13 @@ function lift(n) {
 const lines = [
     '// AUTO-GENERATED from vm_bundle.json by opcodes_from_dump.js — do not edit by hand.',
     `// STACK=${STACK} POP=${POP} readByte=${READBYTE} readInt=${READINT} readStr=${READSTR} setReg=${SETREG} PCidx=${PCIDX}`,
-    "const { structure, indent } = require('./structure.js');",
-    "let graph = () => require('./cfg.js').graph;",
+    `const { structure, indent } = require(${REQ('structure.js')});`,
+    `let graph = () => require(${REQ('cfg.js')}).graph;`,
     'function snapshot(vm, fields){let s={};for(let f of fields)s[f]=vm[f];return s;}',
     'const opcodes = {',
 ];
 for (const n of Object.keys(ops).sort((a, b) => a - b)) lines.push(`    ${n}: ${lift(n)},`);
 lines.push('};', 'module.exports = opcodes;', '');
-fs.writeFileSync(path.join(__dirname, 'helper', 'opcodes.js'), lines.join('\n'));
+fs.writeFileSync(OUT, lines.join('\n'));
 console.log('derived STACK=%s POP=%s RB=%s RI=%s RS=%s SETREG=%s PC=%s', STACK, POP, READBYTE, READINT, READSTR, SETREG, PCIDX);
-console.log('wrote helper/opcodes.js (%d opcodes)', Object.keys(ops).length);
+console.log('wrote %s (%d opcodes)', path.relative(process.cwd(), OUT), Object.keys(ops).length);

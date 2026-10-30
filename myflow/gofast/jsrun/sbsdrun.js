@@ -79,6 +79,7 @@ const FORCE_SEED = _P.env.SBSD_SEED ? +_P.env.SBSD_SEED : null;
 const CHAIN2_KEY = _P.env.SBSD_CHAIN2_KEY || null; // the signal chain 2 lands in (a7c7: cg488); reported as cfi.chain2KeyFound
 let HASH_KEYS = null; // the store's keys at hash time: chain-2's key is the one written after
 let HASH_VALS = null; // and their values: a signal rewritten after the hash makes a template's final value the wrong input
+let HASHED_TEMPLATE = null; // the sorted template keys swapped into the store for the hash (SBSD_TEMPLATE)
 const CFI = { trace: [], warnings: [] };
 // the seed hash, read off the VM program run per signal key (verified on Chrome's body, 10-16)
 const cfiSeed = (sig, keys) => {
@@ -113,29 +114,26 @@ if (PIN_NOW !== null) {
       const keys = Object.keys(store).sort();
       HASH_KEYS = new Set(keys);
       HASH_VALS = {}; for (const k of keys) HASH_VALS[k] = store[k] == null ? store[k] : String(store[k]);
-      CFI.seedSelfCheck = cfiSeed(store, keys) === v; // our formula on node's own signals must give node's seed
-      CFI.chain1 = String(ctx.getCv()); CFI.epoch = String(ctx.getCgs()); CFI.cd = String(ctx.getCd()); CFI.cc = String(ctx.getCc()).slice(0, 80);
-      CFI.chain1Key = keys.find(k => String(store[k]) === CFI.chain1) || null;
-      CFI.epochKey = keys.find(k => String(store[k]) === CFI.epoch) || null;
+      CFI.cd = String(ctx.getCd()); CFI.cc = String(ctx.getCc()).slice(0, 80);
       CFI.hashedKeys = keys.length;
-      if (TEMPLATE) {
-        // node's store usually lacks some of Chrome's signals at hash time (the SharedWorker ones), so "missing" is not
-        // just the chain-2 key; hash every template key except the chain-2 key (SBSD_CHAIN2_KEY, a7c7: cg488).
-        const missing = Object.keys(TEMPLATE).filter(k => !(k in store));
-        const extra = keys.filter(k => !(k in TEMPLATE));
-        if (extra.length) CFI.warnings.push('node store keys not in template: ' + extra.join(','));
-        // chain 2's signal is written after the sort, so it is the one key out of order at the end of every real body
-        // (a7c7 …cg995,cg488; d7d5 …IA989,IA150; the same in all 33 stored builds)
-        const tk = Object.keys(TEMPLATE);
-        CFI.chain2Key = CHAIN2_KEY || (tk.length ? tk[tk.length - 1] : null);
-        if (!CFI.chain2Key) CFI.warnings.push('chain-2 key unknown (template keys not in node store: ' + missing.join(',') + '); seedTemplate is wrong — rerun with SBSD_CHAIN2_KEY (a7c7: cg488)');
-        const t = Object.assign({}, TEMPLATE);
-        for (const k of (CFI.chain2Key ? [CFI.chain2Key] : missing)) delete t[k];
-        if (CFI.chain1Key) t[CFI.chain1Key] = CFI.chain1;
-        if (CFI.epochKey) t[CFI.epochKey] = CFI.epoch;
-        if (CFI.cd !== '') for (const k of keys) if (String(store[k]) === CFI.cd && String(TEMPLATE[k]) !== CFI.cd && k !== CFI.chain1Key) CFI.warnings.push('cd-like key differs from template: ' + k);
-        v = cfiSeed(t, Object.keys(t).sort());
+      CFI.seedFormula = cfiSeed(store, keys) === v; // our formula on what node hashed gives node's seed
+      if (HASHED_TEMPLATE) {
+        // node's own hash ran over the template (swapped in when the hash listed the keys): its seed is the template's.
+        // The swap is good only if nothing rewrote the store between the listing and the seed.
+        CFI.seedSelfCheck = keys.length === HASHED_TEMPLATE.length && keys.every((k, i) => k === HASHED_TEMPLATE[i]);
+        if (!CFI.seedSelfCheck) {
+          const had = new Set(HASHED_TEMPLATE);
+          const added = keys.filter(k => !had.has(k)), lost = HASHED_TEMPLATE.filter(k => !HASH_KEYS.has(k));
+          CFI.warnings.push('the store changed between the swap and the hash: added ' + (added.join(',') || '-') + ', lost ' + (lost.join(',') || '-'));
+        }
+        if (!CFI.seedFormula) CFI.warnings.push("this build's seed hash is not our formula; node's own hash of the template is used");
         CFI.seedTemplate = v;
+      } else {
+        if (TEMPLATE) CFI.warnings.push('the template was not swapped in (see the swap warning), so this is node\'s own seed');
+        CFI.seedSelfCheck = CFI.seedFormula;
+        CFI.chain1 = String(ctx.getCv()); CFI.epoch = String(ctx.getCgs());
+        CFI.chain1Key = keys.find(k => String(store[k]) === CFI.chain1) || null;
+        CFI.epochKey = keys.find(k => String(store[k]) === CFI.epoch) || null;
       }
       if (FORCE_SEED !== null) v = FORCE_SEED;
     }
@@ -143,13 +141,45 @@ if (PIN_NOW !== null) {
     if (seedCtx && own === seedCtx) CFI.chain2 = String(v);
     return fn(v);
   });
+  // With SBSD_TEMPLATE, the store is swapped for the template the moment the seed hash lists its keys, so the build's
+  // own hash code computes the template's seed (d7b9, 10-27, hashes differently from cfiSeed; ours is then only a
+  // cross-check). Chain 1 and the epoch keep this run's values, and chain 2's own key is left out (it is written later).
+  const swapInTemplate = o => {
+    const own = oKeys(o);
+    CFI.chain1 = String(ctx.getCv()); CFI.epoch = String(ctx.getCgs());
+    CFI.chain1Key = own.find(k => String(o[k]) === CFI.chain1) || null;
+    CFI.epochKey = own.find(k => String(o[k]) === CFI.epoch) || null;
+    // node's store usually lacks some of Chrome's signals at hash time (the SharedWorker ones)
+    const extra = own.filter(k => !(k in TEMPLATE));
+    if (extra.length) CFI.warnings.push('node store keys not in template: ' + extra.join(','));
+    // chain 2's signal is written after the sort, so it is the one key out of order at the end of every real body
+    // (a7c7 …cg995,cg488; d7d5 …IA989,IA150; the same in all 33 stored builds)
+    const tk = oKeys(TEMPLATE);
+    CFI.chain2Key = CHAIN2_KEY || (tk.length ? tk[tk.length - 1] : null);
+    if (!CFI.chain2Key) CFI.warnings.push('chain-2 key unknown; seedTemplate is wrong — rerun with SBSD_CHAIN2_KEY (a7c7: cg488)');
+    const cd = String(ctx.getCd());
+    if (cd !== '') for (const k of own) if (String(o[k]) === cd && String(TEMPLATE[k]) !== cd && k !== CFI.chain1Key) CFI.warnings.push('cd-like key differs from template: ' + k);
+    const t = Object.assign({}, TEMPLATE);
+    delete t[CFI.chain2Key];
+    if (CFI.chain1Key) t[CFI.chain1Key] = CFI.chain1;
+    if (CFI.epochKey) t[CFI.epochKey] = CFI.epoch;
+    for (const k of own) delete o[k];
+    Object.assign(o, t);
+    HASHED_TEMPLATE = oKeys(o).sort();
+  };
   const oKeys = Object.keys;
   Object.keys = function keys(o) {
     const r = oKeys(o);
-    if (ctx && !store && r.length >= 50 && o && typeof o === 'object' && !Array.isArray(o)) store = o;
+    if (ctx && !store && r.length >= 50 && o && typeof o === 'object' && !Array.isArray(o)) {
+      store = o;
+      if (TEMPLATE) {
+        try { swapInTemplate(o); return oKeys(o); } catch (e) { CFI.warnings.push('template swap failed: ' + String(e && e.message).slice(0, 120)); }
+      }
+    }
     return r;
   };
   global.__CFI_STORE = () => store;
+  global.__CFI_HASHED = () => HASH_VALS; // the store as it was hashed (for working out a build's seed hash offline)
 }
 
 // ---- browser surface ----
@@ -166,6 +196,17 @@ global.DeviceOrientationEvent = function () {}; global.DeviceMotionEvent = funct
 global.ondeviceorientation = null; global.ondevicemotion = null; global.ondeviceorientationabsolute = null;
 // WebRTC (adp.wrc) — real Chrome exposes RTCPeerConnection; absence flags wrc:0.
 global.RTCPeerConnection = function () { return { createDataChannel() { return {} }, createOffer() { return Promise.resolve({}) }, setLocalDescription() { return Promise.resolve() }, addEventListener() {}, close() {} }; };
+// AudioContext: the rotating test of 3720 / 38e7 / 9fae (`decodeAudioData(new ArrayBuffer(4))`) answers "000" in
+// Chrome, where 4 bytes are no audio and the promise rejects; without the constructor node threw and sent "e".
+global.AudioContext = function AudioContext() {
+  this.state = 'running'; this.sampleRate = 48000; this.currentTime = 0; this.baseLatency = 0.01;
+  this.destination = { channelCount: 2, maxChannelCount: 2 };
+};
+global.AudioContext.prototype.decodeAudioData = function () {
+  const e = new Error('Unable to decode audio data'); e.name = 'EncodingError';
+  return Promise.reject(e);
+};
+global.AudioContext.prototype.close = function () { this.state = 'closed'; return Promise.resolve(); };
 global.webkitRTCPeerConnection = global.RTCPeerConnection; global.RTCSessionDescription = function () {}; global.RTCIceCandidate = function () {};
 
 const fakeCtx = (type) => {
@@ -202,7 +243,27 @@ const el = () => new Proxy({
   children: [], childNodes: [], parentNode: null, firstChild: null, nodeName: 'DIV', nodeType: 1, innerHTML: '', textContent: '', value: '', src: SCRIPT_URL,
 }, { get(t, p) { if (p === 'bmak') return global.bmak; return p in t ? t[p] : undefined }, set(t, p, v) { t[p] = v; return true } });
 
-global.navigator = new Proxy({
+// Functions that must look built in: their source reads `function name() { [native code] }`, as a browser's do.
+const NATIVE = new WeakMap();
+{
+  const prevTS = Function.prototype.toString;
+  const ts = function toString() { return NATIVE.has(this) ? 'function ' + NATIVE.get(this) + '() { [native code] }' : prevTS.call(this); };
+  NATIVE.set(ts, 'toString');
+  Function.prototype.toString = ts;
+}
+// navigator's properties live on Navigator.prototype as native getters, as in Chrome: the build tests reading them
+// check Object.getOwnPropertyDescriptor(navigator.__proto__, "plugins").get is native (3720's 1V/3d codes), and a
+// property of the instance itself is a tell.
+const asNavigator = (fields) => {
+  const proto = {};
+  for (const k of Object.keys(fields)) {
+    const get = function () { return fields[k]; };
+    NATIVE.set(get, 'get ' + k);
+    Object.defineProperty(proto, k, { get, enumerable: true, configurable: true });
+  }
+  return Object.create(proto);
+};
+global.navigator = new Proxy(asNavigator({
   userAgent: UA, platform: 'Win32', languages: ['pl-PL', 'pl', 'en-US', 'en'], language: 'pl-PL',
   hardwareConcurrency: 16, deviceMemory: 8, maxTouchPoints: 0, webdriver: false, pdfViewerEnabled: true, vibrate() { return true },
   plugins: { length: 5, refresh() {}, item() { return null }, namedItem() { return null } }, mimeTypes: { length: 2 },
@@ -213,7 +274,7 @@ global.navigator = new Proxy({
   permissions: { query: () => Promise.resolve({ state: 'granted', addEventListener() {} }) },
   mediaDevices: { enumerateDevices: () => Promise.resolve([]) }, getBattery: () => Promise.resolve({ charging: true, level: 1, addEventListener() {} }),
   sendBeacon: (u, b) => { capBody(b); return true }, javaEnabled: () => false, clipboard: {}, credentials: {}, storage: {},
-}, { get(t, p) { if (p === 'bmak') return global.bmak; const k = String(p); global.__ACC[k] = (global.__ACC[k] || 0) + 1; return p in t ? t[p] : undefined } });
+}), { get(t, p) { if (p === 'bmak') return global.bmak; const k = String(p); global.__ACC[k] = (global.__ACC[k] || 0) + 1; return p in t ? t[p] : undefined } });
 global.__ACC = {};
 
 global.location = new Proxy(Object.assign(new URL(PAGE_URL), { reload() {}, replace() {}, assign() {}, ancestorOrigins: { length: 0 } }), { get(t, p) { if (p === 'bmak') return global.bmak; global.__ACC['location.' + String(p)] = 1; return t[p]; } });
@@ -278,7 +339,16 @@ global.setInterval = () => 0; global.clearTimeout = () => {}; global.clearInterv
 global.queueMicrotask = f => runCb(f); global.requestAnimationFrame = f => { global.__TIMERQ.push({ f, d: 16, arg: performance.now() }); return 0 }; global.cancelAnimationFrame = () => {}; global.requestIdleCallback = f => { global.__TIMERQ.push({ f, d: 50, arg: { timeRemaining: () => 5, didTimeout: false } }); return 0 }; global.cancelIdleCallback = () => {};
 global.drainTimers = (rounds) => { for (let i = 0; i < (rounds || 8); i++) { const q = global.__TIMERQ; global.__TIMERQ = []; if (!q.length) break; q.sort((a, b) => a.d - b.d); for (const t of q) runCb(t.f, t.arg); } };
 global.matchMedia = () => ({ matches: false, media: '', addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
-global.getComputedStyle = () => ({ getPropertyValue: () => '' });
+// The colors Chrome resolves (3fbb, 10-29: a test styles a div `color:AccentColor; outline:3px solid
+// -webkit-focus-ring-color` and sends color^outlineColor; Chrome 156 answers "rgb(0, 117, 255)^rgb(16, 16, 16)").
+global.getComputedStyle = (e) => {
+  const css = String((e && e.style && e.style.cssText) || '');
+  const color = /color:\s*AccentColor\b/i.test(css) ? 'rgb(0, 117, 255)' : 'rgb(0, 0, 0)';
+  const outlineColor = /-webkit-focus-ring-color/.test(css) ? 'rgb(16, 16, 16)' : color;
+  const cs = { color, outlineColor };
+  cs.getPropertyValue = (p) => ({ color, 'outline-color': outlineColor }[p] || '');
+  return cs;
+};
 
 const POSTS = [];
 function capBody(b, meta) { try { const s = typeof b === 'string' ? b : (b && b.toString ? b.toString() : ''); POSTS.push(Object.assign({ len: s.length, body: s }, meta || {})); } catch (e) {} }
@@ -339,5 +409,5 @@ process.on('unhandledRejection', (e) => { errors.push('unhandledRejection: ' + S
       if (!CFI.chain2Key) CFI.chain2Key = CFI.chain2KeyFound;
     }
   }
-  _P.stdout.write('SBSD=' + JSON.stringify({ posts: POSTS, taps: global.__TAP, errors: errors.concat(global.__CBERR || []), acc: global.__ACC, cfi: CFI, cookieWrites: global.__COOKIE_WRITES }) + '\n');
+  _P.stdout.write('SBSD=' + JSON.stringify({ posts: POSTS, taps: global.__TAP, errors: errors.concat(global.__CBERR || []), acc: global.__ACC, cfi: CFI, cookieWrites: global.__COOKIE_WRITES, progs: global.__PROGS }) + '\n');
 })();

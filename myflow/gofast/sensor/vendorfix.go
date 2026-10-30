@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"gofast/akamai/config"
 )
 
 // vendorfix.go loads a VENDOR FIXTURE: a session captured from Akamai's own sensor script running in
@@ -69,7 +70,7 @@ type VendorPost struct {
 
 // vendorDir is where fixtures live; override for tests.
 func vendorDir() string {
-	if v := os.Getenv("GOFAST_VENDOR_DIR"); v != "" {
+	if v := config.Get("GOFAST_VENDOR_DIR"); v != "" {
 		return v
 	}
 	return filepath.Join("sensor", "vendor")

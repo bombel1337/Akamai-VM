@@ -18,6 +18,7 @@ import (
 // in Chrome 154). The build starts unknown; autolearn must pass bodies through until they identify it, then
 // serve a ladder body that decodes under the build's real constants.
 func TestSbsdAutolearnLearnsFromTheProviderAndThenServesTheRung(t *testing.T) {
+	t.Setenv("GOFAST_SBSD_STATIC", "0") // this test is the bypass autolearn path; static learning is the default
 	rb, err := os.ReadFile("captures/sbsd/browser_here.json")
 	if err != nil {
 		t.Skip(err)
@@ -123,6 +124,7 @@ func TestSbsdAutolearnLearnsFromTheProviderAndThenServesTheRung(t *testing.T) {
 // the provider (those answers are passthrough), after which it serves our own level-1 body without a provider call.
 // Errors are success:false with a status.
 func TestSbsdProductionRouteSpeaksBypassShape(t *testing.T) {
+	t.Setenv("GOFAST_SBSD_STATIC", "0") // this test is the bypass autolearn path; static learning is the default
 	rb, err := os.ReadFile("captures/sbsd/browser_here.json")
 	if err != nil {
 		t.Skip(err)

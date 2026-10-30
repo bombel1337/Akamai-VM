@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// AjrEncoding describes the head of ajr, which varies between script deliveries. Seven kinds exist:
+// AjrEncoding describes the head of ajr, which varies between script deliveries. Nine kinds exist:
 //
 //	divisors    the divisor pairs of max(columns), capped at N entries  2026-09-29 (Chrome 154 browser)
 //	sum         btoa(sum of every column)                        older deliveries (cap2, sandbox dumps)
@@ -20,6 +20,8 @@ import (
 //	rotate-tail the columns, reordered by a splice-and-push      2026-09-16 on
 //	charsum     no row at all: "<sum>|<R>", see CharsumAjr        2026-10-10 (accounts, 8F4dzyG2…)
 //	digitops    no row, one number: digit ops on delt % Mod, see DigitOpsAjr  2026-10-13 (accounts, LvaRmD7U…)
+//	charsum-bare no row, one number: charsum without R, see CharsumBareAjr  2026-10-19 (accounts, Vk87+6as…)
+//	sqrt        no row: "<floor(sqrt(delt*R))>|<R>", see SqrtAjr     2026-10-26 (accounts, 7aTeKmpj…)
 //
 // None is a global default for a newly fetched script.
 //
@@ -119,7 +121,7 @@ func (a AjrEncoding) Valid() error {
 		}
 		return fmt.Errorf("unsupported ajr digitops encoding (mod %d, offset %d)", a.Mod, a.Offset)
 	}
-	if (a.Kind == "sha256-sum" || a.Kind == "product" || a.Kind == "sum" || a.Kind == "charsum") && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Mod == 0 && a.Offset == 0 {
+	if (a.Kind == "sha256-sum" || a.Kind == "product" || a.Kind == "sum" || a.Kind == "charsum" || a.Kind == "charsum-bare" || a.Kind == "sqrt") && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Mod == 0 && a.Offset == 0 {
 		return nil
 	}
 	if a.Kind == "rotate-tail" && a.Start >= 0 && a.Start < ajrCols && a.Rotate >= 0 && a.Start+a.Rotate <= ajrCols {
@@ -132,7 +134,7 @@ func (a AjrEncoding) head(tail []int) string {
 	if err := a.Valid(); err != nil {
 		panic(err) // never silently emit a guessed encoding
 	}
-	if a.Kind == "charsum" || a.Kind == "digitops" {
+	if a.Rowless() {
 		panic(a.Kind + " ajr is not built from a row; use RowlessAjr")
 	}
 	if a.Kind == "rotate-tail" {
@@ -214,8 +216,9 @@ func AjrEncodingsExplaining(sample string) []AjrEncoding {
 func filterAjrCandidates(candidates []AjrEncoding, sample string) ([]AjrEncoding, error) {
 	parts := strings.Split(sample, "|")
 	if len(parts) == 2 {
-		// The charsum form commits to delt and the UA, not to a row, so the sample alone cannot be checked.
-		return nil, fmt.Errorf("two-number ajr sample (charsum form) needs its grid to check; see AjrEncodingFromPayloads")
+		// The two-number forms (charsum, sqrt) commit to delt (and the UA), not to a row, so the sample alone
+		// cannot be checked.
+		return nil, fmt.Errorf("two-number ajr sample (charsum or sqrt form) needs its grid to check; see AjrEncodingFromPayloads")
 	}
 	if len(parts) != 3 {
 		return nil, fmt.Errorf("malformed ajr sample")
@@ -277,8 +280,9 @@ func ajrCandidates(hint ...*AjrEncoding) []AjrEncoding {
 // exactly. It does not infer a rule from gofast-generated reference payloads.
 func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ...*AjrEncoding) (*AjrEncoding, error) {
 	var samples []string
-	charsum := map[string]bool{}
-	digitops := map[string]int{} // single-number sample -> its grid's delt
+	twoPart := map[string]map[string]bool{} // kind (charsum, sqrt) -> its distinct two-number samples
+	digitops := map[string]int{}            // single-number sample -> its grid's delt
+	bare, notBare := 0, 0        // single-number samples that do / do not equal charsum-bare of their own grid
 	for _, wire := range payloads {
 		d := DecodeV3(wire)
 		if !d.OK || d.Section0 != version {
@@ -294,10 +298,14 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 			return nil, fmt.Errorf("script output has no ajr field")
 		}
 		if strings.Count(sample, "|") == 1 {
-			if err := checkCharsumSample(sample, grid); err != nil {
+			kind, err := twoPartKind(sample, grid)
+			if err != nil {
 				return nil, err
 			}
-			charsum[sample] = true
+			if twoPart[kind] == nil {
+				twoPart[kind] = map[string]bool{}
+			}
+			twoPart[kind][sample] = true
 			continue
 		}
 		if _, err := strconv.Atoi(sample); err == nil {
@@ -306,31 +314,56 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 			if !ok || err != nil {
 				return nil, fmt.Errorf("one-number ajr %q: grid has no readable delt to check it against", sample)
 			}
+			if _, dup := digitops[sample+"@"+deltRaw]; !dup {
+				uaRaw, ok := GetGridField(grid, "ua")
+				var ua string
+				if ok && json.Unmarshal([]byte(uaRaw), &ua) == nil && sample == CharsumBareAjr(delt, ua) {
+					bare++
+				} else {
+					notBare++
+				}
+			}
 			digitops[sample+"@"+deltRaw] = delt
 			continue
 		}
 		samples = append(samples, sample)
 	}
 	if len(digitops) > 0 {
-		if len(samples) > 0 || len(charsum) > 0 {
+		if len(samples) > 0 || len(twoPart) > 0 {
 			return nil, fmt.Errorf("ajr encoding unresolved: one-number samples beside other forms")
+		}
+		// charsum-bare commits to each sample's own delt AND ua, so an exact match on every one (two at least) is
+		// the rule; a mix is not read as either kind
+		if bare > 0 && notBare == 0 {
+			if bare < 2 {
+				return nil, fmt.Errorf("ajr encoding unresolved: %d charsum-bare sample(s), need 2", bare)
+			}
+			return &AjrEncoding{Kind: "charsum-bare"}, nil
+		}
+		if bare > 0 {
+			return nil, fmt.Errorf("ajr encoding unresolved: %d of %d one-number samples are charsum-bare", bare, bare+notBare)
 		}
 		return digitOpsFromSamples(digitops)
 	}
-	if len(charsum) > 0 {
-		// Every sample was checked exactly against its own grid's delt and UA, so the hint (a row-based
-		// static reading) cannot outvote the script's own output.
-		if len(samples) > 0 || len(charsum) < 2 {
-			return nil, fmt.Errorf("ajr encoding unresolved: %d charsum samples beside %d row-based ones", len(charsum), len(samples))
+	if len(twoPart) > 0 {
+		// Every sample was checked exactly against its own grid's delt (and UA), so the hint (a row-based
+		// static reading) cannot outvote the script's own output. One kind for all of them, two samples at least.
+		if len(twoPart) > 1 {
+			return nil, fmt.Errorf("ajr encoding unresolved: two-number samples of different kinds (%d charsum, %d sqrt)", len(twoPart["charsum"]), len(twoPart["sqrt"]))
 		}
-		return &AjrEncoding{Kind: "charsum"}, nil
+		for kind, seen := range twoPart {
+			if len(samples) > 0 || len(seen) < 2 {
+				return nil, fmt.Errorf("ajr encoding unresolved: %d %s samples beside %d row-based ones", len(seen), kind, len(samples))
+			}
+			return &AjrEncoding{Kind: kind}, nil
+		}
 	}
 	return InferAjrEncoding(samples, hint...)
 }
 
 // Rowless reports whether the encoding commits to the post's delt (and UA) instead of a mouse row.
 func (a *AjrEncoding) Rowless() bool {
-	return a != nil && (a.Kind == "charsum" || a.Kind == "digitops")
+	return a != nil && (a.Kind == "charsum" || a.Kind == "digitops" || a.Kind == "charsum-bare" || a.Kind == "sqrt")
 }
 
 // RowlessAjr is the ajr value of an encoding that commits to the post's delt (and UA) instead of a mouse row;
@@ -344,8 +377,49 @@ func RowlessAjr(enc *AjrEncoding, rng interface{ Intn(int) int }, delt int, ua s
 		return CharsumAjr(10000+rng.Intn(100000), delt, ua), true
 	case "digitops":
 		return DigitOpsAjr(*enc, delt), true
+	case "charsum-bare":
+		return CharsumBareAjr(delt, ua), true
+	case "sqrt":
+		return SqrtAjr(10000+rng.Intn(100000), delt), true
 	}
 	return "", false
+}
+
+// SqrtAjr is the whole ajr value of the 2026-10-26 accounts delivery (7aTeKmpj…), which carries no mev row and no
+// longer reads the UA:
+//
+//	function FDN(o) {                                  // o[k] = Ml8 = now - bmak.startTs (= mst.delt)
+//	  var r = Math.floor(Math.random() * 100000 + 10000);
+//	  var p = o[k] * r;                                // B2: multiply
+//	  return [parseInt(Math.sqrt(p), 10), r].join('|');
+//	}
+//
+// Found by tapping Array.prototype.join alone under akrun (wrapping more built-ins makes the script stop building
+// sensors): the "H|R" join sits in FDN, which the grid builder K88 calls as BDN()({…, k: Ml8}). Akamai's own six
+// posts in the wred sandbox (akm data captures/sandbox/sandbox_7aTeKmpj….json) all match against their own
+// mst.delt: delt 26, R 105735 -> "1658|105735"; 78574, 106245 -> "91367|106245". delt*R stays below 2^53, so the
+// float64 square root is the one the browser takes, and parseInt of a positive number is its floor.
+func SqrtAjr(r, delt int) string {
+	return strconv.Itoa(sqrtHead(r, delt)) + "|" + strconv.Itoa(r)
+}
+
+func sqrtHead(r, delt int) int {
+	if delt <= 0 {
+		return 0
+	}
+	return int(math.Sqrt(float64(delt) * float64(r)))
+}
+
+// CharsumBareAjr is the whole ajr value of the 2026-10-19 accounts delivery (Vk87+6as…): CharsumAjr's head
+// without the random R, and without the "|R" part —
+//
+//	charSum(btoa(o.delt)) + charSum(btoa(navigator.userAgent.replace(/\\|"/g, '')))
+//
+// Read off akamai's own six posts in the wred sandbox (captures/sandbox/sandbox_Vk87_6as2s7ffMsSo13nsRA5l9Bprr_
+// wAlGdFuxn4IA_.json): every one equals this against its own mst.delt and din ua (delt 26 -> "13672",
+// 3215 -> "14012").
+func CharsumBareAjr(delt int, ua string) string {
+	return strconv.Itoa(charsumHead(0, delt, ua))
 }
 
 // DigitOpsAjr is the whole ajr value of the 2026-10-13 accounts delivery (LvaRmD7U…), one number and no row:
@@ -446,29 +520,36 @@ func charCodeSum(s string) int {
 	return n
 }
 
-// checkCharsumSample holds a "<sum>|<R>" sample to the charsum rule against the delt and UA of the grid it
-// came from. Anything else two-numbered is refused rather than read as charsum.
-func checkCharsumSample(sample, grid string) error {
+// twoPartKind holds a "<head>|<R>" sample to the two-number rules (charsum, sqrt) against the delt and UA of the
+// grid it came from, and names the one it follows. Anything else two-numbered is refused rather than guessed.
+func twoPartKind(sample, grid string) (string, error) {
 	parts := strings.Split(sample, "|")
 	head, err1 := strconv.Atoi(parts[0])
 	r, err2 := strconv.Atoi(parts[1])
 	if err1 != nil || err2 != nil {
-		return fmt.Errorf("two-part ajr %q is not two numbers", sample)
+		return "", fmt.Errorf("two-part ajr %q is not two numbers", sample)
 	}
 	if r < 10000 || r >= 110000 {
-		return fmt.Errorf("two-part ajr %q: R is outside floor(random*100000+10000)", sample)
+		return "", fmt.Errorf("two-part ajr %q: R is outside floor(random*100000+10000)", sample)
 	}
 	deltRaw, ok1 := GetGridField(grid, "delt")
 	uaRaw, ok2 := GetGridField(grid, "ua")
 	delt, err := strconv.Atoi(deltRaw)
 	var ua string
 	if !ok1 || !ok2 || err != nil || json.Unmarshal([]byte(uaRaw), &ua) != nil {
-		return fmt.Errorf("two-part ajr %q: grid has no readable delt/ua to check it against", sample)
+		return "", fmt.Errorf("two-part ajr %q: grid has no readable delt/ua to check it against", sample)
 	}
-	if want := charsumHead(r, delt, ua); head != want {
-		return fmt.Errorf("two-part ajr %q matches no known rule (charsum would be %d for delt %d)", sample, want, delt)
+	charsum, sqrt := head == charsumHead(r, delt, ua), head == sqrtHead(r, delt)
+	switch {
+	case charsum && !sqrt:
+		return "charsum", nil
+	case sqrt && !charsum:
+		return "sqrt", nil
+	case sqrt && charsum:
+		return "", fmt.Errorf("two-part ajr %q fits both charsum and sqrt for delt %d", sample, delt)
 	}
-	return nil
+	return "", fmt.Errorf("two-part ajr %q matches no known rule (charsum would be %d, sqrt %d for delt %d)",
+		sample, charsumHead(r, delt, ua), sqrtHead(r, delt), delt)
 }
 
 // ResolveAjrEncoding runs the exact supplied script locally once per session.
@@ -546,6 +627,8 @@ func (a AjrEncoding) Describe() string {
 		return "charsum of btoa(delt) and btoa(ua), plus R"
 	case "digitops":
 		return fmt.Sprintf("digit ops on delt %% %d, minus %d", a.Mod, a.Offset)
+	case "charsum-bare":
+		return "charsum of btoa(delt) and btoa(ua), no R"
 	}
 	return a.Kind
 }

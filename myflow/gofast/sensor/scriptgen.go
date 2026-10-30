@@ -1,8 +1,8 @@
 package sensor
 
 import (
-	"os"
 	"strings"
+	"gofast/akamai/config"
 )
 
 // scriptgen.go brings the canonical's FIELD SET up to the generation of script akamai is currently
@@ -78,7 +78,7 @@ var currentGenFields = []newTopLevelField{
 // adaptToCurrentScriptGen rewrites a canonical grid's field set to match the script generation now being
 // served. Returns the grid unchanged for any field it cannot place unambiguously.
 func adaptToCurrentScriptGen(canon string) string {
-	if os.Getenv("GOFAST_SWW") != "legacy" {
+	if config.Get("GOFAST_SWW") != "legacy" {
 		if sww, ok := GetGridField(canon, "sww"); ok {
 			trimmed := sww
 			for _, k := range legacySwwKeys {
@@ -89,7 +89,7 @@ func adaptToCurrentScriptGen(canon string) string {
 			}
 		}
 	}
-	if os.Getenv("GOFAST_S1XX") != "off" {
+	if config.Get("GOFAST_S1XX") != "off" {
 		// Forward order. Each insertion lands immediately before the anchor, so fields sharing one anchor
 		// accumulate in front of it in the order inserted — s177, s180, s181, s183, s184, fwd.
 		for _, f := range currentGenFields {

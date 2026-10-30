@@ -5,9 +5,12 @@ constants (`ver`, `key`, `din`, `dvc` and the `ajr` head format) are resolved on
 Both build the sensor with gofast's own generator, so both return the same Windows/AMD sensor. `/sbsd` (below) is
 the SBSD solver, in bypass.fast's shape.
 
+Start it with the launcher (clears stale `GOFAST_*` variables, rebuilds a stale exe, checks node/python):
+
 ```powershell
-$env:GOFAST_SBSD_AUTOLEARN = "1"; $env:BYPASS_API_KEY = "<bypass.fast key, only for learning new SBSD builds>"
-.\gofast.exe serve --addr 127.0.0.1:18080
+.\serve.ps1            # 127.0.0.1:18080; new SBSD builds are learned from the script itself, no bypass key
+.\serve.ps1 -Bypass    # plus bypass.fast as a fallback for builds the script reader cannot read ($env:BYPASS_API_KEY)
+.\serve.ps1 -Keep      # keep the GOFAST_* variables set in this window (experiments)
 ```
 
 Port 8080 is held by another program on the dev PC; clients (`gofast flow --gofast`, the app's `GOFAST_URL`) default
@@ -26,7 +29,8 @@ nothing. Two values it cannot always read are completed by **one local node run*
 (no browser, ~2-3 s, once per script version, then cached):
 
 - **section0** (and the transpose seed, cross-checked against the script's own shuffle) — some deliveries do not
-  carry section0 as a string at all;
+  carry section0 as a string at all; and **the transpose seed alone** when static found section0, din and dvc but
+  no seed (10-27, delivery u1sJqjCE…);
 - **the ajr head format** — read off the payloads the script itself builds, when the static reader does not
   know that version's spelling. Set `GOFAST_AKRUN=0` to forbid node; those versions then answer 422.
 
@@ -39,6 +43,13 @@ script version (it caches them for /sensor), or supply `scriptData` or `refSenso
 
 The unresolved script is saved to `jsrun/_unresolved_script.js`. `GOFAST_SAVE_SCRIPTS=<dir>` saves EVERY delivery
 it is handed (named by hash) — use it to keep a version that served fine so it can be compared later.
+
+### The sensor sent as a form is submitted: send `"trigger": "submit"`
+
+Chrome flags the accounts sensor it sends as a form is submitted (right before the credentials POST or
+username-lookup) with 16384 in the 4th prefix field: `3;0;1;16384;…`. Every other accounts post carries 0 (2048 on
+the page's opening one). Ask for that post with `"trigger": "submit"` and the answer carries the flag; without it,
+the field is what the session's generator chose. Unknown triggers are a 400.
 
 ### Timing: send `anchorMs`
 
@@ -102,11 +113,17 @@ the default is the production body. Use it for the www hard challenge (`?t=` scr
   NaN, a key not found, an environment test that failed in node (`Cd` not "") — is a **422 `checksums: …`**, never a
   body with stale checksums. Live 10-17: www challenge accepted 60/60, lookups 192/196 over 200 flows.
   `"cfi": false` in the request (or `GOFAST_SBSD_CFI=0`) sends the uncorrected body — the A/B control only.
-- **New builds:** run serve with `GOFAST_SBSD_AUTOLEARN=1` and a key (the request's `x-api-key` header, else
-  `$BYPASS_API_KEY`). The first request of an unknown build is answered with bypass.fast's own body, unchanged
-  (`"passthrough": true`), and the build is learned from it; later requests of that build make no provider call.
-  Learned builds persist in `$GOFAST_SBSD_BUILDS` (default `sbsd_builds.json`). Without autolearn an unknown build
-  is a 409. (Plan v5 replaces this provider call with static script reading.)
+- **New builds (default since 10-19): learned from the script itself.** The first request of an unknown build
+  learns it statically in ~7 s (node constants + `jsrun/sbsdstatic.js` + `jsrun/sbsdtemplate.py`): names decoded
+  with the build's own decoders, each signal mapped to a donor template by expression, the 3 rotating VM tests
+  computed from their code, then the build's value encoding (char-shift encoders, 2–4-char answer codes, per-build
+  list separators; "static v2"–"v5", PLAN.md Plan v6). A build that cannot be read answers **422** naming why, and
+  is listed under "failed builds" on the Builds tab. After a learn, a background check (`sbsd_check.go`) stores an
+  ok/failed verdict with the build. Learned builds persist in `$GOFAST_SBSD_BUILDS` (default `sbsd_builds.json`).
+  `GOFAST_SBSD_STATIC=0` turns this off (an unknown build is then a 409).
+- **bypass.fast autolearn (research fallback only, not for production):** with `GOFAST_SBSD_AUTOLEARN=1` and a key
+  (the request's `x-api-key` header, else `$BYPASS_API_KEY`) a build static learning refuses is answered with
+  bypass.fast's own body, unchanged (`"passthrough": true`), and learned from it.
 - **Ambiguous seeds:** when several transpose seeds decode the learning body, the build is settled before any body is
   built: node's own POST and the plaintext it encrypted pick the true seed, and the stored templates are re-decoded
   (log: `SETTLED by node`).
@@ -145,11 +162,12 @@ the count, so the server fetches up to four more bodies to settle the seed first
 
 ## Which versions still need the sandbox
 
-Static extraction resolves the common shape. It still refuses, and therefore needs one sandbox call:
-
-- `ver`/`key` when the string-table crack comes out partial;
-- `din`/`dvc` on the 9- and 10-check script shapes (the Aq key table mis-parses — see RE_STATE
-  2026-09-17).
+Static extraction resolves the common shape, and one local node run fills section0, the transpose seed, a missing
+key (when ver, din and dvc are known) or the ajr format. What is left goes to the sandbox. Survey of 12 captured
+versions (10-26, PLAN.md Plan v6 N2): static read 1 fully, 2 partly (ver/key right, din/dvc not), 9 not at all —
+"section0 not recovered", "no accumulator", "integrity checks not solvable". N2 (in progress) re-runs that survey
+over `akm\data\captures\sandbox`, buckets the failures and fixes them by bucket; the sandbox stays the fallback
+until it reads 12/12.
 
 ## Environment
 
@@ -163,8 +181,97 @@ Static extraction resolves the common shape. It still refuses, and therefore nee
 | `GOFAST_PACE_MS` | login-flow response pacing, default 1600 (0 disables) |
 | `GOFAST_SCRIPTDATA_CACHE`, `GOFAST_SEED_CACHE`, `GOFAST_DEBUG_DIR` | cache and dump locations |
 | `GOFAST_SBSD_AUTOLEARN=1` | learn unknown SBSD builds from one bypass.fast body (key: `x-api-key`, else `BYPASS_API_KEY`) |
+| `GOFAST_SBSD_STATIC=0` | do NOT learn unknown SBSD builds from the script. Default since 10-19 (Plan v5 S5): an unknown build is taken from `sbsd_builds_static.json` if an A/B round learned it, else learned from the script alone (~7 s, node + python) into the main store; a build it cannot read answers 422, or goes to bypass when `GOFAST_SBSD_AUTOLEARN=1` is also set. No bypass key needed |
+| `GOFAST_SBSD_STATIC_DIR`, `GOFAST_PYTHON` | static-learning donor reads (default `sbsdstatic`), the python with numpy/scipy (default `python`) |
 | `GOFAST_SBSD_BUILDS` | the SBSD build store, default `sbsd_builds.json` |
 | `GOFAST_SBSD_CFI=0` | do not recompute the SBSD checksums (control arm only) |
 | `GOFAST_SBSD_CFI_CHECK=1` | per request: also fetch bypass's body and check our checksums against it |
 | `GOFAST_SBSD_DELAY_MS` | SBSD response pacing `min-max`, default `500-900`; `0` disables |
 | `GOFAST_JSRUN` | the jsrun directory (node oracles), default `jsrun` |
+| `GOFAST_CHROME_LOOKUP=0` | do not learn unlisted Chrome majors. By default a major missing from `sensor.chromeUACH` is learned on first use: its brands come from chrome's own rule, and its build is the newest stable one in Google's release history (cached in `GOFAST_CHROME_BUILDS`, default `sensor/chrome_builds.json`). A major with no stable release yet still answers 400 |
+
+`gofast serve --print-config` lists every knob with its value or default and meaning. The startup log names the
+knobs that are set, plus any `GOFAST_*`/`AKM_*` variable that nothing reads.
+
+## Hosted service (akm.kubap.pl)
+
+When `AKM_DB_URL` is set, `serve` wraps the engine in the akm layer (package `akm/`, deploy with
+`deploy-akm.ps1`). The request and answer shapes above do not change, apart from these additions:
+
+- **Auth.** `/sensor`, `/sensor-sandbox` and `/sbsd` need a registered key, sent as `X-Akm-Key` or as
+  `x-api-key` (what the app already sends: its `AKAMAI_API_KEY`). On the frontend's Keys tab, keys are
+  generated, or an existing one is registered by pasting it into "Secret". A missing, unknown or revoked key gets 401, and going over the key's per-minute limit gets 429.
+  `AKM_ALLOW_LOCAL=1` lets 127.0.0.1 call without a key when the call does not come through Caddy.
+- **`attemptId`** is added to every JSON answer, and is also sent in the `X-Akm-Attempt` header.
+  `X-Akm-Run: <run uid>` groups calls into a run. `X-Akm-Mode` and `X-Akm-App` label it.
+- **`POST /v1/report`** `{"runId","attemptId","kind":"sensor"|"sbsd"|"challenge"|"run","passed":bool,"detail"}`
+  records the app's verdict. A `run` report also fills in the run's calls that nobody reported on. Reports do
+  not count against the rate limit.
+- **Outcome without a report.** On a sensor session, the next post's `_abck` decides the post before it:
+  `~0~` means cleared, `~-1~` means not cleared. Calls still pending after 2 h become `unknown`.
+- **Refused calls** (non-200) keep their request without cookies under `AKM_DATA_DIR/failures/<id>.json`.
+  The script is stored once per hash under `failures/scripts/`.
+- **Research routes** (`/sbsd-experiment`, `/diff`, `/release`) are open only to the admin or to this machine.
+- **Frontend** at `/` (sign in with `AKM_ADMIN_TOKEN`), with tabs for Overview, Attempts, Runs, Keys, Builds,
+  Logs and Health. It updates live over server-sent events.
+- **Builds tab check (Plan v6 N1).** Every statically learned SBSD build shows its background check (ok / failed,
+  the problems on hover); builds static learning refused (`sbsdstatic/failed.json`) are listed first. A failed check
+  also writes an ERROR line to the Logs tab.
+- **Canary (Plan v6 N3).** `gofast flow --canary` (8 all-ours flows on 2 workers, `canary.ps1`, scheduled by the
+  user) files runs with mode `canary` and per-step events (`sensor`, `lookup`, `challenge`). The Overview's
+  "Health check" panel shows the last round's and the 24 h rate per step, red under 80 % (sensor/lookup) or 50 %
+  (challenge), and "not run for over 2 h" when the canary stopped.
+
+| Variable | Meaning |
+|---|---|
+| `AKM_DB_URL` | Postgres URL of the `akm` database; migrations run at start |
+| `AKM_ADMIN_TOKEN` | frontend sign-in, at least 12 characters |
+| `GOFAST_HOME` | the folder serve works in (jsrun/, stores, dumps, failures/). Default: `data\` beside the exe if it exists, else the exe's folder (the repo layout). A relative value is resolved from the `.env`'s folder. serve changes into it at start, so pm2's working folder does not matter |
+| `AKM_DATA_DIR` | where `failures/` goes, default HOME |
+| `AKM_HISTORY_DAYS` | retention of attempts, runs and logs, default 30 |
+| `AKM_ALLOW_LOCAL=1` | loopback calls without a key |
+| `AKM_ENV_FILE` | the KEY=VALUE file read at start. Default: `.env` beside the exe, else `.env` in the working folder. The real environment wins |
+| `AKM_REMOTE` | the hosted server, e.g. `https://akm.kubap.pl`: `gofast flow` solves on it (with `AKM_KEY`) and files every flow as a run; `gofast sbsd pull` downloads from it (with `AKM_ADMIN_TOKEN`) |
+
+## When a new SBSD build fails to learn
+
+The attempt's drawer on the frontend shows a "Debug this build" block for a refused `/sbsd` call. It has the
+build's folder as a zip (`GET /debug/sbsd/<build>.zip`, admin only) and the commands to replay it. In the repo:
+
+```
+go run . sbsd pull d7b95d202760 --home akm\data      # the server's folder -> akm\data\sbsdstatic\learned\<build>\
+go run . sbsd doctor d7b95d202760 --home akm\data    # every learn step with timings, the first failure + a hint
+go run . sbsd regress --home akm\data                # after a fix: which other builds now read differently
+```
+
+`doctor` and `regress` run the repo's `jsrun\` (the copy being edited), not the one in `--home`. `doctor` works in
+`<build>\doctor\`, so the server's own reads stay as they were. It runs the constants (node), the static read
+(with how many strings did not decode, and the name arrays it dropped: the sign of a decoder trap), the template,
+and the checksum oracle on that template. A build learned before 10-27 has no `meta.json`, so pass
+`--url <script url>` for it. `regress` should show only the builds the fix was meant for. Then deploy.
+
+## When a build learns but its bodies are refused (www hard challenge bm_sc=3)
+
+Every check passing does not mean the template is right: on 10-29 the 126-signal builds learned fine and the www
+challenge refused all of them (0/12). Get two real bodies of the build and serve them:
+
+```
+go run . sbsd reference <build> [<build>...] --push --home akm\data   # bypass.fast, current Chrome; --push -> the hosted store
+```
+
+It writes `<build>\reference.json` (the real template) and `reference.har` (`gofast sbsd bodies --out <dir>
+reference.har` decodes it), and `--push` hands the bodies to the server's `/sbsd` as `learn`: the store then serves
+the real template (`from: serve: learn on request`) and keeps it as a donor for the next builds' static learning.
+Diff `<build>\doctor\template.json` against `reference.json` to see what the static path got wrong.
+
+## A new Chrome release
+
+bypass.fast (and Akamai) want a current Chrome: with 154 on 10-29, bypass answered new SBSD builds with
+`sbsd_missing_signals`; with 156 it answered. One release is set in one place:
+
+1. `sensor/poolinject.go`: add the major to `chromeUACH` (full build + brand list — read off one real body:
+   `jsrun/sbsddevices.py` prints `data.uad.uaFullVersion` / `brands`; the brand order follows chrome's rule, see
+   the comment there) and set `ChromeMajor`.
+2. `gofast flow` takes its UA and `Sec-CH-UA` from it (`sensor.ChromeUA`, `sensor.SecChUaFor`); the sensors' UA-CH
+   follow the request's UA. The app's `utils.UserAgent` / `utils.SecChUa` must move with it.
+3. `go test ./sensor -run 'UACH|SecChUa|Brands|Chrome'`.

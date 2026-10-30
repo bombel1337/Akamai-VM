@@ -63,6 +63,58 @@ func (r *flowRun) savePost(wire, state string, at time.Time) {
 	}
 }
 
+// harEntryOut is one entry of the minimal HAR saveSbsd writes: enough for harSbsdSamples (a GET of the script
+// with v=, then the page's POST {"body": …} to the same path).
+type harEntryOut struct {
+	StartedDateTime string `json:"startedDateTime"`
+	Request         struct {
+		Method   string `json:"method"`
+		URL      string `json:"url"`
+		PostData struct {
+			Text string `json:"text,omitempty"`
+		} `json:"postData"`
+	} `json:"request"`
+	Response struct {
+		Content struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"response"`
+}
+
+// saveSbsd keeps an SBSD POST (and, before the first one of a script, the script itself) in
+// <dir>/flowNN_<arm>/sbsd.har, so `gofast sbsd bodies --out <x> <dir>/*/sbsd.har` decodes ours and bypass's alike.
+func (r *flowRun) saveSbsd(postURL, reqBody string) {
+	if r.cfg.saveDir == "" {
+		return
+	}
+	add := func(method, u, post, resp string) {
+		var e harEntryOut
+		e.StartedDateTime = time.Now().UTC().Format(time.RFC3339Nano)
+		e.Request.Method, e.Request.URL, e.Request.PostData.Text, e.Response.Content.Text = method, u, post, resp
+		r.sbsdSaved = append(r.sbsdSaved, e)
+	}
+	scriptURL := r.sbsdURL + "?v=" + r.sbsdV
+	lastGet := ""
+	for _, e := range r.sbsdSaved {
+		if e.Request.Method == "GET" {
+			lastGet = e.Request.URL
+		}
+	}
+	if lastGet != scriptURL {
+		add("GET", scriptURL, "", r.sbsdScript)
+	}
+	add("POST", postURL, reqBody, "")
+	dir := filepath.Join(r.cfg.saveDir, fmt.Sprintf("flow%02d_%s", r.n, r.sensorProv))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		r.logf("save-sensors: %v", err)
+		return
+	}
+	b, _ := json.Marshal(map[string]any{"log": map[string]any{"entries": r.sbsdSaved}})
+	if err := os.WriteFile(filepath.Join(dir, "sbsd.har"), b, 0o644); err != nil {
+		r.logf("save-sensors: %v", err)
+	}
+}
+
 // runDecodePosts: gofast decodeposts <dir> — decode every saved post, write pN.grid.json beside it, and
 // print one row per session (its last post) with the fields the 10-10 diff turned on.
 func runDecodePosts(args []string) error {

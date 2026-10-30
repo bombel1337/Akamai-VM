@@ -1,5 +1,7 @@
 # Field-set audit, 2026-09-14
 
+> **Historical.** A one-off audit record. Current state: [PROJECT.md](../../PROJECT.md), [PLAN.md](PLAN.md).
+
 The reported 5/17 versus 39/30 mismatch is a diagnostic bug. The Windows
 reference, saved generated posts, and fresh generator output have identical
 top-level keys: 39 on the opening post and 64 on subsequent posts. Removing the

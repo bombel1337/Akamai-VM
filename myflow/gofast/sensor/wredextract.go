@@ -3,9 +3,9 @@ package sensor
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
+	"gofast/akamai/config"
 )
 
 // wredextract.go recovers a delivery's constants by having AKAMAI'S OWN SCRIPT build a sensor in the
@@ -64,7 +64,7 @@ func SolveDeliveryViaWred(pageURL, ua string) (WredDelivery, error) {
 // instead of fetching the script itself. nil pins nothing. WredDelivery.Pinned says whether the page
 // actually requested the pinned URL — when it did not, the sandbox ran whatever the page referenced.
 func SolveDeliveryViaWredPinned(pageURL, ua string, pin *ScriptPin) (WredDelivery, error) {
-	if os.Getenv("GOFAST_NO_WRED") == "1" {
+	if config.Get("GOFAST_NO_WRED") == "1" {
 		return WredDelivery{}, fmt.Errorf("wred delivery: disabled by GOFAST_NO_WRED")
 	}
 	if pageURL == "" {

@@ -15,13 +15,14 @@ import (
 	"time"
 
 	"gofast/sensor"
+	"gofast/akamai/config"
 )
 
 // diskSeedFor hot-reads sensor/seed_cache.json (written by `gofast poolbuild`) so a just-captured script version's
 // verified transpose seed is usable WITHOUT rebuilding the binary. Returns ok=false if the file/entry is absent.
 func diskSeedFor(section0 string) (int, bool) {
 	path := "sensor/seed_cache.json"
-	if v := os.Getenv("GOFAST_SEED_CACHE"); v != "" {
+	if v := config.Get("GOFAST_SEED_CACHE"); v != "" {
 		path = v
 	}
 	raw, err := os.ReadFile(path)
@@ -55,7 +56,7 @@ func seedFromRef(refSensor, sec0 string) (int, bool) {
 // existing entries) so later posts and future sessions of the same delivery reuse it without re-bruting.
 func persistSeedCache(section0 string, seed int) {
 	path := "sensor/seed_cache.json"
-	if v := os.Getenv("GOFAST_SEED_CACHE"); v != "" {
+	if v := config.Get("GOFAST_SEED_CACHE"); v != "" {
 		path = v
 	}
 	m := map[string]int{}
@@ -100,7 +101,7 @@ func scriptDataFromRef(refSensor, script string) (sensor.ScriptData, bool) {
 
 // jsrunDirServe returns the jsrun directory (mirrors sensor.jsrunDir) for saving debug artifacts.
 func jsrunDirServe() string {
-	if v := os.Getenv("GOFAST_JSRUN"); v != "" {
+	if v := config.Get("GOFAST_JSRUN"); v != "" {
 		return v
 	}
 	return "jsrun"
@@ -109,7 +110,7 @@ func jsrunDirServe() string {
 // debugDumpDir is where /sensor records each exchange. GOFAST_DEBUG_DIR relocates it;
 // GOFAST_DEBUG_DUMP=0 turns it off.
 func debugDumpDir() string {
-	if v := os.Getenv("GOFAST_DEBUG_DIR"); v != "" {
+	if v := config.Get("GOFAST_DEBUG_DIR"); v != "" {
 		return v
 	}
 	return filepath.Join(jsrunDirServe(), "debug")
@@ -145,7 +146,7 @@ func nextPostIndex(ctx string) int {
 //
 // Best-effort throughout: a dump that cannot be written is never a reason to fail a request.
 func dumpExchange(req *sensorRequest, sensorData, ctxOut string, postIdx int, genErr error) {
-	if os.Getenv("GOFAST_DEBUG_DUMP") == "0" {
+	if config.Get("GOFAST_DEBUG_DUMP") == "0" {
 		return
 	}
 	dir := debugDumpDir()
@@ -255,11 +256,31 @@ func errString(err error) string {
 // (RE_STATE.md M1–M5) lands. The caller POSTs the returned body to the Akamai endpoint
 // and reads _abck from the set-cookie response.
 func runServe(args []string) error {
+	// --print-config before anything moves, so it also works on a half-set-up folder
+	for _, a := range args {
+		if a == "--print-config" {
+			f := serveEnvFile()
+			if f != "" {
+				_ = config.LoadDotEnv(f)
+			}
+			home, herr := serveHome(f)
+			if herr != nil {
+				home = "ERROR: " + herr.Error()
+			}
+			fmt.Printf("home: %s\n.env: %s\n", home, map[bool]string{true: f, false: "none"}[f != ""])
+			config.Print(os.Stdout)
+			return nil
+		}
+	}
+	home, envFile, err := enterServeHome()
+	if err != nil {
+		return fmt.Errorf("gofast serve: %w", err)
+	}
 	addr := ":8080"
-	if v := os.Getenv("GOFAST_ADDR"); v != "" {
+	if v := config.Get("GOFAST_ADDR"); v != "" {
 		addr = v
 	}
-	source := os.Getenv("GOFAST_SOURCE") // "" = offline generator, "wred" = akamai's own script
+	source := config.Get("GOFAST_SOURCE") // "" = offline generator, "wred" = akamai's own script
 	// Unknown flags are an ERROR, not a shrug. Silently ignoring them meant a stale binary took
 	// `--source wred` without complaint and quietly served the offline generator instead — the run looked
 	// fine and the sensors were the wrong ones.
@@ -284,7 +305,7 @@ func runServe(args []string) error {
 			source = strings.TrimSpace(args[i+1])
 			i++
 		default:
-			return fmt.Errorf("gofast serve: unknown flag %q (want --addr <host:port> [--source wred] [--wred-profile <id>])", args[i])
+			return fmt.Errorf("gofast serve: unknown flag %q (want --addr <host:port> [--source wred] [--wred-profile <id>] [--print-config])", args[i])
 		}
 	}
 	if source != "" && source != "wred" {
@@ -321,15 +342,18 @@ func runServe(args []string) error {
 		fmt.Fprintln(os.Stderr, "gofast serve: SOURCE=wred — sensors are built by akamai's own script in the sandbox")
 	}
 
+	svc, err := openAkm()
+	if err != nil {
+		return fmt.Errorf("gofast serve: akm: %w", err)
+	}
+	if svc != nil {
+		defer svc.Close()
+		if err := svc.CaptureLog(); err != nil {
+			return fmt.Errorf("gofast serve: akm log: %w", err)
+		}
+	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", handleHealth)
-	mux.HandleFunc("/version", handleVersion)
-	mux.HandleFunc("/sensor", handleSensor)
-	mux.HandleFunc("/sensor-sandbox", handleSensorSandbox)
-	mux.HandleFunc("/diff", handleDiff)
-	mux.HandleFunc("/release", handleRelease)
-	mux.HandleFunc("/sbsd", handleSbsd)
-	mux.HandleFunc("/sbsd-experiment", handleSbsdExperiment)
+	registerServeRoutes(mux, svc)
 
 	srv := &http.Server{
 		Addr:        addr,
@@ -343,9 +367,20 @@ func runServe(args []string) error {
 	fmt.Fprintf(os.Stderr, "gofast serve: listening on %s  (POST /sensor, POST /sensor-sandbox, POST /sbsd, POST /sbsd-experiment, POST /diff, GET /healthz, GET /version)\n", addr)
 	b := currentBuild()
 	fmt.Fprintf(os.Stderr, "gofast serve: build %s\n", b.Summary)
+	// how an SBSD build the store does not hold gets learned: a 409 "not learned" means both are off
+	fmt.Fprintf(os.Stderr, "gofast serve: sbsd unknown builds: static learning %s (GOFAST_SBSD_STATIC=%q), bypass autolearn %s\n",
+		map[bool]string{true: "ON", false: "OFF"}[sbsdStaticOn()], config.Get("GOFAST_SBSD_STATIC"),
+		map[bool]string{true: "ON", false: "off"}[config.Get("GOFAST_SBSD_AUTOLEARN") == "1"])
 	if b.Stale {
 		fmt.Fprintf(os.Stderr, "gofast serve: WARNING: this binary is older than %s — rebuild before a measured run\n", b.StaleBy)
 	}
+	if b.JsrunStale {
+		fmt.Fprintf(os.Stderr, "gofast serve: WARNING: %s is not the jsrun\\ this exe was packed with (%s, want %s): extract the whole package, data\\jsrun\\ included\n",
+			jsrunDirServe(), b.Jsrun, b.JsrunWant)
+	}
+	fmt.Fprintf(os.Stderr, "gofast serve: home %s (.env: %s)\n", home, map[bool]string{true: envFile, false: "none"}[envFile != ""])
+	fmt.Fprintf(os.Stderr, "gofast serve: %s\n", config.Summary())
+	akmStartupLog(svc, addr)
 	return srv.ListenAndServe()
 }
 
@@ -404,6 +439,32 @@ type sensorRequest struct {
 	// Experiment selects an A/B arm for a NEW session (sensor/experiment.go): comma-separated toggle names.
 	// Read on the first call only; the arm is carried in context. Empty = $GOFAST_EXP, else the default.
 	Experiment string `json:"experiment,omitempty"`
+	// Trigger says why this sensor is sent: "submit" = a form is being submitted (the post right before the
+	// credentials POST or username-lookup). Chrome flags that sensor 16384 in the 4th prefix field (lock.har row
+	// 51, flow.har row 37); every other accounts post carries 0 (2048 on the page's opening one). Empty = an
+	// ordinary post.
+	Trigger string `json:"trigger,omitempty"`
+}
+
+// sensorTriggerFlags is the 4th prefix field (`3;0;1;<flags>;`) a trigger sets.
+var sensorTriggerFlags = map[string]int{"submit": 16384}
+
+// withTrigger sets the 4th prefix field of a sensor to the request's trigger flag. It lies in the plaintext prefix,
+// before the cipher seed, so the encrypted part is untouched.
+func withTrigger(sd, trigger string) (string, error) {
+	if trigger == "" {
+		return sd, nil
+	}
+	flag, ok := sensorTriggerFlags[trigger]
+	if !ok {
+		return "", fmt.Errorf("trigger %q: want submit", trigger)
+	}
+	f := strings.SplitN(sd, ";", 5)
+	if len(f) < 5 || f[0] != "3" {
+		return "", fmt.Errorf("trigger: not a v3 sensor")
+	}
+	f[3] = strconv.Itoa(flag)
+	return strings.Join(f, ";"), nil
 }
 
 // serveMode picks how a first request resolves the script's constants.
@@ -454,7 +515,7 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 	// no UA at all, so setting it can never contradict an explicit request.
 	ua := req.UserAgent
 	if ua == "" {
-		ua = os.Getenv("GOFAST_CHROME_UA")
+		ua = config.Get("GOFAST_CHROME_UA")
 	}
 	// REQUIRED, not optional. With no UA, normalizeUAVersion is a no-op and the grid ships the login
 	// canonical's baked Chrome build — and a build that disagrees with the caller's real client hints is
@@ -475,10 +536,10 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 	// announces another. Refuse: that mismatch is silent, and it burns the session, proxy and account.
 	if !sensor.KnownChromeUACH(ua) {
 		httpError(w, http.StatusBadRequest, fmt.Sprintf(
-			"no UA-CH profile for this browser (%q): the sensor would ship another Chrome's GREASE brand "+
-				"and a build that never existed for this major, which akamai cross-checks against the "+
-				"Sec-CH-UA you send. Add the major to sensor.chromeUACH (build + GREASE brand name, "+
-				"version and list position, all readable from one real browser's Sec-CH-UA header).", ua))
+			"no UA-CH profile for this browser (%q): this Chrome major has no stable release in Google's "+
+				"version history yet (or the lookup is off / offline: GOFAST_CHROME_LOOKUP), so the sensor would "+
+				"ship a build that never existed, which akamai cross-checks against the Sec-CH-UA you send. "+
+				"Use a released Chrome, or add the major to sensor.chromeUACH from one real browser.", ua))
 		return
 	}
 
@@ -494,7 +555,7 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 		Devl:           req.Devl,
 		Experiment:     req.Experiment,
 	}
-	if _, unknown := sensor.NormalizeExperiment(req.Experiment + "," + os.Getenv("GOFAST_EXP")); len(unknown) > 0 {
+	if _, unknown := sensor.NormalizeExperiment(req.Experiment + "," + config.Get("GOFAST_EXP")); len(unknown) > 0 {
 		httpError(w, http.StatusBadRequest, fmt.Sprintf("unknown experiment toggle(s) %v (see sensor/experiment.go)", unknown))
 		return
 	}
@@ -507,11 +568,11 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 		// /sensor gets a first post claiming a session tens of milliseconds old that akamai receives
 		// seconds after it served the script (measured 2026-09-29: claimed 13ms, arrived 8.55s after the
 		// script fetch, where a real Chrome and hyper both post within 0.3-1.4s). Silent before now.
-		if os.Getenv("GOFAST_NOW_MS") == "" {
+		if config.Get("GOFAST_NOW_MS") == "" {
 			fmt.Fprintln(os.Stderr, "gofast serve: note: no anchorMs — the session age starts now, not at your script fetch. "+
 				"Send anchorMs (ms-epoch of the script GET) and post the sensor to akamai right after this reply.")
 		}
-		if v := os.Getenv("GOFAST_NOW_MS"); v != "" {
+		if v := config.Get("GOFAST_NOW_MS"); v != "" {
 			if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
 				in.AnchorMs = n
 			}
@@ -530,7 +591,7 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 	// look at — and akamai re-randomises the bytes per fetch, so once the caller moves on that exact body
 	// is gone. This exists for the question "they changed the script again, what is different now?", which
 	// cannot be answered from a version that already scrolled past.
-	if dir := os.Getenv("GOFAST_SAVE_SCRIPTS"); dir != "" && req.Script != "" && req.Context == "" {
+	if dir := config.Get("GOFAST_SAVE_SCRIPTS"); dir != "" && req.Script != "" && req.Context == "" {
 		if err := os.MkdirAll(dir, 0755); err == nil {
 			name := filepath.Join(dir, "delivery_"+sensor.ScriptFingerprint(req.Script)+".js")
 			if _, err := os.Stat(name); os.IsNotExist(err) {
@@ -622,13 +683,13 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 			// read for ver (sensor/localver.go). Rather than 422 a delivery that is otherwise fully solved,
 			// run the script once under node — no browser, ~2.7s, once per version because the result is
 			// cached below. GOFAST_AKRUN=0 turns it off and restores the pure-Go refusal.
-			if st.Confidence.Din && st.Confidence.Dvc && !st.Confidence.Ver {
+			if st.Confidence.Din && st.Confidence.Dvc && (!st.Confidence.Ver || !st.Confidence.Key) {
 				if merged, ran, lerr := sensor.CompleteVerLocally(req.Script, st, ua, req.Bmsz); lerr != nil {
 					st.Notes = append(st.Notes, "node: "+lerr.Error())
 					fmt.Fprintf(os.Stderr, "gofast serve: node could not supply section0: %v\n", lerr)
 				} else if ran {
 					st, sec0, sdSrc = merged, merged.Data.Ver, "static+node"
-					fmt.Fprintf(os.Stderr, "gofast serve: section0 from a local node run (no browser): %s\n", sec0)
+					fmt.Fprintf(os.Stderr, "gofast serve: section0/key from a local node run (no browser): %s key=%d\n", sec0, st.Data.Key)
 				}
 			}
 			// /sensor stops here: it reads what the script states and, for the class above, asks node for
@@ -700,7 +761,7 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 		// cannot invert it -> the sensor is structurally invalid (hard _abck ~-1~). So FAIL LOUDLY rather than
 		// silently falling back to the cipher seed (which ships a guaranteed-broken sensor). Save the offending
 		// script for offline debugging of the extractor. GOFAST_TSEED still force-overrides for tests.
-		if sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) && os.Getenv("GOFAST_TSEED") == "" {
+		if sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) && config.Get("GOFAST_TSEED") == "" {
 			// Seed priority (most reliable first): explicit request seed -> section0 cache (disk then embedded,
 			// populated by poolbuild from REAL cleared captures) -> brute from a caller-supplied reference sensor
 			// (hyper's / real browser, same delivery) -> refuse. akrun used to be the last resort, but its Node env
@@ -851,7 +912,7 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 	// an omitted sendTimeMs is sampled close to dispatch; disconnected callers stop waiting.
 	if sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) {
 		base := 0
-		if v := os.Getenv("GOFAST_PACE_MS"); v != "" {
+		if v := config.Get("GOFAST_PACE_MS"); v != "" {
 			if n, e := strconv.Atoi(v); e == nil {
 				base = n
 			}
@@ -909,7 +970,7 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 		// GOFAST_RETARGET=1 re-enables it for experiments only.
 		respUA := ua
 		want := sensor.UAPlatformHint(ua)
-		if os.Getenv("GOFAST_RETARGET") == "1" && ua != "" && build.TransposeSeed > 0 && want != "unknown" {
+		if config.Get("GOFAST_RETARGET") == "1" && ua != "" && build.TransposeSeed > 0 && want != "unknown" {
 			out, rerr := sensor.RetargetPayloadToPlatform(build.SensorData, build.TransposeSeed, want, ua, req.AcceptLanguage)
 			if rerr != nil {
 				// Not fatal, but the caller must know which identity to post behind, so fall back to
@@ -935,6 +996,9 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 			}
 			respUA = build.UserAgent
 		}
+		if sd, terr := withTrigger(build.SensorData, req.Trigger); terr == nil {
+			build.SensorData = sd
+		}
 		dumpExchange(&req, build.SensorData, key, build.PostIndex, nil)
 		resp := map[string]string{
 			"sensorData":      build.SensorData,
@@ -945,6 +1009,7 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 			"secChUaPlatform": `"` + sensor.UAPlatformHint(respUA) + `"`,
 		}
 		w.Header().Set("content-type", "application/json; charset=utf-8")
+		w.Header().Set("X-Gofast-Via", "wred sandbox")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(resp)
 		return
@@ -957,7 +1022,12 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 		httpError(w, http.StatusUnprocessableEntity, "generate: "+err.Error())
 		return
 	}
+	if sd, err = withTrigger(sd, req.Trigger); err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	logPost(&req, ctxOut, resolvedVia, reqStart)
+	w.Header().Set("X-Gofast-Via", resolvedVia) // the akm layer records it (and strips it); plain callers ignore it
 
 	// Client-hint headers the caller MUST send on the sensor POST so the request's Sec-CH-UA agrees with the
 	// sensor's userAgentData brands (akamai cross-checks them). Derived from the sensor we just built. Empty for
@@ -1057,6 +1127,10 @@ func withLogging(next http.Handler) http.Handler {
 				}
 				fmt.Fprintf(os.Stderr, "gofast serve: panic %v\n", rec)
 			}
+			// the frontend's files and its polling of /admin/api would bury the API calls in the log
+			if r.Method == http.MethodGet && sw.status < 400 && r.URL.Path != "/healthz" && r.URL.Path != "/version" {
+				return
+			}
 			fmt.Fprintf(os.Stderr, "gofast serve: %s %s -> %d (%v)\n",
 				r.Method, r.URL.Path, sw.status, time.Since(start).Round(time.Millisecond))
 		}()
@@ -1079,4 +1153,11 @@ func (s *statusWriter) WriteHeader(code int) {
 func (s *statusWriter) Write(b []byte) (int, error) {
 	s.wrote = true
 	return s.ResponseWriter.Write(b)
+}
+
+// Flush lets the akm live stream (server-sent events) through the logging wrapper.
+func (s *statusWriter) Flush() {
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }

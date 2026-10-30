@@ -13,10 +13,12 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"gofast/sbsd"
+	"gofast/akamai/config"
 )
 
 // sbsdExperimentRequest asks for the body of one rung of the strictness ladder for a LIVE page load. It is the
@@ -36,7 +38,11 @@ type sbsdExperimentRequest struct {
 	SbsdO     string `json:"sbsd_o"` // the bm_so cookie value: the checksum pair is keyed on it (sbsd_cfi.go)
 	Cfi       *bool  `json:"cfi"`    // recompute the checksum pair (default on for fresh/device; false = the A/B control)
 	Level     *int   `json:"level"`
-	Learn     []struct {
+	// Template "static": take the build's template from the static store (sbsd_builds_static.json), learning it from
+	// the script if needed with the build's own real template excluded as a donor — the S5 A/B against the stored
+	// (bypass-learned) template of the same build. "" / "stored": the store as always.
+	Template string `json:"template"`
+	Learn    []struct {
 		ScriptURL string `json:"script_url"`
 		Body      string `json:"body"`
 	} `json:"learn"`
@@ -65,7 +71,7 @@ var sbsdAutolearn = struct {
 }{samples: map[string][]sbsd.Sample{}}
 
 func sbsdBypassURL() string {
-	if u := os.Getenv("GOFAST_BYPASS_URL"); u != "" {
+	if u := config.Get("GOFAST_BYPASS_URL"); u != "" {
 		return u
 	}
 	return "https://api.bypass.fast/v1/solve/akamai"
@@ -196,10 +202,39 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 		return sbsdReply{}, http.StatusInternalServerError, fmt.Errorf("store: %w", err)
 	}
 	id := sbsd.BuildID(string(script))
-	b, known := st.Get(id)
-	if !known {
-		_ = st.Reload() // learned by the CLI after this server started?
+	var b sbsd.Build
+	var known bool
+	autolearn := config.Get("GOFAST_SBSD_AUTOLEARN") == "1"
+	// the A/B's "stored" arm asks for a template from a real body. Since static learning is the default, the store
+	// holds the static one for a new build, so "stored" alone got the static template (10-27: both arms static).
+	// With autolearn on, a statically learned build is learned again from bypass.fast for this arm.
+	realBody := req.Template == "stored" && autolearn
+	switch req.Template {
+	case "", "stored":
 		b, known = st.Get(id)
+		if !known {
+			_ = st.Reload() // learned by the CLI after this server started?
+			b, known = st.Get(id)
+		}
+		if known && !sbsdStaticCurrent(b) {
+			known = false // an older builder's static template: learned again below
+		}
+		if req.Template == "stored" && known && strings.HasPrefix(b.From, "static") {
+			if !realBody { // say so, rather than run the A/B arm on the static template (10-27, twice)
+				return sbsdReply{}, http.StatusUnprocessableEntity, fmt.Errorf("template \"stored\": build %s has only its static template here, and a real one needs GOFAST_SBSD_AUTOLEARN=1 on this server", id)
+			}
+			known = false
+		}
+	case "static":
+		if st, err = openSbsdStaticStore(); err != nil {
+			return sbsdReply{}, http.StatusInternalServerError, fmt.Errorf("static store: %w", err)
+		}
+		if b, err = sbsdStaticLearnLocked(st, id, script, req.ScriptURL); err != nil {
+			return sbsdReply{}, http.StatusUnprocessableEntity, fmt.Errorf("build %s cannot be learned statically: %w", id, err)
+		}
+		known = true
+	default:
+		return sbsdReply{}, http.StatusBadRequest, fmt.Errorf("template %q: want static or stored", req.Template)
 	}
 	if len(req.Learn) > 0 {
 		samples := make([]sbsd.Sample, len(req.Learn))
@@ -214,12 +249,32 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 			return sbsdReply{}, http.StatusInternalServerError, fmt.Errorf("store: %w", err)
 		}
 		b, known = learned, true
+		go sbsdStaticCacheDonor(script, id) // a real template: a donor for the static learning of later builds
 	}
 	postURL, err := sbsd.PostURL(req.ScriptURL)
 	if err != nil {
 		return sbsdReply{}, http.StatusBadRequest, err
 	}
-	autolearn := os.Getenv("GOFAST_SBSD_AUTOLEARN") == "1"
+	if !known && sbsdStaticOn() && !realBody {
+		// Plan v5 S4: from the script alone (or the static store, when an A/B round already learned it); bypass
+		// only as a fallback when autolearn is also on
+		if sst, oerr := openSbsdStaticStore(); oerr == nil {
+			if sb, ok := sst.Get(id); ok && sbsdStaticCurrent(sb) {
+				_ = st.Put(sb)
+				b, known = sb, true
+			}
+		}
+	}
+	if !known && sbsdStaticOn() && !realBody {
+		sbsdReferenceInBackground(st, id, script, req.ScriptURL) // GOFAST_SBSD_REFERENCE: real values from the next request on
+		if sb, serr := sbsdStaticLearnLocked(st, id, script, req.ScriptURL); serr == nil {
+			b, known = sb, true
+		} else if !autolearn {
+			return sbsdReply{}, http.StatusUnprocessableEntity, fmt.Errorf("build %s cannot be learned statically: %w", id, serr)
+		} else {
+			fmt.Fprintf(os.Stderr, "gofast serve: sbsd build %s: static learning failed (%v) — falling back to bypass.fast\n", id, serr)
+		}
+	}
 	if !known && autolearn {
 		resp, learned, err := sbsdAutolearnStep(st, id, string(script), req.ScriptURL, postURL, raw, gz, apiKey)
 		if err != nil {
@@ -245,6 +300,17 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 		}
 	}
 	lab := sbsdIsLabLevel(level)
+	if _, ok := b.Bases[sbsd.HostOf(req.ScriptURL)]; !ok && !lab && strings.HasPrefix(b.From, "static") {
+		// a statically learned build on a page its donor had no template for when it was learned
+		nb, herr := sbsdStaticAddHost(b, req.ScriptURL)
+		if herr != nil {
+			return sbsdReply{}, http.StatusUnprocessableEntity, fmt.Errorf("static template for %s: %w", sbsd.HostOf(req.ScriptURL), herr)
+		}
+		if perr := st.Put(nb); perr != nil {
+			return sbsdReply{}, http.StatusInternalServerError, fmt.Errorf("store: %w", perr)
+		}
+		b = nb
+	}
 	if _, ok := b.Bases[sbsd.HostOf(req.ScriptURL)]; !ok && !lab && autolearn {
 		// a build learned on another page: get a real body of THIS page for its template (one provider call per build and page)
 		nb, herr := sbsdAddHostTemplate(st, b, req.ScriptURL, raw, gz, apiKey)
@@ -265,7 +331,7 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 		// this page load's own provider body, fetched before the pacing so the retime below happens last
 		key := apiKey
 		if key == "" {
-			key = os.Getenv("BYPASS_API_KEY")
+			key = config.Get("BYPASS_API_KEY")
 		}
 		if key == "" {
 			return sbsdReply{}, http.StatusBadRequest, fmt.Errorf("level 6 (live_retimed) needs the caller's x-api-key or $BYPASS_API_KEY")
@@ -283,7 +349,7 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 		// GOFAST_SBSD_LIVE_SHIFT_MS=<n>: move the live body's times by exactly n ms instead of placing them at now
 		// (0 = the live body re-encoded unchanged, the control; negative = older). Maps the edge's time rule.
 		var shift *int64
-		if v := os.Getenv("GOFAST_SBSD_LIVE_SHIFT_MS"); v != "" {
+		if v := config.Get("GOFAST_SBSD_LIVE_SHIFT_MS"); v != "" {
 			if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
 				shift = &n
 			}
@@ -315,11 +381,11 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 		return sbsdReply{}, http.StatusUnprocessableEntity, err
 	}
 	cfiNote := "cfi off"
-	if os.Getenv("GOFAST_SBSD_CFI_CHECK") == "1" {
+	if config.Get("GOFAST_SBSD_CFI_CHECK") == "1" {
 		// research: one provider body per request for this same input, checked against the oracle (sbsdCfiCheckProvider)
 		key := apiKey
 		if key == "" {
-			key = os.Getenv("BYPASS_API_KEY")
+			key = config.Get("BYPASS_API_KEY")
 		}
 		if key != "" {
 			go func(b sbsd.Build) {
@@ -335,16 +401,20 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 		fixed, info, cerr := sbsdFixChecksums(script, req.ScriptURL, req.URL, req.UA, req.SbsdO, body, b.Constants.TransposeSeed)
 		if cerr != nil {
 			// no silent fallback: a body with the template's checksums is the known-refused case
-			return sbsdReply{}, http.StatusUnprocessableEntity, fmt.Errorf("checksums: %w", cerr)
+			return sbsdReply{}, http.StatusUnprocessableEntity, fmt.Errorf("build %s checksums: %w", id, cerr)
 		}
 		body = fixed
 		cfiNote = fmt.Sprintf("cfi %s=%s %s=%s", info.Chain1Key, info.Chain1, info.Chain2Key, info.Chain2)
 	}
-	fmt.Fprintf(os.Stderr, "gofast serve: sbsd build %s level %d (%s, %s) -> %d-char body for %s\n", id, level, sbsd.Level(level), cfiNote, len(body), postURL)
+	tmplNote := "template stored"
+	if strings.HasPrefix(b.From, "static") {
+		tmplNote = "template " + b.From
+	}
+	fmt.Fprintf(os.Stderr, "gofast serve: sbsd build %s level %d (%s, %s, %s) -> %d-char body for %s\n", id, level, sbsd.Level(level), cfiNote, tmplNote, len(body), postURL)
 	return sbsdReply{sbsdExperimentResponse: sbsdExperimentResponse{
 		Body: body, PostURL: postURL, Level: level, LevelName: sbsd.Level(level).String(), Build: id,
 		TransposeSeed: b.Constants.TransposeSeed, Ver: b.Constants.Ver,
-	}}, http.StatusOK, nil
+	}, via: tmplNote + ", " + map[bool]string{true: "cfi on", false: "cfi off"}[cfiNote != "cfi off"]}, http.StatusOK, nil
 }
 
 // sbsdResponse is /sbsd's answer: bypass.fast's shape ({body, script_id, session, success, cost}), so a client that
@@ -408,6 +478,9 @@ func handleSbsd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("content-type", "application/json; charset=utf-8")
+	if reply.via != "" {
+		w.Header().Set("X-Gofast-Via", reply.via) // the akm layer records it (and strips it); plain callers ignore it
+	}
 	_ = json.NewEncoder(w).Encode(sbsdResponse{
 		Body: reply.Body, ScriptID: reply.Build, Success: true,
 		PostURL: reply.PostURL, Level: reply.LevelName, Passthrough: reply.Passthrough,
@@ -417,6 +490,7 @@ func handleSbsd(w http.ResponseWriter, r *http.Request) {
 type sbsdReply struct {
 	sbsdExperimentResponse
 	build sbsd.Build
+	via   string // how the body was made (template source, checksums), for the akm history
 }
 
 func writeSbsdResponse(w http.ResponseWriter, r sbsdReply) {
@@ -430,7 +504,7 @@ func writeSbsdResponse(w http.ResponseWriter, r sbsdReply) {
 func sbsdAutolearnStep(st *sbsd.Store, id, script, scriptURL, postURL string, raw []byte, gz bool, headerKey string) (sbsdReply, bool, error) {
 	key := headerKey
 	if key == "" {
-		key = os.Getenv("BYPASS_API_KEY")
+		key = config.Get("BYPASS_API_KEY")
 	}
 	if key == "" {
 		return sbsdReply{}, false, fmt.Errorf("no x-api-key on the request and no $BYPASS_API_KEY")
@@ -441,8 +515,9 @@ func sbsdAutolearnStep(st *sbsd.Store, id, script, scriptURL, postURL string, ra
 	}
 	sbsdAutolearn.mu.Lock()
 	defer sbsdAutolearn.mu.Unlock()
-	// another request may have learned it while this one waited for the provider
-	if b, ok := st.Get(id); ok {
+	// another request may have learned it while this one waited for the provider (a static template does not
+	// count: the "stored" arm is replacing it)
+	if b, ok := st.Get(id); ok && !strings.HasPrefix(b.From, "static") {
 		return sbsdReply{build: b}, true, nil
 	}
 	sbsdAutolearn.samples[id] = append(sbsdAutolearn.samples[id], sbsd.Sample{ScriptURL: scriptURL, Body: real})
@@ -461,6 +536,7 @@ func sbsdAutolearnStep(st *sbsd.Store, id, script, scriptURL, postURL string, ra
 		delete(sbsdAutolearn.samples, id)
 	}
 	go sbsdCfiCheckProvider(raw, learned, real) // off the request path: the oracle takes ~0.5 s
+	go sbsdStaticCacheDonor([]byte(script), id) // its real template becomes a donor for static learning (S4)
 	fmt.Fprintf(os.Stderr, "gofast serve: sbsd autolearn build %s LEARNED from %d body(ies): transposeSeed=%d ver=%s settled=%v\n",
 		id, len(have), learned.Constants.TransposeSeed, learned.Constants.Ver, learned.Settled())
 	return sbsdReply{build: learned}, true, nil
@@ -471,7 +547,7 @@ func sbsdAutolearnStep(st *sbsd.Store, id, script, scriptURL, postURL string, ra
 func sbsdSettle(st *sbsd.Store, id, script, scriptURL string, raw []byte, gz bool, headerKey string) (sbsd.Build, error) {
 	key := headerKey
 	if key == "" {
-		key = os.Getenv("BYPASS_API_KEY")
+		key = config.Get("BYPASS_API_KEY")
 	}
 	if key == "" {
 		return sbsd.Build{}, fmt.Errorf("no x-api-key on the request and no $BYPASS_API_KEY to settle the seed with")
@@ -511,7 +587,7 @@ func sbsdSettle(st *sbsd.Store, id, script, scriptURL string, raw []byte, gz boo
 // GOFAST_SBSD_DELAY_MS="min-max" (default "500-900"); "0" turns it off. Time already spent (autolearn) counts.
 func sbsdPace(started time.Time) {
 	lo, hi := 500, 900
-	if v := os.Getenv("GOFAST_SBSD_DELAY_MS"); v != "" {
+	if v := config.Get("GOFAST_SBSD_DELAY_MS"); v != "" {
 		if v == "0" {
 			return
 		}
@@ -567,7 +643,7 @@ var sbsdVariantCounter struct {
 func sbsdVariantBody(level int, b sbsd.Build, scriptURL, postURL, pageURL string, raw []byte, gz bool, headerKey string, started time.Time, nowMs int64, st *sbsd.Store) (sbsdReply, error) {
 	key := headerKey
 	if key == "" {
-		key = os.Getenv("BYPASS_API_KEY")
+		key = config.Get("BYPASS_API_KEY")
 	}
 	if key == "" {
 		return sbsdReply{}, fmt.Errorf("variants need the caller's x-api-key (or $BYPASS_API_KEY) to get a live body")
@@ -698,7 +774,7 @@ func sbsdVariantBody(level int, b sbsd.Build, scriptURL, postURL, pageURL string
 func sbsdAddHostTemplate(st *sbsd.Store, b sbsd.Build, scriptURL string, raw []byte, gz bool, headerKey string) (sbsd.Build, error) {
 	key := headerKey
 	if key == "" {
-		key = os.Getenv("BYPASS_API_KEY")
+		key = config.Get("BYPASS_API_KEY")
 	}
 	if key == "" {
 		return b, fmt.Errorf("no x-api-key on the request and no $BYPASS_API_KEY")

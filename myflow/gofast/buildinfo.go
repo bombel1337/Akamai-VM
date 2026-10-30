@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,40 @@ import (
 // buildCommit can be set with -ldflags "-X main.buildCommit=..." when building outside a git checkout.
 var buildCommit string
 
+// jsrunWant is jsrunHash of the jsrun/ packed with this exe (deploy-akm.ps1 sets it with -ldflags). An install that
+// got the new exe but kept the old jsrun\ (10-27: the fixes of the day were in jsrun\, the server still answered the
+// old errors) is then named on the startup line and in /version.
+var jsrunWant string
+
+// jsrunHash fingerprints the tools in a jsrun folder: its top-level .js / .py / .json files that do not start with
+// "_", by name and content. deploy-akm.ps1 computes the same: sha256 of "<name>\n<sha256 hex of the file>\n" per
+// file in ordinal name order, first 12 hex.
+func jsrunHash(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var names []string
+	for _, e := range entries {
+		n := e.Name()
+		ext := strings.ToLower(filepath.Ext(n))
+		if !e.IsDir() && !strings.HasPrefix(n, "_") && (ext == ".js" || ext == ".py" || ext == ".json") {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	h := sha256.New()
+	for _, n := range names {
+		raw, err := os.ReadFile(filepath.Join(dir, n))
+		if err != nil {
+			return ""
+		}
+		fh := sha256.Sum256(raw)
+		fmt.Fprintf(h, "%s\n%s\n", n, hex.EncodeToString(fh[:]))
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}
+
 type buildStamp struct {
 	Commit  string `json:"commit"`            // VCS revision, short
 	Dirty   bool   `json:"dirty"`             // built from a tree with uncommitted changes
@@ -38,6 +73,9 @@ type buildStamp struct {
 	StaleBy string `json:"staleBy,omitempty"` // the newest such file
 	Started string `json:"started"`           // when this process started
 	GoVer   string `json:"go"`                // toolchain
+	Jsrun   string `json:"jsrun,omitempty"`   // jsrunHash of the jsrun/ this process runs
+	JsrunWant string `json:"jsrunWant,omitempty"` // and of the one packed with the exe (deploys only)
+	JsrunStale bool `json:"jsrunStale"`       // they differ: the install's jsrun\ is not the exe's
 	Summary string `json:"build"`             // one-line form of all of the above
 	goRun   bool   // running under `go run` (temp exe): staleness is meaningless
 }
@@ -98,11 +136,17 @@ func computeBuildStamp() buildStamp {
 		}
 	}
 
+	s.Jsrun, s.JsrunWant = jsrunHash(jsrunDirServe()), jsrunWant
+	s.JsrunStale = jsrunWant != "" && s.Jsrun != jsrunWant
+
 	dirty := ""
 	if s.Dirty {
 		dirty = "+dirty"
 	}
-	s.Summary = fmt.Sprintf("%s%s exe=%s built=%s", s.Commit, dirty, s.ExeSha, s.ExeTime)
+	s.Summary = fmt.Sprintf("%s%s exe=%s built=%s jsrun=%s", s.Commit, dirty, s.ExeSha, s.ExeTime, s.Jsrun)
+	if s.JsrunStale {
+		s.Summary += " JSRUN-STALE(want " + jsrunWant + ")"
+	}
 	if s.goRun {
 		s.Summary += " (go run)"
 	}

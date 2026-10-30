@@ -1,5 +1,8 @@
 # Handoff: make gofast's Akamai sensor clear `_abck ~0~`
 
+> **Historical (2026-09-11).** Done: the sensor clears `_abck ~0~` at parity with bypass. Current state:
+> [PROJECT.md](../../PROJECT.md), [PLAN.md](PLAN.md).
+
 ## Scope
 Authorized research on the repo owner's own Akamai-protected site (zalando.pl / accounts.zalando.com),
 per WORKFLOW.md. Repo: `C:\Users\przyg\Desktop\GitHub\Akamai-VM`. Go module: `myflow/gofast`. Windows,

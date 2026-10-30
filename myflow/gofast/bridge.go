@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gofast/sensor"
+	"gofast/akamai/config"
 )
 
 // bridge.go is the WORKING api (path "B"): instead of gofast synthesising a sensor, it warms a real
@@ -52,7 +53,7 @@ func runBridge(args []string) error {
 			i++
 		}
 	}
-	if v := os.Getenv("GOFAST_BRIDGE_ADDR"); v != "" {
+	if v := config.Get("GOFAST_BRIDGE_ADDR"); v != "" {
 		addr = v
 	}
 

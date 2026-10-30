@@ -444,7 +444,7 @@ func TestExperimentGridClone(t *testing.T) {
 					t.Errorf("anchor %d post %d: row %q outside %sx%s", a, post, row, flatStr(f, "din.wiw"), flatStr(f, "din.wih"))
 				}
 			}
-			if err := checkCharsumSample(flatStr(f, "ajr"), grid); err != nil {
+			if err := charsumOnly(flatStr(f, "ajr"), grid); err != nil {
 				t.Errorf("anchor %d post %d: %v", a, post, err)
 			}
 		}
@@ -470,7 +470,7 @@ func TestExperimentGridClone(t *testing.T) {
 		if flatStr(f, "ver") != section0 || flatStr(f, "mst.sts") != strconv.FormatInt(anchor, 10) || flatStr(f, "din.hz1") != "440821" {
 			t.Errorf("post %d: ver %s sts %s hz1 %s", post, flatStr(f, "ver"), flatStr(f, "mst.sts"), flatStr(f, "din.hz1"))
 		}
-		if err := checkCharsumSample(flatStr(f, "ajr"), grid); err != nil {
+		if err := charsumOnly(flatStr(f, "ajr"), grid); err != nil {
 			t.Errorf("post %d: %v", post, err)
 		}
 		ajt := strings.Split(flatStr(f, "ajt"), ",")
@@ -606,10 +606,29 @@ func TestClonePin(t *testing.T) {
 	if len(drawn) < 2 {
 		t.Error("six anchors drew the same pool session")
 	}
-	// a post past the recorded session's last one falls back to the generator and is counted
-	pinned := session("clone_pin_1", 1791613244000, len(gridPool[1].Posts)+1)
-	if pinned.Fallback != 1 {
-		t.Errorf("fallback = %d, want 1 after %d posts", pinned.Fallback, len(gridPool[1].Posts)+1)
+	// a post past the recorded session's last one continues the recording (10-28: the generator there was another
+	// machine mid-session), so nothing falls back
+	pinned := session("clone_pin_1", 1791613244000, len(gridPool[1].Posts)+2)
+	if pinned.Fallback != 0 || pinned.Clone != 2 {
+		t.Errorf("clone=%d fallback=%d after %d posts, want pool #1 and none", pinned.Clone-1, pinned.Fallback, len(gridPool[1].Posts)+2)
+	}
+}
+
+// A post past the recording keeps the machine and the session constants and only moves time and counters, like
+// Chrome's quiet posts (lock.har posts 4-5).
+func TestCloneContinuationIsQuiet(t *testing.T) {
+	g := `{"kev":"1,1,10,65,-2,0;","oev":"0,1,,,,,682,864;","if":"864,username,33;","mst":[{"kevl":7282},{"delt":1088},{"kc":4},{"mc":101},{"pc":2},{"ssts":1088},{"tst":76960}],"ajt":"10,3","dme":"0,132,-1;"}`
+	c := quietContinuation(g, 4, 1, rand.New(rand.NewSource(1)))
+	for k, want := range map[string]string{"kev": `""`, "oev": `""`, "if": `""`, "kevl": "1", "kc": "0", "mc": "101", "pc": "3", "tst": "76960", "ajt": `"1,4"`, "dme": `"0,132,-1;"`} {
+		if got, _ := GetGridField(c, k); got != want {
+			t.Errorf("%s = %s, want %s", k, got, want)
+		}
+	}
+	if d := gridInt(c, "delt"); d <= 1088 || d > 1088+70 || gridInt(c, "ssts") != d {
+		t.Errorf("age %d / %d after one quiet post from 1088", d, gridInt(c, "ssts"))
+	}
+	if m := quietMeta("6,28,0,0,3,88"); m != "4,28,0,0,1,88" {
+		t.Errorf("meta %s", m)
 	}
 }
 

@@ -109,15 +109,35 @@ func TestLocalVerLeavesAConfidentExtractionAlone(t *testing.T) {
 
 	st := staticGot(2685257)
 	st.Data.Ver, st.Confidence.Ver = "HudW0wDXXZ6+Pns0/iIZbbvMCcKKzJcV6T5PYOc2D+U=", true
+	st.Data.Key, st.Confidence.Key = 2685257, true
 	got, ran, err := CompleteVerLocally("the script", st, "", "")
 	if ran || err != nil {
-		t.Errorf("ran=%v err=%v on an extraction that already has ver", ran, err)
+		t.Errorf("ran=%v err=%v on an extraction that already has ver and key", ran, err)
 	}
 	if got.Data.Ver != st.Data.Ver {
 		t.Errorf("ver changed to %q", got.Data.Ver)
 	}
 	if *calls != 0 {
-		t.Errorf("node ran %d times with ver already known, want 0", *calls)
+		t.Errorf("node ran %d times with ver and key already known, want 0", *calls)
+	}
+}
+
+// TestLocalVerFillsAMissingKey: static read ver, din and dvc but no seed in the band (10-27, u1sJqjCE…); the key
+// comes from akamai's own shuffle under node, provided node's ver is static's.
+func TestLocalVerFillsAMissingKey(t *testing.T) {
+	const ver = "u1sJqjCEKN9kWmJ5yxmqRBr6beSsCjzdpHeNCQy0YyA="
+	fakeAkrun(t, ver, 8378705, nil)
+	st := staticGot(0)
+	st.Data.Ver, st.Confidence.Ver = ver, true
+	got, ran, err := CompleteVerLocally("the script", st, "", "")
+	if !ran || err != nil || got.Data.Key != 8378705 || got.Data.Ver != ver {
+		t.Fatalf("ran=%v err=%v key=%d ver=%q", ran, err, got.Data.Key, got.Data.Ver)
+	}
+
+	ForgetLocalVerMemory()
+	fakeAkrun(t, "AnotherVerAnotherVerAnotherVerAnotherVer1234=", 8378705, nil)
+	if _, ran, err := CompleteVerLocally("the script", st, "", ""); ran || err == nil {
+		t.Fatalf("a node run of another section0 was taken: ran=%v err=%v", ran, err)
 	}
 }
 

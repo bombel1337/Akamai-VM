@@ -2,9 +2,28 @@ package sensor
 
 import (
 	"math/rand"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// TestChromeLookupLive asks Google's release history for real (network): GOFAST_LIVE=1 go test -run Live ./sensor
+func TestChromeLookupLive(t *testing.T) {
+	if os.Getenv("GOFAST_LIVE") != "1" {
+		t.Skip("set GOFAST_LIVE=1 to call versionhistory.googleapis.com")
+	}
+	for _, p := range []string{"win", "mac"} {
+		b, err := lookupChromeBuild("155", p)
+		t.Logf("155 on %s: %q %v", p, b, err)
+		if err != nil || !strings.HasPrefix(b, "8059.") {
+			t.Errorf("155 on %s: %q %v, want an 8059.x build", p, b, err)
+		}
+	}
+	if b, _ := lookupChromeBuild("199", "win"); b != "" {
+		t.Errorf("199 has no release, got %q", b)
+	}
+}
 
 // The sensor's navigator.userAgentData and the request's Sec-CH-UA are the same data from the same
 // browser. A real Chrome cannot have them disagree, and akamai cross-checks them (RE_STATE cont.35 —
@@ -118,6 +137,8 @@ func TestBrandsMatchClearedFixtureForChrome151(t *testing.T) {
 // TestKnownChromeUACH gates the request path: a major with no profile cannot be served safely, because
 // the grid would keep the template's GREASE brand and a build that never shipped for it.
 func TestKnownChromeUACH(t *testing.T) {
+	t.Setenv("GOFAST_CHROME_LOOKUP", "0") // no network: an unlisted major stays unknown
+	t.Setenv("GOFAST_CHROME_BUILDS", filepath.Join(t.TempDir(), "chrome_builds.json"))
 	for _, ua := range []string{
 		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
 		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",

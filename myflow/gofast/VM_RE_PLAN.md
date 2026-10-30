@@ -1,5 +1,8 @@
 # Finish the offline `/sensor` API — reverse `dvc` + `ajr`
 
+> **Historical (2026-08-20).** Done: `dvc` is static and the `ajr` head format is read statically (or off one node
+> run). Script versions still unread are tracked as Plan v6 N2 in [PLAN.md](PLAN.md).
+
 **Goal:** `POST /sensor` (gofast serve) returns a `sensor_data` string that, when the caller posts it,
 clears `_abck ~0~`. Pure offline — NO sandbox/wred at request time. gofast computes every field.
 

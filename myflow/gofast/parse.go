@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"gofast/sensor"
+	"gofast/akamai/config"
 )
 
 // runParse fetches a delivery's ScriptData (din order, dvc permutation, transpose key, section0)
@@ -89,7 +90,7 @@ func runParse(args []string) error {
 		}
 	}
 
-	sd, err := sensor.ParseScript(script, os.Getenv("ROOLINK_API_KEY"))
+	sd, err := sensor.ParseScript(script, config.Get("ROOLINK_API_KEY"))
 	if err != nil {
 		return err
 	}

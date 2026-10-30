@@ -12365,3 +12365,183 @@ unmappable build (PLAN.md "Plan v5"). Probe: decompiled SBSD programs state the 
 But the 16 programs are not literal in the source (0/16 in a7c7; decoded at runtime), `pipeline.ExtractStringTables`
 finds the SBSD tables (13 in a7c7, 15 in 3ee9) and `CrackTable` cracks none, and the opcode bytes differ per build
 (`0x53…0xfd` vs `0x56…0x42` for the same plugins program). Next: S1, the SBSD string decoder.
+
+### 2026-10-18 — S1 (SBSD string decoder): how a program string is produced (a7c7, read from the source)
+
+- The whole script is one function `HDXqbXsThn(){…}` (named per build), called at once. `wH()` keeps a handle to it:
+  `qF()[Bc(KP)] = HDXqbXsThn`. Helpers slice its OWN source text (`GcF`/`gHF` = `hqF(fn+'', QJH(), …)`), and
+  `gFF = ClF(x1H(), 181243)` hashes `x1H() = QFF() + gHF() + typeof …` with MurmurHash3 steps (`*5 + 0xe6546b64`,
+  `^>>>16`, state machine `V0F`). That is the self-hash seed: static (it is a function of the script text).
+- `x0F()` (226 entries) / `hEH()` (51) are PLAIN name tables (`'DU','CM','Jt',…`), not ciphertext — which is why
+  `pipeline.CrackTable` "failed" on them. `HP(i)`/`O0(i)`/`Bc(i)`/`VF(i)` = `x0F()[i]`, `NM`/`tt`/`JR`/`Bg` = `hEH()[i]`.
+- `WM()`, `nM()`, `qF()`, `fA()`, `Dk()` start as empty objects. `AV.call(this, dl, [x0F()])` attaches a method per
+  name: `WM()[name] = (i % Ff) ? function(){ return DH.apply(this,[m,arguments]) }` : a memo wrapper around
+  `AYH(a, b)`; `Uh(AN, …)`, `p6H(xk|kA, …)` do the same for the other objects.
+- `AYH(a,b)` → `VjH` case `qU`: `out += char( qYH[b][i] XOR LvH.YF[(a - Xq[top]) + PH() mod gR + i] )`, with
+  `qYH = sS()` (the 221-entry table) and the key `LvH.YF = qYH[VW]` (an entry of the same table). XOR is spelled
+  `~(a&b) & (a|b)`. So the program for `ECH.run(UxH, WM()[HP(GL)](hz,pW), LH)` is `qYH`-entry XOR key at an offset.
+  Same two-stage scheme as the sensor script (pipeline/strings.go), different table layout and offset terms.
+- The numeric names (`Ff`, `LH`, `VW`, `gR`, `hz`, `pW`, …) are constants built by arithmetic in dispatcher cases
+  (`case gq: Tz = tV+Ff+KP+cL; …`) → needs constant evaluation (pipeline/consteval.go does this for the sensor).
+- `Xq` is a runtime stack (`Xq.push(GR)` on function entry); the offset reads `Xq[top]`, so each call site's offset
+  depends on the enclosing function's push — must be resolved per site.
+- Readable `eS1_xor_N_memo_array_init` names are in every captured build (a7c7, 3ee9, 148e), as served — Akamai's own.
+- 3ee9 nests a second self-hashed function (`N4 = function OFTPHCSjQh(){…}`, murmur `0x85ebca6b`): the decoder
+  layers may differ between builds; S1 must handle both.
+Next: evaluate the constants (`Ff`, `VW`, `gR`, `PH()`), decode qYH with key qYH[VW], and compare the decoded entries
+with the 16 programs node captured.
+
+### 2026-10-19 — where the 120 SBSD signals are written (a7c7 vs 3ee9, measured in node)
+
+Only 6/120 signals are written by VM programs (ver, Cv, Cd, Cgs, `1`, and chain 2); the other 114 by plain obfuscated
+JS, so S3 cannot come from the programs alone. Probe: `jsrun/sigsites.js` (sbsdrun.js plus an `Object.prototype`
+setter per known name, recording value + calling-frame offsets). Output: `captures/sbsd/sites/{a7c7,3ee9}_sites.json`.
+- Node writes 96 names in both builds. The 24 it misses (3ee9's template) are a second copy of the 22-signal "direct"
+  group (Date, timezone, languages, UA, platform, UA-CH, GPU), plus `0,0,2` and the chain-2 key. The copy most likely
+  comes from the Worker/SharedWorker that the mock stubs out.
+- Two write forms:
+  - **direct:** `WHH[<decoded name>] = RcH(PE[<decoded>][<decoded>])`, one statement per signal (a7c7 177845..180887,
+    22 signals). **Same order in both builds.**
+  - **pairs:** `DH(l, [name1, expr1, name2, expr2, …])` builds an object (case `l` at a7c7 466542, 3ee9 495146) that
+    is `Object.assign`ed into the store. The expressions are inline (`vc.screen.orientation.type`) or calls into
+    dispatchers (`SC(FM,[])`, `Pp(A0,[])`, `LR()`, `Ik()`). 13 such groups (14, 14, 10, 7, 6, 4, 2×5, 1 pairs).
+- **The groups are the same in both builds:** same sizes, same order of groups, and the same multiset of node values
+  per group. **The order of the pairs inside a group is shuffled per build** (navigator group: `-1-1,5,0;0;1,…` in
+  a7c7 vs `false,userAgent…,-1;1;-1,…` in 3ee9). The direct group and the 4-pair group keep their order.
+- So: group = position (stable), direct signals = position inside the group, and ~62 pair signals need a per-pair
+  fingerprint. Node's values separate most pairs inside a group. Ties (`false`×3, `0`×2, `e`×2, `-2`×2) need the
+  expression itself: decoded strings + the dispatcher case it calls (static), or the APIs it reads (node, by
+  stack-column attribution to the array element).
+- S1 status: `x0F`/`hEH` are plain name tables. Brute force of `sS` (221) and `msH` (194) as "entry XOR another
+  entry at an offset" finds no `cg\d{3}` name and no common word (`navigator`, `length`, …), so the key is not a raw
+  table entry. The `qU` decoder reads key char `(b - Xq[top] + PH()) mod gR + i` of `LvH.YF`, and LvH.YF's origin
+  is not confirmed. There are 7 decoder families at the write sites (`nM/O0`, `qF/Bc`, `fA/VF`, `WM/HP`, `QI/Bg`,
+  `ht/tt`, `Dk/JR`), with 2-6 arguments each. Opaque selectors `Gq(typeof X, qk('',[][[]])) ? junk : real` choose
+  between them.
+
+### 2026-10-19 (cont.) — S1 + S3 static: 117/120 names and meanings per build; 3 rotating VM tests left for S2
+
+User chose the fully static route (A). Tools: `jsrun/sbsdstatic.js <script> <out.json>` and
+`jsrun/sbsdcrossval.py <dir>`.
+- **S1, the string decoder:** the build's own decoders run, not a re-implementation. A copy of the script gets
+  `globalThis.__E = s => eval(s)` at the top of its outer function, and `Function.prototype.toString` hides that
+  statement, so the self-hash (`fn + ''`) is unchanged. The run is otherwise identical: 3 posts, checksum seed
+  self-check true. After sbsdrun has run the init, every decoder call site `F()[G(k)](…)` is evaluated with its
+  enclosing `<stack>.push(<const>)` context (the stack is `Xq` in a7c7, `L0` in 3ee9: the array popped most often).
+  It is then replaced by its string; ~5.4k sites per build, 0 failures.
+  - **Traps:** each decoder family has one method that resets the family: `function(){JcF=[];UGH.call(this,m,[…]);return '';}`
+    (Dk index F7, qF index QL, …). The junk arm of every opaque selector calls one, and calling it empties the string
+    table: the probe `cg458` turned into `c`. So opaque selectors `H(typeof F()[G(k)], 'undefined' | qk(x, [][[]]))`
+    are folded FIRST, without evaluating the second operand (x can itself be a trap). Trap-shaped methods are never
+    called.
+- **Names:** 21 builds, all with the same structure (114 plain-JS names, 51 direct writes, pair groups
+  1,2×6,4,4,6,7,10,14,14). In all 14 builds with a stored template, every static name is in the template and none is
+  extra. The other 6 names are string constants of 3 VM programs and map by their position there: the 1-name program
+  writes the `1`; the shorter 4-name program writes [ver, Cv, Cd, Cgs]; the longer one writes [chain 2, Cd, Cv, Cgs].
+  Checked on all 14 templates. **120/120 names per build, statically.**
+- **Meanings (S3):** each signal's features are the decoded strings its expression reaches, following:
+  - called functions and the selected dispatcher case;
+  - regenerator temporaries (`ctx.t5`) and `ctx.sent`, back to the previous state and to the `Promise.all` element;
+  - parameter index (this separates the main/worker copies of the 22-signal group: `PE` vs `VqH`);
+  - for functions a VM program defines (`({LR: LR} = env)` after `vm.run(env, "<b64>")`), the program's string
+    constants between the previous defined name and this one. Strings are stored as `<op><u16 len><bytes>`, and a
+    function's name string follows its body.
+
+  Matching: Hungarian assignment on an idf-weighted similarity; tokens seen in only one build are dropped.
+  **Cross-validation, 14 templated builds × 13 = 182 ordered pairs:**
+  - **21294 mapped signals; real template values agree in value class 97.3%.** Every disagreement in the list is the
+    crude classifier or device variation: pipe-list length, dpr 1.25 vs 1, page URL, the ver base64.
+  - a7c7 ↔ 3ee9 in node (same mock): every node-visible pair agrees, except time/uuid fields and the rotating tests.
+- **Rotating VM tests: exactly 3 per build** (the last function each VM program defines, and the 1-function program).
+  The pool seen over 21 builds:
+  - `navigator.plugins` (5 / false)
+  - `productSub` (20030107) / `productSub.length` (8)
+  - `document.location` origin/host arithmetic (36 / 14 / 3204 / true)
+  - `btoa` (MA==)
+  - appCodeName `Mozilla`
+  - `document.addEventListener` native check
+  - `navigator.userAgent`
+  - `userAgentData.brands.length`
+
+  The same strings appear with different code (36 vs true, at spans 355 and 361 bytes), so neither strings nor byte
+  span identify them. Their values need the program's code → **S2** (opcode table per build, then decompile and
+  evaluate these small functions against the device profile). They are deterministic per browser + page, so no donor
+  value is needed once they are read.
+
+### 2026-10-19 (cont.) — S2a + S2b: the rotating tests, read from code; 50/51 against the real templates
+
+Tools (jsrun/, run from myflow/gofast): `sbsdasm.py` (disassembler), `sbsdrot.py <vm dir> <static dir> [ref] [out]`
+(S2a), `sbsdeval.py <rot.json> [profile.json]` (S2b). Inputs per build: `sbsdvm.js` dump (handlers + closure
+symbols) and `sbsdstatic.js` output, which now tags each rotating signal with `VMS:FN=<defined name>` (crossval skips
+it; S3 unchanged: 182 pairs, 21294 signals, 97.33%).
+- **Disassembly with the build's own handlers.** Operand layout per opcode = the reader calls in its source, in
+  order: `this[X]()` where X's closure value is a reader's handler key (readByte `return this[A][this[B][R.V]++]`,
+  u32 = 4 readByte, string = u16 length + bytes, f64 = 8 bytes). The END opcode has no handler: it is `R.n` in the
+  run loop `while(ne(X, R.n)){this[X](this)}` (36 in 3ee9). All 18 programs of all 21 builds disassemble end to end.
+- **Function layout:** `JMP over; body; CLOSURE flags, argc, body_addr; PUSHSTR name; DEFINE`. try/catch takes its
+  three addresses from the three `PUSH u32` before it (absolute, like the jumps): relativized to the body start.
+- **Opcode permutation vs 3ee9:** a handler class (operand layout + skeleton: the helper's operator, read from
+  `function N(a,b){return a OP b;}`, plus stack/reader/handler uses and control keywords; locals, constants and
+  string-decoder calls dropped) maps directly when it is unique in both builds (33 of ~39); the rest by alignment
+  votes of all programs, restricted to same-class candidates. Alignment alone confused the binary operators (long
+  runs of operand-less ops); with classes, 0 weak / 0 clashing opcodes on all 20 builds.
+- **Canonical rotating functions:** reference opcodes, addresses relative to the body, 1-2 char identifier strings
+  renamed in order of use (NOT digit strings: btoa's argument is the literal `'0'`). 63 rotating functions over 21
+  builds → **18 distinct codes**. The location variants are told apart by code (36 = origin.length + host.length;
+  true = that sum % 2 === 0; 14 = host.length; 3204 = product).
+- **S2a check:** one real value per code on the 14 templated builds, except one: code `4331b90f51` (the boolean
+  `(origin.length + host.length) % 2 === 0`) is "true" in b351 (both pages), c204, ec91 (both pages), but "36" in
+  **79f7's template** (`sF819`, oldest autolearn, 2026-10-01, single base). The code is byte-identical in all four
+  builds, so the 79f7 value is wrong in the template, not a variant. (79f7 also carries "36" for its other location
+  test, where "36" is right: probably a mix-up when that template was built.)
+- **S2b evaluator:** a stack machine over the canonical code (3ee9 semantics, read off its handlers: `185 b` property
+  ref, b=0 also sets the next call's `this`; `100 v _ n` call; `150` assign / declare; `151/44` jump if !peek / peek;
+  `62` literal `a && b` that leaves the second operand when the first is falsy; binary ops take the TOP as the left
+  operand) with a small JS value model (`toString`, `+`, `typeof`, `===`, natives print `[native code]`) and
+  browser objects from a profile (page origin/host, UA, brands, plugins count, languages).
+  **Against the real templates: 50/51 agree** (every page base of every templated build); the 1 is 79f7 above. All
+  18 codes evaluate, including the 4 never seen with a template (appCodeName variant, addEventListener variant,
+  `languages.length`).
+- Device-dependent inputs among the tests: plugins count, languages length, UA, brands. Everything else depends on the
+  page only. So for a new build the 3 rotating values come from the code + the session's donor device + the page:
+  no template value is needed, and S2a's lookup is only a cross-check.
+- Cost per new build: `sbsdvm.js` (one node run, ~13 s) + `sbsdstatic.js` (one node run) + python. `sbsdops.py` (a
+  stub from 10-19 morning) is superseded by `Asm.cls` in `sbsdasm.py`.
+
+### 2026-10-19 (cont.) — S4: a new build's template from its script alone (`GOFAST_SBSD_STATIC=1`)
+
+- **Constants by node:** `sbsdrun.js` (SBSD_FULL=1) posts the script's own first post and taps the plaintext it
+  encrypted; of `LearnCandidates`' seeds for that post exactly one decodes to a tapped plaintext. 3ee9: 11404 and the
+  ver, equal to the stored (bypass-learned) constants. No ambiguity step needed.
+- **Order:** every template is its names SORTED, then one key appended last. Node's own posts put chain 2 last (3ee9,
+  0d2f, f2cc); 12 of 13 stored templates do too. Stored 0d2f has Cv last instead, though node orders 0d2f like the
+  others; the rule follows node.
+- **Template (`jsrun/sbsdtemplate.py build`):** names = the 114 plain-JS names + the 6 VM-program names; values = the
+  donor's real template mapped by S3 meaning; rotating = S2b on the donor's UA / brands / languages and the page;
+  ver signal = ver; perf / s / tid = the donor's (refreshed per body as always). Donor = a stored REAL template with
+  a static read, the most pages first, then the most recent; never a static-learned build, never 79f7.
+- **Leave-one-out (`sbsdtemplate.py check`):** each templated build rebuilt from another's template, per page (17
+  page templates, 2040 signals). A signal counts as device-independent when every other stored template mapped onto
+  it has the same value (1422): **1421 right**; the 1 is 79f7's sF819. Key order: equal to the real one in 16/17 (the
+  odd one: 0d2f, above). Overall equal 1578/2040: the rest is the donor's device (GPU, cores, dpr, Chrome patch,
+  heap, connection, media devices) and times (1580 after the donor choice preferred builds with both pages).
+- **Server:** `sbsd_static.go`. Node constants ‖ (sbsdvm.js ‖ sbsdstatic.js), then python: **7-8 s per new build**
+  (sbsdvm's settle wait 12 s → 3 s gives the same dump). The request that meets a new build waits for it (the
+  bypass autolearn did the same; 10-01: a first POST 2.4 s late got `bm_sc=3`). Go test `TestSbsdLearnStatic3ee9`.
+
+### 2026-10-19 (cont.) — S5 round 1 (static SBSD only) and a ninth ajr kind, `charsum-bare`
+
+**runs/s5-static1.log** (`--sbsd ours --sbsd-template static`, 20 flows ×4, no bypass key): two SBSD builds came up,
+59ebc4fe5fdc and 904dac7cf225, neither in the main store, both learned statically (donor 3ee9, both pages). Every SBSD
+POST 200, `sbsd ok` 7/7, lookups 17/17 first try of the 17 sessions that reached them (cf. e2e-cfi2: 20/20 on
+bypass-learned templates). The 3 other flows died at the first accounts sensor: a new sensor delivery (section0
+`Vk87+6as…`) whose ajr the sandbox payloads "did not settle".
+
+**ajr, Vk87+6as — `charsum-bare`.** One bare number, ~13.7k-14.0k: the 10-10 charsum head without R and without
+`|R`: `charSum(btoa(delt)) + charSum(btoa(ua))`. All six sandbox posts match against their own delt and ua
+(26 -> 13672, 3215 -> 14012, 67662 -> 13990). Before, every one-number sample went to digitops, which refused them
+(offsets differ). `AjrEncodingFromPayloads` now takes one-number samples as charsum-bare when every distinct one
+equals it on its own grid (2+), else digitops; a mix is refused. Node's own posts of the saved script
+(jsrun/_unresolved_ajr_script.js) read charsum-bare too, so serve's local-node step settles this delivery without the
+sandbox. `CharsumBareAjr`, test `sensor/ajrcharsumbare_test.go`. (`TestPostedAjrCommitsToItsTail` fails on the
+current jsrun/debug scratch posts, which are one-number digitops sensors it was never written for; unrelated.)

@@ -26,6 +26,283 @@ lookups, www SBSD 16/16; 2 × 100 flows on 10 workers 192/196 lookups, SBSD 60/6
 calls `/sensor` + `/sbsd` on 127.0.0.1:18080. **Work now follows "Plan v5" directly below** (Gap 2: new builds
 without bypass, by static script reading); Plan v4 is the record.
 
+Status (2026-10-19): **S1 and S3 are done** (static names 120/120, meanings 117/120 per build). **Next: S2a** — the
+3 rotating VM tests per build, by opcode alignment against the stored builds.
+
+Status (2026-10-19, later): **S2a and S2b are done offline**: the rotating tests are computed from their code
+(`sbsdrot.py` + `sbsdeval.py`), 50/51 against the real templates; the 1 is a wrong value in 79f7's template. All 120
+signals per build now have a static source. **Next: S4** (wire it into `/sbsd` autolearn).
+
+Status (2026-10-19, evening): **S4 is built** (`sbsd_static.go`, `GOFAST_SBSD_STATIC=1`): an unknown build is learned
+from its script in ~7 s (node constants + static read + `jsrun/sbsdtemplate.py`). Offline leave-one-out: 1421/1422
+device-independent signals right (the 1 = 79f7's bad template). Go test rebuilds 3ee9 without its own template:
+constants, names, order, ver and rotating values all equal the real ones. **Next: S5** (the user's A/B rounds).
+
+Status (2026-10-19, night): **S5 passed, static learning is the default.** runs/s5-static1 + s5-static2 (static
+templates only, no bypass key): 3 new SBSD builds learned from their scripts, every SBSD POST 200, lookups 37/37 first
+try of the sessions that reached them (3 flows of round 1 died on a new sensor ajr kind, `charsum-bare`, fixed). serve
+now learns unknown builds statically unless `GOFAST_SBSD_STATIC=0`; bypass autolearn only with
+`GOFAST_SBSD_AUTOLEARN=1` (fallback). `BYPASS_API_KEY` is optional for SBSD.
+
+Status (2026-10-27): **`/sensor` and `/sbsd` work end to end from our own API, the www hard challenge included.**
+All-ours run (runs\v2-1027b.log, 30 flows, 4 workers): www hard challenge accepted **6/6** (0/13 earlier the same
+day), accounts `_abck` cleared 30/30, username-lookup 27/30. The fix was "static v2": the new SBSD builds encode
+their values, and our static templates now speak that encoding. **Work now follows "Plan v6" directly below**; it is
+written as a record of what changed on 10-26/27 and the four next steps.
+
+# Plan v6 (2026-10-27): keep it working without anyone stepping in
+
+The user's rule since 10-27: **no external API in production** (no bypass.fast, no autolearn). Ground truth for
+experiments comes from our own runs (`gofast flow`) and, if needed, a real Chrome on the user's machine (ghostwire).
+
+## What changed on 2026-10-26/27 (the record)
+
+### The hosted service (akm.kubap.pl)
+- `gofast serve` runs from `C:\Apps\eioa\akm` with the akm layer (Postgres schema `akm`, keys, attempts, runs, logs,
+  admin frontend). Deploy: `.\deploy-akm.ps1` → extract the WHOLE zip on the server (gofast.exe AND data\jsrun\) →
+  restart. A new exe with an old `data\jsrun\` repeated old errors for an hour on 10-27, so the deploy now stamps a
+  fingerprint of jsrun\ into the exe (`-ldflags -X main.jsrunWant=…`, `buildinfo.go jsrunHash`): `serve` warns at
+  start and `/version` shows `"jsrunStale": true` when they differ. `jsrunhash_test.go` keeps the PowerShell and Go
+  hashes equal.
+- The app (zalando-solutions) logs a refused Akamai POST with the start of the edge's answer (page `<title>` for HTML),
+  so "503" tells which page it is (`requestFailed` in `zalando/akamai.go`).
+
+### Debug tools (`sbsd_doctor.go`, SERVE_API.md "When a new SBSD build fails to learn")
+- `GET /debug/sbsd/<build>.zip` (admin or local): a learned build's folder (script, static/vm reads, node values,
+  meta.json with the script URL) plus `stored.json` = the build as the server serves it (its templates).
+- `go run . sbsd pull <build> --home akm\data` downloads it (AKM_REMOTE + AKM_ADMIN_TOKEN from akm\.env).
+- `go run . sbsd doctor <build> --home akm\data` replays the whole static learn in `<build>\doctor\`: constants
+  (node), static read (decoded/failed strings, traps, dropped name arrays), template, checksums — first failure with a
+  hint. `--url/--page/--sbsd-o/--ua` for the inputs.
+- `go run . sbsd regress --home akm\data` re-reads every learned build with the current jsrun\ and lists the signals
+  whose write site or features changed. Run before every deploy.
+- The attempt drawer on the dashboard links the zip and prints the two commands for a refused `/sbsd` call.
+- `gofast flow` reads `.env` (or akm\.env), solves on `AKM_REMOTE` with `AKM_KEY`, and files every flow as an akm run
+  (mode `flow sensor=… sbsd=…`, passed = accounts `_abck` cleared). A/B: `--alternate --alternate-sbsd`,
+  `--sbsd-template alt` (stored vs static; "stored" needs autolearn on the server, else a 422 says so).
+
+### New SBSD build formats met on 10-26/27, and how each is handled
+| build | symptom | cause | fix |
+|---|---|---|---|
+| 0f79, 05ae | `0 bodies named 'xN'` | the "last name a VM program defines" was a variable (`xN = new Set()`), not a function | `sbsdstatic.js calledBinding`: only names the code calls are VM functions |
+| d7b9 | `signal bt006 has no source` | decoder traps: an opaque selector `typeof X !== 'undefined'` / `!== x + [][[]]` whose junk arm rewrote the U2/VW decoder keys; 17 names garbled | fold those selector shapes without evaluating the junk arm; never call `function(){return zR.apply(this,[xS,arguments]);}` traps |
+| d7b9 | `seed hash does not reproduce node's own seed` | `data.ts` is the date string; on a Polish-locale machine node's has non-ASCII and our formula and the script's hash differ | `sbsdrun.js swapInTemplate`: the template is swapped into the store when the hash lists its keys, so the build's own code hashes it; our formula is only a cross-check |
+| f2b6 | `EU583 has no source` | three tests nested into one object signal `{EU227, EU474, EU655}` | `nested_signals`: built from its parts, parts not sent alone |
+| 66e9, d7b9 | Zalando 503 page on the POST | the same three tests as an ARRAY, sent by us as a string | array form: [navigator hash from the donor, stack test from node cut before the automation words, console test from node]; `check_shapes` refuses a template whose value kinds differ from node's |
+| f2b6 … | codes like `xz2@`, `5PY` | the stack and console tests answer in build codes | `node_tests` (stack: node's value cut at the first automation word; console: always the first code) |
+| all since ~d7b9 | **hard challenge refused** (bm_sc=3), passive posts fine | **value encoding**, see below | **static v2** |
+| d0e6 | `donor has no hash` | the newest real-body donor (3720, learned by autolearn) is itself an encoding build | donors must send plain values (`plain_values`: a readable `Mozilla/5.0` UA) |
+
+### The value encoding (the 10-27 finding)
+Proven by a stored-vs-static A/B on build 37209577ae2f (real template 3/3, static 0/4, everything else equal) and a
+signal-by-signal diff of the two templates:
+- **Device data is sent twice, both copies encoded by a character shift in a 68-letter alphabet**
+  `abc…zABC…Z1234567890([.:{'` (non-alphabet characters unchanged): once collected in the page (shift −1 in 3720,
+  −3 in f2b6, +8 in d7b9) and once in a Blob worker (−2, −5, +1). `Win32 → Vhm21`, `Europe/Warsaw → Dtqnod/V'qr'v`,
+  `pl-PL → ok-OK` (page) / `nj-NJ` (worker). Arrays/objects are JSON-stringified first.
+- **Test answers are build codes**, not words: `pdfViewerEnabled ? "1V" : "4Q"`; the code table is a set of global
+  constants per build (`var d6 = "1V"; var BZ = "6M"; …`).
+- **List separators** changed: `,` `;` `|` became `&` `$` `%` (the script's `xI`, `dC`, `tF5`).
+
+**static v2** (`From` = "static v2: …"; any older static build is re-learned on its next request,
+`sbsdStaticCurrent`):
+- `sbsdstatic.js valueEncoders`: the worker encoder from the Blob source (`l(e,"<dir>","<k>")`, `o="<alphabet>"`),
+  the page encoder's shift from node's own run (the shift under which node's navigator.platform and userAgent are in
+  the store), and which variables each encoder's results live in (`var A = X[0]; var B = X[1]; var C =
+  A["data"]["uad"]`). Output `encoders: {page, worker, roots}` in static.json.
+- `sbsdtemplate.py Encoding`: a device signal (expression rooted in one of those variables) gets the donor's plain
+  value encoded with the right encoder. `restyle`: a test answer gets the build's codes (true = the first code the
+  test concatenates) and separators; a lookup-table answer takes node's code.
+- `sbsdrun.js`: navigator properties are native-looking getters on its prototype (Chrome's shape); the build's
+  plugins/mimeTypes/vendor/languages tests now answer `1V` like Chrome instead of `3d`.
+- Result on 3720: non-device signals that differ from the real template 47 → 21 (14 are real device/session
+  differences; 7 are tests node's mock still answers unlike Chrome). Live: 6/6 challenges.
+
+## The four next steps
+
+### N1 — a new SBSD build checks itself (start here)
+Problem: on 10-26/27 four new build formats broke learning, each seen first as a customer 422. Goal: a new build is
+learned AND verified before customers depend on it, and a failure is visible on the dashboard at once.
+1. After `sbsdLearnStatic` stores a build, run the doctor's checks in the background (no request waits):
+   - shape check against node's values (already in the template step),
+   - the checksum oracle on the new template with a sample bm_so (`sbsdFixChecksums`),
+   - the format check: if the build encodes (static.json `encoders` non-empty) every device signal must be encoded
+     (no plain `Mozilla/5.0`, `Win32` …) and every test answer must be a code or a value node also produces,
+   - dropped name arrays / failed decodes from the static read.
+2. Store the verdict with the build (`sbsd.Build.Check`: ok / failed + reasons + time) and show it on the Builds tab
+   (green/red, reason, link to the zip). A failed check also writes one ERROR log line, so the Logs tab shows it.
+3. Learn failures keep their reason too (today only the attempt row has it): a "failed builds" list on the Builds tab
+   with build id, first seen, reason, attempts affected.
+Done when: a build learned on the server shows its check on the Builds tab, and a deliberately broken template
+(test) shows red with the reason.
+
+### N2 — `/sensor` answers new script versions in seconds (the old "fix 3")
+Problem: a sensor script version that static extraction cannot read goes to the wred sandbox (25–75 s) or 422s.
+Survey of 12 captured versions (10-26): static covers 1 fully (7aTe), 2 partly (R1PB, Wrwm: ver/key ok, din/dvc
+fail), 9 not at all ("section0 not recovered", "no accumulator", "integrity checks not solvable").
+1. Re-run the survey on the captures in akm\data\captures\sandbox with today's code and bucket the failures by reason.
+2. Fix by bucket, most versions first: section0/ver recovery, then the din/dvc ordering, then the integrity checks.
+   Each fix verified against the sandbox's own answer for that capture (the sandbox stays the oracle).
+3. Keep the sandbox as fallback until the survey reads 12/12.
+Done when: every captured version is answered by `/sensor` statically, identical to the sandbox's constants.
+
+### N3 — pass rates on the dashboard (canary)
+Problem: today a drop is noticed when the app fails. Goal: a drop shows within an hour without the app.
+1. `gofast flow --canary` mode: N flows (default 8, 2 workers), all ours, against AKM_REMOTE, results filed as runs
+   with mode `canary` and per-step verdicts (sensor cleared, lookup 200, www challenge bm_sc 2/3/none).
+2. Run it hourly (Windows Task Scheduler on the user's machine or the server; the user starts it — never started by
+   us). The Overview tab gets a "canary" panel: last run time, pass rates per step, a 24 h line.
+3. An alert line in the Logs tab when a canary step falls below a threshold (e.g. challenge < 50 % or lookups < 80 %).
+Done when: the Overview shows the last canary and its per-step rates.
+
+### N4 — the 7 test codes node's mock still answers unlike Chrome
+Not blocking (6/6 challenges with them wrong), but our bodies should match Chrome. On 3720: cx(18) / mr / rZ5 (a
+type → code lookup: iframe loading / File / Document probes), Xx/TT (`$`-joined triples), AB (audio canPlayType per
+codec), pvrtc (WebGL compressed texture formats), FZ5 (Object.prototype enumeration — our own `setCv` hook leaks).
+1. For each, read the test from the folded source and make the mock answer as Chrome (or hide the hook).
+2. Verify with the 3720 diff (`stored.json` vs `doctor/template.json`): non-device differences 21 → 14.
+Done when: only device/session values differ from the real template.
+
+## Order
+N1 → N3 → N2 → N4. N1 and N3 make breakage visible; N2 is the biggest piece; N4 is polish.
+
+## Plan v6 progress
+
+**N1 done (10-27, code; live after the next deploy).** `sbsd_check.go`:
+- After a static learn is stored, `sbsdCheckInBackground` runs `sbsdCheckBuild`: `sbsdFormatProblems` (static read
+  health: failed decodes, dropped name arrays; for an encoding build: encoders and roots found, no plain device value
+  like `Mozilla/5.0…`/`Win32` in any page's template, no `true`/`false` where node answers with a code) + the
+  checksum oracle on a fresh body with a sample bm_so. The verdict is stored with the build (`sbsd.Build.Check`), and
+  logged as `sbsd build <id> check ok` / `check FAILED: <problems>` (the Logs tab shows the latter as an error).
+- A build static learning refuses is recorded in `sbsdstatic/failed.json` (reason, first/last seen, count) and taken
+  off when it learns (`sbsdRecordFailure`).
+- Builds tab: a Check column (ok / failed / not learned, the problems on hover and under the badge); refused builds
+  are listed first; the header counts the builds that need attention.
+- `gofast sbsd doctor` runs the same format check as its own step ("format").
+- Tests: `sbsd_check_test.go` (a v1-style template of an encoding build fails with both problems named; the same
+  template of a plain build passes; a broken read is reported; the failed-builds list).
+
+**N3 done (10-27, code; the user schedules it).**
+- `gofast flow --canary`: 8 all-ours flows on 2 workers (flags still override), runs filed as mode `canary`; every flow
+  reports one event per step: `sensor` (accounts `_abck` cleared), `lookup` (username-lookup 200), `challenge` (www
+  hard challenge accepted, only when one came up). A run passes when all of its steps did.
+- Overview: "Health check" panel — per step, the last round's rate (red under 80 % for sensor/lookup, 50 % for the
+  challenge) and the 24 h rate; "not run for over 2 h" when the canary stopped (`canaryHealth` in akm/admin.go).
+  Covered by the akm end-to-end test.
+- `canary.ps1` runs one round; the schtasks line in it makes it hourly.
+
+**N2 started (10-27): a new sensor version with no seed in the band.** Live 422s on delivery `u1sJqjCE…`: static read
+ver, din and dvc but "transpose seed ambiguous, 0 candidates in the seed band", and the wred sandbox "built no
+payloads". node's run of the script recovers the key from akamai's own shuffle pair (8378705; `localextract.go` has
+measured that path correct). `CompleteVerLocally` now also fills a missing KEY when ver, din and dvc are known (node's
+ver must equal static's), so `/sensor` answers that version in ~2.5 s with no sandbox. Test: `TestLocalVerFillsAMissingKey`.
+Still to do for N2: the survey over the sandbox captures, and the static seed band for this delivery class.
+
+**10-27 night, A/B ours vs bypass (runs\ab-1027c.log, 20+20):** accounts `_abck` by p3 ours 20/20, bypass 18/20;
+lookups ours 15/20, bypass 17/20; www hard challenge **ours 0/4 on SBSD build 8290e4b17fa8**, bypass 4/4. Static v2
+had passed 6/6 on d0e642fcc673 in the afternoon. Both builds pass every check, and 8290's template has node's form for
+every signal. Found on the way: d0e6 answers in FOUR-character codes (2UIU, U5Tx), which v2's code pattern (2-3)
+missed, so its passing template still said "true"/"false" in 13 tests — worded answers alone do not refuse the
+challenge. Fixed as static v3 (codes of 2-4 characters, never true/null/NaN; the format check likewise). What refuses
+8290 is still open: the next step is a stored-vs-static A/B on the live build (one real body) and the signal diff,
+as was done for 3720.
+
+**10-28: the separators change per build — found by a stored-vs-static A/B on 38e7ece264db** (runs\tmpl-1028.log:
+real template 1/1, static 0/4). The build joins lists with `^ $ !` where 3720 used `& $ %`; v2/v3 assumed 3720's.
+Every build reads its own three right after `var … = "CustomErrorAfterFunctionCall"`. They explain the A/B results:
+| build | separators (for `, ; \|`) | what v2/v3 sent | challenge |
+|---|---|---|---|
+| d0e642fcc673 | `& ! ^` | `,` lists right, the rest plain | 6/6 |
+| 8290e4b17fa8 | `! # @` | every list wrong (`&`) | 0/4 |
+| 38e7ece264db | `^ $ !` | `,` and `\|` lists wrong | 0/4 (real 1/1) |
+Fix = **static v4**: `sbsdstatic.js` reads them (`encoders.separators`), `restyle` uses them, and the format check
+flags a list joined the plain way where node's own answer uses the build's separator. 38e7: non-device differences
+vs the real template 28 → 20; what is left are lookup-table codes node's mock answers unlike Chrome (canPlayType,
+pvrtc, font measuring, the `setCv` hook leak — N4) and device/session values.
+
+**10-28 00:17, static v4 live (runs\v4-1028.log, 30 all-ours flows):** www hard challenge **5/5**, accounts `_abck`
+30/30 by p3, lookups 26/30 (all first try). The separators were the cause.
+
+**10-28: the submit flag (prefix field 4).** Chrome's accounts sensors carry `3;0;1;<flags>;`: 2048 on the page's
+opening sensor, 16384 on the one sent as a form is submitted (lock.har row 51 before the credentials POST, flow.har
+row 37 before username-lookup), 0 otherwise; www is always 0. Ours sent 0 everywhere (grid_clone keeps the cloned
+post's field). `/sensor` and `/sensor-sandbox` now take `"trigger": "submit"` and set 16384 (plaintext prefix only,
+`withTrigger`). `gofast flow --submit-sensor on|off|alt` posts one such sensor right before username-lookup, as
+Chrome does. Not yet measured: whether it moves the remaining lookup 403s (`--submit-sensor alt`). The opening 2048
+is left alone: Chrome's opening sensor is a REDUCED grid (sensor/login.go), so the flag alone on a full grid would
+be a new mismatch.
+
+**10-28: submit-sensor A/B.** Posting one more sensor right before username-lookup: lookups 37/40 (92 %) vs 30/40
+(75 %) without, over two runs (runs\submit-1028.log with the flag still 0 on an old server, submit-1028b.log with
+16384); the flag itself showed no extra effect, the extra post does. Recommended for the app: one sensor with
+`"trigger": "submit"` right before the credentials POST and username-lookup.
+
+**10-28: the audio rotating test (static v5).** Build 9fae75b90a57 422'd: rotating test SO241 (`PpI[2]`, VM function
+mW with two new opcodes: 93 pushes the VM scope, 115 wraps it in a Proxy that answers the next name read) calls a
+script function that runs `new AudioContext().decodeAudioData(new ArrayBuffer(4))` — Chrome rejects 4 bytes, so the
+answer is "000" (the real templates of 3720 and 38e7 say "000"). node had no AudioContext, threw, and answered "e":
+3720 and 38e7 had been sending "e"; on 9fae the node fallback refused because the test's strings include `"`, read as
+a browser read. Fix: AudioContext in sbsdrun.js's mock (decodeAudioData rejects like Chrome), and punctuation
+literals no longer count as browser reads. node now says "000" on all three.
+
+**N4 not started.**
+
+**10-29: `gofast flow` defaults follow the no-external-API rule.** `--sbsd` now defaults to `ours` (was `bypass`),
+and without `AKM_REMOTE` / `--gofast` the solver is `http://127.0.0.1:18080` (was 8080, which another program holds
+on the dev PC). Runs that relied on the old default must now pass `--sbsd bypass`. Docs refreshed the same day:
+SERVE_API.md (static learning is the default for new SBSD builds, the N2 sandbox survey, Builds-tab check, canary,
+`AKM_REMOTE`), "Current" summaries at the top of SBSD_STATUS.md and SENSOR_STATUS.md, and "Historical" banners on
+WORKFLOW.md and the Aug–Sep one-off docs.
+
+**10-29: build 3fbb45f0896d — 12 new tests (runs\ab-1029.log: ours 0/20 "12 signals have no source", bypass 0/20
+`sbsd_missing_signals`).** The build sends 126 signals where every real body we hold has 114/115: WebNN presence
+(`window.ML…`, `navigator.ml`), WebMCP/agent presence (`ModelContext`, `document.modelContext`, `WebMCPEvent`,
+`BarcodeDetector`, `grecaptcha`), an AccentColor / focus-ring computed style, a visibility/focus watcher, an event-type
+test, and 7 results read from async-test arrays. Fix: `sbsdtemplate.py newtests` — a signal no donor has takes node's
+answer unless it is encoder (device) data; `sbsdrun.js getComputedStyle` resolves AccentColor and the focus ring as
+Chrome 156 does (checked in headless Chrome on example.com: every presence test absent = node's `a2`;
+style `rgb(0, 117, 255)^rgb(16, 16, 16)`). Doctor: every step passes; regress unchanged by it.
+Live 22:47 (runs\3fbb-1029.log, the www build had become cf80a84e25d8, also 126 signals): accounts `_abck` 20/20,
+lookups 17/20, **www hard challenge 0/5** (bm_sc=3). Cause found in cf80's template: the donor assignment hands the
+new tests' leftover slots to unrelated donor signals (`"000"` where node sends a six-code list, `"0"` for a w/h
+measure, `"^0"` for `T2^n9`). Fix: `sbsdtemplate.py WEAK_MATCH` — a pairing under similarity 0.3 whose value has
+another form than node's real answer takes node's (a navigator hash: the donor's); 4 signals on cf80, none on
+3720 / 38e7 / 73b9. Bumped to **static v6**, so cf80 is re-learned on its next request after the deploy. Also found: bypass now sends Chrome 156 (73b9 bodies of 10-28); our donor 3ee9
+and flowUA are 154.
+
+**10-29: bypass's devices decoded.** `gofast sbsd bodies --out <dir> <hars>` decodes every real SBSD first post in
+the HARs (450 bypass.fast answers, 120 browser posts, 21 builds) and saves each build script; `jsrun/sbsddevices.py`
+labels the signals by what their write sites read (static features: `data.gpu.gpuRenderer`, `window.screen.width`, …)
+and un-shifts encoding builds; a browser post that forwards our own server's answer is left out. Result in
+runs\devices-1029\ (devices.json: 450 bypass bodies, 450 distinct devices): bypass draws a device per session — screen
+1536x864@1.25 / 1920x1080 / 1366x768 / 1280x720@1.5, Intel UHD/Iris/AMD/NVIDIA ANGLE renderers (145 renderers; 23
+sessions "Microsoft Basic Render Driver" = no GPU), hc/dm 8/8, 12/16, 4/8, Windows platformVersion 19.0.0 / 10.0.0,
+Chrome 154.0.8037.x (156.0.8078.48 since 10-28), many canvas and voice hashes; pl-PL + Europe/Warsaw always.
+
+**10-30: Chrome 156, and real Chrome vs bypass vs ours on one build.**
+- bypass.fast's `sbsd_missing_signals` on the 126-signal builds was OUR Chrome 154 UA: with 156 (the app's) it
+  answers. The release now lives in one place (`sensor.ChromeMajor`, `chromeUACH` "156"); `gofast flow` derives its
+  UA and Sec-CH-UA from it (byte-equal to the app's). SERVE_API.md "A new Chrome release".
+- runs\ab156-1030.log (50 flows, --www, sensor+SBSD per arm): accounts `_abck` 25/25 both; lookups ours 20/25,
+  bypass 19/25; **www hard challenge bypass 4/4, ours 0/5** (build f1ea, our static template).
+- Build 80be: one real Chrome first post (ghostwire, headed, www /nike/ hard challenge), 3 bypass, 3 ours (hosted
+  /sbsd). Of the 74 device-independent signals bypass equals Chrome in 73, **ours in 46**: code tests wrong or
+  swapped among the opaque `X[i]` results, list lengths (`0&0` for `0&0&0&0&0`, `000` for `000000`), node's mock
+  answers (`260`, `e`, `undefined&0`), our donor's Chrome 154 brands/version, and a **stale date**: our `data.ts`
+  says Sat Oct 17 10:00:28 GMT+0200 (the 3ee9 donor's) — refreshTimes does not touch an ENCODED date string, and it
+  keeps the summer offset after the 10-25 DST change (Chrome: GMT+0100 "standardowy"). Not fixed yet.
+- Builds now change every 30-60 min (3fbb, cf80, c8a1, b041, 3741, f1ea, 80be, 25be in 18 h), so a manual reference
+  per build cannot keep up. Built: `gofast sbsd reference <build> --push` (manual) and `GOFAST_SBSD_REFERENCE=1`
+  (serve: a new build gets 2 bypass bodies in the background and serves them from the next request on). Off until
+  deployed with it set.
+- sbsdtemplate.py: encoding donors usable (`recode`), same-signal-count donors preferred, CODE needs a digit
+  ("join" was taken for a code). Leave-one-out: 3720 from 38e7 18 wrong vs 25 from 3ee9; the 126-builds from each
+  other still ~20 wrong (the opaque results and code positions) — static stays the fallback.
+- After the deploy, build 1b03 got a 422 (`yo437 (array, node: scalar)`). The 6 pushed references went to the old server,
+  which did not cache their static reads in `sbsdstatic/`, so they were no donors. The encoding-first pick then took
+  an older 118-signal build that sends an array test. sbsdtemplate.py `donor_statics` now also reads
+  `sbsdstatic/learned/<id>/static.json`, and the donor is f1ea (www) / 3741 (accounts) again.
+
 # Plan v5 (2026-10-18): new SBSD builds without bypass — static script reading
 
 The only provider call left: autolearn's one bypass.fast body per new SBSD build and page (a few a day). It supplies
@@ -46,18 +323,61 @@ string tables (13 in a7c7, 15 in 3ee9) but cracks none — the SBSD obfuscation 
 opcode bytes are re-shuffled per build (`0x53…0xfd` vs `0x56…0x42` for the same program).
 
 ## Steps
-- **S1 — SBSD string decoder (offline, new RE):** recover the string tables and the 16 base64 programs from the
-  source alone. Pass: byte-equal to the programs node captured (a7c7 `cfi_20261016_progs_calls.json`; 3ee9 via a
-  node `SBSD_FULL=1` run's `atob` taps).
-- **S2 — opcode table per build:** read the interpreter's handlers from the same source (the bundle
-  `opcodes_from_dump.js` now takes from a browser dump). Pass: a7c7's 16 programs decompile with no `unknown op`.
-- **S3 — signal map:** collect `signals[NAME] = expr` from all programs, normalise expr, and account for signals
-  written by plain JS (count unknown). Pass: a7c7 ↔ 3ee9 ↔ here.har map onto each other 120/120.
-- **S4 — template + device rotation in `/sbsd`:** new names + real values from a stored template (a different donor
-  per session, `sbsd/device.go`), then fresh times and node checksums as now; 422 naming any unmapped signal. Pass:
-  rebuilt 3ee9 template agrees with its real body on every device-independent signal.
-- **S5 — live:** A/B mapped vs bypass-learned templates (`sbsd ok`, lookups); then autolearn's bypass call goes
-  behind a flag and `BYPASS_API_KEY` becomes optional.
+- **S1 — SBSD string decoder: DONE 10-19.** `jsrun/sbsdstatic.js <script> <out.json>` runs the build's OWN decoders
+  through a scope hook (`globalThis.__E = s => eval(s)` at the top of the outer function, `Function.prototype.toString`
+  hides it so the self-hash is unchanged), with each call site's stack context; opaque selectors are folded first and
+  trap methods (they reset a family's string table) are never called. ~5.4k sites per build, 0 failures. Needs one
+  node run of the script for its init; no mock value enters the map.
+- **S3 — signal map: DONE except the rotating tests (10-19).** Names: 120/120 on all 21 stored scripts (114 plain-JS
+  write sites + 6 VM-program names by role: count `1`; [ver, Cv, Cd, Cgs]; [chain 2, Cd, Cv, Cgs]); on the 14
+  templated builds every static name is in the template, none extra. Meanings: features = decoded strings an
+  expression reaches (called functions, dispatcher cases, regenerator temporaries / `Promise.all` elements, parameter
+  index, VM-defined functions' program strings); Hungarian match. `jsrun/sbsdcrossval.py`: 182 build pairs, 97.3%
+  real-value class agreement, the rest classifier noise. **117/120 per build.**
+- **S2a + S2b: DONE offline 10-19** (RE_STATE "S2a + S2b"). `sbsdasm.py` disassembles with the build's own handlers;
+  `sbsdrot.py` maps opcodes onto 3ee9 (handler class + alignment votes, 0 weak on 20 builds) and cuts out the rotating
+  functions: 63 over 21 builds = 18 distinct codes, one value per code except 79f7's template (its "36" contradicts
+  code that gives "true" in b351/c204/ec91). `sbsdeval.py` runs the canonical code on a device profile + page:
+  **50/51 agree with the real templates**, and all 18 codes evaluate. The lookup is a cross-check; the evaluator is
+  the value source. An unknown opcode or unmodelled browser property → 422 naming the signal.
+  Original plan text below.
+- **S2a — rotating tests by opcode alignment.** The 3 left per build are the ROTATING VM tests (last function
+  of each multi-function program + the 1-function program), drawn from a pool (plugins, productSub, location
+  arithmetic, btoa, appCodeName, addEventListener, userAgent, brands.length) and with code variants on the same
+  strings (36 vs true). Instead of a full decompiler: the non-rotating functions are the same code in every build, so
+  aligning their bytes gives the build's opcode permutation relative to a reference build; translate the rotating
+  function into the reference numbering and compare byte for byte with the rotating functions of the stored builds,
+  whose real values are known. Pass: on the 14 templated builds, identical translated functions always carry the
+  same real value, and the 36/true variants separate.
+- **S2b — unseen variant fallback.** Opcode table from the alignment + one known table (`opcodes_from_dump.js`) →
+  decompile that one function with `helper/*.js` → compute its value from the device profile (browser + page only).
+  If that fails: 422 naming the signal.
+- **S4: BUILT 10-19** (RE_STATE "S4"). `GOFAST_SBSD_STATIC=1`: unknown build → `sbsdLearnStatic` (node: constants
+  from its own first post, one seed exactly; `sbsdvm.js` + `sbsdstatic.js` in parallel; `sbsdtemplate.py`: names
+  sorted + chain 2 last, donor values by S3 meaning, rotating tests by S2b, ver its own) → stored with
+  `from: "static: template mapped from <donor>"`, templates for every page the donor has. Not learnable → 422 naming
+  why, or bypass when `GOFAST_SBSD_AUTOLEARN=1` is also set (logged). Donors: real templates with a static read in
+  `sbsdstatic/<build>.json` (the 21 stored scripts; a build learned from bypass adds its own in the background);
+  never a static-learned build, never 79f7. Device per session: the donor's device; `level` 5 (device) rotates GPUs
+  as for any template. Original plan text below.
+- **S4 — template + device rotation in `/sbsd` (Go).** Autolearn on a new build: run `sbsdstatic.js` (node, as the
+  checksums already do) → map onto stored templates → values from a donor template (a different real device per
+  session, `sbsd/device.go`) → the 3 rotating values from S2a/S2b → fresh times + node checksums as now; 422 naming any
+  unmapped signal; log the template source per build. Pass: rebuilt 3ee9 template agrees with its real body on every
+  device-independent signal.
+- **S5 runbook (10-19, gofast-exp31.exe).** One server, one run, arms alternating per flow on the SAME builds:
+  `flow --sbsd-template alt` sends `template: "static"` on odd flows (the static store `sbsd_builds_static.json`,
+  learned from the script with the build's own template excluded as donor) and `"stored"` on even flows (the
+  bypass-learned template). Serve: `GOFAST_SBSD_AUTOLEARN=1` + `BYPASS_API_KEY` (the stored arm still learns new
+  builds from bypass). Warm-up: one `--sbsd-template static` flow first (learning takes ~9 s and would delay that
+  flow's first SBSD POST). Per arm: `sbsd ok`, lookups. Server log names each body's template
+  (`template static: template mapped from <donor>` / `template stored`). Tests: `TestSbsdTemplateStaticRequest`
+  (incl. checksums with a real bm_so).
+- **S5 — live (the user runs it).** A/B mapped vs bypass-learned templates (`sbsd ok`, lookups); then autolearn's
+  bypass call goes behind a flag and `BYPASS_API_KEY` becomes optional.
+
+Order: S2a → (S2b only if S2a leaves gaps) → S4 → S5. (10-19: S2a and S2b done; S4 next. Before S4, drop or
+re-learn 79f7's template: its rotating value `sF819` is wrong.)
 
 Until S4 ships, autolearn keeps learning new builds from bypass.fast. The checksums still run the build's script in
 node — that is not a template source; porting them to Go becomes possible after S2.

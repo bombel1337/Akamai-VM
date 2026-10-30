@@ -2,6 +2,7 @@ package sensor
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/rand"
 	"os"
 	"testing"
@@ -59,12 +60,21 @@ func TestCharsumReadOffPayloads(t *testing.T) {
 	// A two-number ajr that does not commit to its grid's delt is refused.
 	d := DecodeV3(c.Payloads[0])
 	grid := InvTransposeGrid(d.Plain, c.TransposeSeed)
-	if err := checkCharsumSample("50865|37193", grid); err != nil {
+	if err := charsumOnly("50865|37193", grid); err != nil {
 		t.Fatalf("the genuine sample was refused: %v", err)
 	}
-	if err := checkCharsumSample("50866|37193", grid); err == nil {
+	if err := charsumOnly("50866|37193", grid); err == nil {
 		t.Error("an off-by-one head was accepted")
 	}
+}
+
+// charsumOnly holds a two-number sample to the charsum rule specifically (twoPartKind also knows sqrt).
+func charsumOnly(sample, grid string) error {
+	kind, err := twoPartKind(sample, grid)
+	if err == nil && kind != "charsum" {
+		err = fmt.Errorf("ajr %q follows %s, not charsum", sample, kind)
+	}
+	return err
 }
 
 // TestCharsumLoginSensor: a login sensor built for a charsum delivery carries an ajr that commits to the
@@ -103,7 +113,7 @@ func TestCharsumLoginSensor(t *testing.T) {
 		if err := json.Unmarshal([]byte(ajr), &sample); err != nil {
 			t.Fatalf("post %d: ajr %s: %v", post, ajr, err)
 		}
-		if err := checkCharsumSample(sample, grid); err != nil {
+		if err := charsumOnly(sample, grid); err != nil {
 			t.Errorf("post %d: %v", post, err)
 		}
 		wires = append(wires, wire)

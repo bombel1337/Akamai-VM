@@ -1,5 +1,9 @@
 # Plan: crack the per-delivery opcode map and recover `din`
 
+> **Historical (2026-08-24).** Done: `din` and `dvc` are computed statically by replaying the delivery's integrity
+> checks (`pipeline.PredictDin`/`PredictDvc`, RE_STATE cont.122-133). Open cases are tracked as Plan v6 N2 in
+> [PLAN.md](PLAN.md).
+
 Goal: read the `din` ordering out of the ZY VM program statically, so cold-start `/sensor` needs no cache,
 no reference sensor, and no Node. `ver` and `key` are already static (cont.66); `din` and `dvc` are not.
 

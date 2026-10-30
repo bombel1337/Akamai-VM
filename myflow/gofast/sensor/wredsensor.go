@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"gofast/akamai/config"
 )
 
 // wredsensor.go builds the sensor with AKAMAI'S OWN SCRIPT, keyed to the CALLER's session.
@@ -217,7 +218,7 @@ func (s *WredSource) start(pageURL, ua, cookieHeader string) (*wredSession, erro
 	if ua != "" {
 		cfg["user_agent"] = ua
 	}
-	if fp := os.Getenv("GOFAST_WRED_FINGERPRINT"); fp != "" {
+	if fp := config.Get("GOFAST_WRED_FINGERPRINT"); fp != "" {
 		cfg["fingerprint"] = fp
 	}
 	// A captured profile is the ONLY way to change the machine the sensor describes. The device cannot be
@@ -358,7 +359,7 @@ func WredProfile() string {
 	if wredProfile != "" {
 		return wredProfile
 	}
-	return strings.TrimSpace(os.Getenv("GOFAST_WRED_PROFILE"))
+	return strings.TrimSpace(config.Get("GOFAST_WRED_PROFILE"))
 }
 
 // CookieHeader builds the Cookie header to seed from the caller's bm_sz and _abck.

@@ -2,9 +2,9 @@ package sensor
 
 import (
 	"math/rand"
-	"os"
 	"sort"
 	"strings"
+	"gofast/akamai/config"
 )
 
 // perfDrawEventDurs is the perf_draw dme/doe pair: dme 32..191, doe equal to it or up to 16 above, from
@@ -180,7 +180,7 @@ const DefaultLoginExperiment = "clone_mouse_shift,grid_clone"
 // sessionExperiment is the arm a NEW session takes: the caller's, else $GOFAST_EXP, else the default.
 func sessionExperiment(requested string) string {
 	if requested == "" {
-		requested = os.Getenv("GOFAST_EXP")
+		requested = config.Get("GOFAST_EXP")
 	}
 	if requested == "" {
 		requested = DefaultLoginExperiment

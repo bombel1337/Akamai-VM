@@ -1,7 +1,28 @@
 # SBSD status — handoff (2026-10-03)
 
-> **Work plan: [PLAN.md](PLAN.md), "Plan v5" (2026-10-18): new builds without bypass, by static script reading.**
-> Our SBSD bodies are accepted (10-17 note below); the one provider call left is autolearn's body per new build.
+> **Current (10-28): SBSD is fully ours; work follows [PLAN.md](PLAN.md) "Plan v6".** Since the 10-27 note below:
+> static v3 (answer codes of 2–4 characters — d0e6 answers in 4, e.g. `2UIU`), static v4 (each build's own list
+> separators, read right after `"CustomErrorAfterFunctionCall"`: `& ! ^`, `! # @`, `^ $ !` …) and static v5 (the
+> audio rotating test: node's mock now has an AudioContext whose `decodeAudioData` rejects like Chrome → `"000"`).
+> Live after v4 (runs\v4-1028.log, 30 all-ours flows): www hard challenge **5/5**, accounts `_abck` 30/30 by p3,
+> lookups 26/30. New builds check themselves after learning (N1, Builds tab); the canary tracks pass rates (N3).
+> Open: N4 — 7 test codes node's mock still answers unlike Chrome. The notes below are the record.
+
+> **10-27: all ours, no bypass: www hard challenge 6/6, lookups 27/30 (runs\v2-1027b.log).** New SBSD builds encode
+> their values (character-shift encoders, per-build answer codes, `&$%` separators); static templates now speak that
+> encoding ("static v2"). The full record — every new build format met on 10-26/27, the debug tools (`sbsd pull /
+> doctor / regress`), and the next steps N1–N4 — is in [PLAN.md](PLAN.md) "Plan v6".
+
+> *(10-18, done since 10-19)* Plan v5: new builds without bypass, by static script reading. Our SBSD bodies are
+> accepted (10-17 note below); the one provider call left then was autolearn's body per new build.
+
+**10-19 note — a new build's template can be read from its script (PLAN.md Plan v5 S1/S3, RE_STATE 10-19).**
+- `jsrun/sbsdstatic.js` decodes the script's strings with its own decoders and lists every signal's name and write
+  site. On all 21 stored scripts it finds 120/120 names: 114 written by plain JS, 6 by VM programs.
+- `jsrun/sbsdcrossval.py` maps 117/120 signals onto stored templates. Over 182 build pairs, 97.3% of mapped signals
+  have the same real-value class.
+- The remaining 3 per build are rotating VM tests (plugins / productSub / location / btoa / … variants). They are the
+  next step (S2a: opcode alignment against stored builds). Until S4 ships, autolearn still uses bypass.fast.
 
 **10-17 note — solved for known builds (RE_STATE 10-17 entries, PLAN.md Plan v4 progress).** `/sbsd` now recomputes
 both checksum signals per request: node runs the build's own script with the session's `bm_so`, `Date.now` pinned to

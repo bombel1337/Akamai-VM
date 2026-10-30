@@ -79,14 +79,27 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 	}
 	pick := clonePick(anchorMs, activity)
 	prog := gridPool[pick]
-	if postIdx >= len(prog.Posts) {
+	if len(prog.Posts) == 0 {
 		return "", false
 	}
 	if len(activity) > 0 && activity[0] != nil {
 		activity[0].Clone = pick + 1
 	}
-	b := prog.Posts[postIdx]
+	// A post past the recording's last (the app's sensor before the passcode / credentials POST is post 3, and
+	// every recording has 3) CONTINUES the recording instead of handing over to the generator. The generator is
+	// another machine: on 10-28 its post 3 changed the device (dme, devl/dmvl 87 -> 271, the perf and capability
+	// blocks), the session constants in meta (B 130 -> 4, F 211 -> 223) and jumped the counters (mc 21 -> 326,
+	// tovl, tst), mid-session — where Chrome keeps all of them and only moves time and counters (lock.har posts
+	// 4-5: kevl 1, kc 0, no kev/oev/if, delt +10 ms, ajt "1,<post>").
+	extra := 0
+	if postIdx >= len(prog.Posts) {
+		extra = postIdx - (len(prog.Posts) - 1)
+	}
+	b := prog.Posts[postIdx-extra]
 	g := b.Canon
+	if extra > 0 {
+		g = quietContinuation(g, postIdx, extra, rng)
+	}
 	if sd.Valid() == nil {
 		if applied, err := ApplyScriptData(g, sd); err == nil {
 			g = applied
@@ -197,6 +210,9 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 		}
 	}
 	meta, f3 := b.Meta, b.Field3
+	if extra > 0 {
+		meta = quietMeta(b.Meta)
+	}
 	if expOn(activity, "clone_meta_ours") {
 		sc2 := drawSessionConstants(rand.New(rand.NewSource(anchorMs)))
 		meta, f3 = loginMeta(postIdx, sc2.MetaB, sc2.MetaF), 0
@@ -208,6 +224,41 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 	transposed := transpose(g, ":", transposeSeed)
 	return "3;0;1;" + strconv.Itoa(f3) + ";" + strconv.Itoa(cipherSeed) + ";" +
 		encodeV3(section0, meta, cipherSeed, transposed), true
+}
+
+// quietContinuation turns a recording's last grid into the post `extra` posts after it, sent with nothing new
+// happening on the page: the events of the last post are not sent again (kev, oev, if empty; kevl 1, kc 0), the
+// post counters move on (pc, ajt "1,<post>"), and the age moves by the few ms Chrome's quiet posts show (lock.har
+// post 4 -> 5: delt and ssts +10). Device, behaviour totals (mevl, mc, tovl, tst) and every constant stay.
+func quietContinuation(g string, postIdx, extra int, rng *rand.Rand) string {
+	for _, k := range []string{"kev", "oev", "if"} {
+		if _, ok := GetGridField(g, k); ok {
+			g = SetGridField(g, k, `""`)
+		}
+	}
+	g = SetGridField(g, "kevl", "1")
+	g = SetGridField(g, "kc", "0")
+	g = SetGridField(g, "pc", strconv.Itoa(gridInt(g, "pc")+extra))
+	age := gridInt(g, "delt")
+	for i := 0; i < extra; i++ {
+		age += 8 + rng.Intn(60)
+	}
+	g = SetGridField(g, "delt", strconv.Itoa(age))
+	g = SetGridField(g, "ssts", strconv.Itoa(age))
+	if _, ok := GetGridField(g, "ajt"); ok {
+		g = SetGridField(g, "ajt", strconv.Quote("1,"+strconv.Itoa(postIdx)))
+	}
+	return g
+}
+
+// quietMeta is the plaintext meta `A,B,C,D,E,F` of a quiet post: the session constants B and F kept, C 0, D 0,
+// E 1, A small (lock.har posts 4-5: "4,28,0,0,1,88" after "6,28,0,0,3,88").
+func quietMeta(m string) string {
+	f := strings.Split(m, ",")
+	if len(f) != 6 {
+		return m
+	}
+	return "4," + f[1] + ",0,0,1," + f[5]
 }
 
 // cloneMiscKeys are the constant non-device, non-behaviour fields where our canonical and the provider differ

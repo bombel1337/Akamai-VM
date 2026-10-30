@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
+	"gofast/akamai/config"
 )
 
 // poolinject.go replays REAL captured login behavior. Synthetic mouse trajectories can't pass akamai's server-side
@@ -223,30 +223,65 @@ var chromeUACH = map[string]struct {
 	"152": {"7977.75", []brandEntry{{"Chromium", ""}, {"Not?A_Brand", "24"}, {"Google Chrome", ""}}},
 	"153": {"8010.36", []brandEntry{{"Google Chrome", ""}, {"Not_A Brand", "8"}, {"Chromium", ""}}},
 	"154": {"8037.58", []brandEntry{{"Chromium", ""}, {"Google Chrome", ""}, {"Not A(Brand", "99"}}},
+	// 155 — the Chrome 155.0.8059.85 installed on the repo owner's machine; brands as the rule predicts.
+	"155": {"8059.85", []brandEntry{{"Google Chrome", ""}, {"Chromium", ""}, {"Not(A:Brand", "24"}}},
+	// 156 — bypass.fast's SBSD bodies of 10-28/30 (userAgentData decoded, uaFullVersion 156.0.8078.48); the brands
+	// are the rule's for 156. Adding a major: read one real body or browser, add the line, change ChromeMajor.
+	"156": {"8078.48", []brandEntry{{"Not:A-Brand", "8"}, {"Chromium", ""}, {"Google Chrome", ""}}},
 }
 
-// KnownChromeUACH reports whether the UA's Chrome major has a UA-CH profile. Callers that can refuse
-// should refuse: without one, the grid keeps the template's GREASE brand and a build that never shipped.
-func KnownChromeUACH(ua string) bool {
-	maj := chromeMajor(ua)
-	if maj == "" {
-		return false
+// ChromeMajor is the Chrome release our own clients present (gofast flow; the default UA of the tools). bypass.fast
+// answers SBSD on new builds only for a current Chrome: on 10-29 its 154 UA got `sbsd_missing_signals` where 156
+// got bodies. Moving to a new release = add its line above and change this.
+const ChromeMajor = "156"
+
+// ChromeUA is the Windows Chrome user agent of a major ("" = ChromeMajor).
+func ChromeUA(major string) string {
+	if major == "" {
+		major = ChromeMajor
 	}
-	_, ok := chromeUACH[maj]
-	return ok
+	return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + major + ".0.0.0 Safari/537.36"
 }
+
+// SecChUaFor is the Sec-CH-UA header Chrome sends with ua: its brands, in Chrome's order and GREASE.
+func SecChUaFor(ua string) (string, bool) {
+	m := chromeMajorRe.FindStringSubmatch(ua)
+	if m == nil {
+		return "", false
+	}
+	e, ok := uachFor(m[1])
+	if !ok {
+		return "", false
+	}
+	parts := make([]string, len(e.Brands))
+	for i, b := range e.Brands {
+		v := b.Version
+		if v == "" {
+			v = m[1]
+		}
+		parts[i] = fmt.Sprintf("%q;v=%q", b.Brand, v)
+	}
+	return strings.Join(parts, ", "), true
+}
+
+// KnownChromeUACH reports whether the UA's Chrome major has a UA-CH profile — listed above, or learned now
+// (chromelearn.go: brands from chrome's rule, build from Google's stable release history). Callers that can
+// refuse should refuse when it is false: without one, the grid keeps the template's GREASE brand and a build
+// that never shipped.
+func KnownChromeUACH(ua string) bool { return LearnChromeUA(ua) }
 
 func chromeBuildFor(major string) string {
-	if v := os.Getenv("GOFAST_CHROME_BUILD"); v != "" {
+	if v := config.Get("GOFAST_CHROME_BUILD"); v != "" {
 		return v
 	}
-	return chromeUACH[major].Build
+	e, _ := uachFor(major)
+	return e.Build
 }
 
 // brandsJSON renders a major's brand list. full=false gives the brands[] form ("152"), full=true the
 // fullVersionList form ("152.0.7977.75"), with the GREASE brand padded to "<ver>.0.0.0" as Chrome does.
 func brandsJSON(major string, full bool) (string, bool) {
-	e, ok := chromeUACH[major]
+	e, ok := uachFor(major)
 	if !ok {
 		return "", false
 	}

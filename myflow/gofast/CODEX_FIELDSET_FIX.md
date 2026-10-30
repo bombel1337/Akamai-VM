@@ -1,5 +1,8 @@
 # Codex task — make the offline sensor emit the correct per-delivery FIELD SET
 
+> **Historical (2026-09-14).** A one-off task, closed by FIELDSET_AUDIT.md. Current state:
+> [PROJECT.md](../../PROJECT.md), [PLAN.md](PLAN.md).
+
 ## Repo & where to work
 - Repo: `Akamai-VM`, branch `sensor-values`. Work in `myflow/gofast`.
 - Windows host, PowerShell + Git-Bash both available. Go module `gofast`.

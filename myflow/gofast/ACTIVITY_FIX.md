@@ -1,5 +1,7 @@
 # Login activity chronology fix — 2026-09-16
 
+> **Historical.** A one-off fix record. Current state: [PROJECT.md](../../PROJECT.md), [PLAN.md](PLAN.md).
+
 The failed sequence reported no movement at 4,010 ms, then introduced 100
 mouse samples dated before that snapshot. The generator suppressed movement
 for posts 0 and 1 while scheduling it from roughly 400 ms after session start.

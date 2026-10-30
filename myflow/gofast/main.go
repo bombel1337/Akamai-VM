@@ -38,6 +38,7 @@ import (
 
 	"gofast/pipeline"
 	"gofast/sensor"
+	"gofast/akamai/config"
 )
 
 const (
@@ -130,7 +131,7 @@ func runGenerate() error {
 		return fmt.Errorf("%s: Bmsz is required (its first numeric token is the cipher seed)", inputJSON)
 	}
 	nowMs := time.Now().UnixMilli()
-	if v := os.Getenv("GOFAST_NOW_MS"); v != "" { // deterministic override for tests
+	if v := config.Get("GOFAST_NOW_MS"); v != "" { // deterministic override for tests
 		if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
 			nowMs = n
 		}
@@ -277,7 +278,7 @@ func runRegen(args []string) error {
 	}
 
 	nowMs := time.Now().UnixMilli()
-	if v := os.Getenv("GOFAST_NOW_MS"); v != "" {
+	if v := config.Get("GOFAST_NOW_MS"); v != "" {
 		if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
 			nowMs = n
 		}

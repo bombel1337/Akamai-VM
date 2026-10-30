@@ -1,8 +1,15 @@
 # Sensor (`_abck`) status: what stands between us and a working API (2026-10-04)
 
-> **Work plan: [PLAN.md](PLAN.md), "Plan v3" (2026-10-13), track S.** The default clears like bypass; what is left is
-> making it independent of bypass (the grid pool is harvested from bypass posts) and measuring how long a recorded
-> session can be replayed.
+> **Current (10-28): the sensor is at parity with bypass and runs with no provider; work follows [PLAN.md](PLAN.md)
+> "Plan v6".** All-ours rounds: accounts `_abck` cleared by p3 **30/30** (runs\v2-1027b.log, runs\v4-1028.log), 20/20
+> vs bypass 18/20 in the 10-27 A/B (runs\ab-1027c.log). The default login sensor is `grid_clone,clone_mouse_shift`.
+> One extra sensor with `"trigger": "submit"` (prefix flag 16384) right before username-lookup lifts lookups to
+> **37/40 (92 %)** from 30/40 (runs\submit-1028*.log). Open: N2 — script versions static extraction cannot read
+> still go to node or the wred sandbox (SERVE_API.md "Which versions still need the sandbox"). The rest of this file
+> is the record up to 10-13.
+
+> *(10-13)* Plan v3, track S: the default clears like bypass; what was left was making it independent of bypass (the
+> grid pool is harvested from bypass posts) and measuring how long a recorded session can be replayed.
 
 Companion to `SBSD_STATUS.md`. Full history: `RE_STATE.md` (sensor work runs up to "2026-09-18 — TYPING WAS A REAL GAP";
 the API contract is in `SERVE_API.md`).
@@ -15,7 +22,7 @@ www `/nike/` → accounts `/authenticate` → `username-lookup` 200 → `credent
 | Layer | Produces | Our endpoint | Provider equivalent |
 |---|---|---|---|
 | `_abck` sensors | 3+ `sensor_data` POSTs per page, `_abck` must reach `~0~` on accounts | `POST /sensor` (pure Go), `POST /sensor-sandbox` (cold script versions) | bypass.fast `mode:"sensor"` |
-| SBSD | 2-3 `{"body":…}` POSTs per page | `POST /sbsd-experiment` (research only) | bypass.fast `mode:"sbsd"` |
+| SBSD | 2-3 `{"body":…}` POSTs per page | `POST /sbsd` (production since 10-17; `/sbsd-experiment` is research only) | bypass.fast `mode:"sbsd"` |
 
 "Done" means: N consecutive fresh flows with **no provider call at all** that reach `registrations 204` at about bypass.fast's rate.
 

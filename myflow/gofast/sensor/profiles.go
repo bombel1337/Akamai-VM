@@ -4,9 +4,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"math/rand"
-	"os"
 	"strconv"
 	"strings"
+	"gofast/akamai/config"
 )
 
 // profiles.go applies a per-request DEVICE PROFILE to the grid: a curated set of device-fingerprint
@@ -95,7 +95,7 @@ func ProfileNames() []string {
 // GOFAST_RANDOM_PROFILE=1 to opt into random profiles (only sound once profiles carry matching hashes).
 // Overridable in tests.
 var pickProfile = func() string {
-	if os.Getenv("GOFAST_RANDOM_PROFILE") == "1" {
+	if config.Get("GOFAST_RANDOM_PROFILE") == "1" {
 		names := ProfileNames()
 		if len(names) > 0 {
 			return names[rand.Intn(len(names))]

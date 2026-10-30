@@ -1,6 +1,7 @@
 package sensor
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -70,14 +71,26 @@ func TestPostedAjrCommitsToItsTail(t *testing.T) {
 			t.Logf("%s: ajr OK (%s)  %s", filepath.Base(paths[i]), enc[0].Describe(), ajr)
 			continue
 		}
-		// charsum (the sixth kind) commits to the grid's delt and UA, not to a row, so it is checked against
-		// the posted grid itself.
+		// the two-number kinds (charsum, sqrt) commit to the grid's delt (and UA), not to a row, so they are
+		// checked against the posted grid itself.
 		if strings.Count(ajr, "|") == 1 {
-			if err := checkCharsumSample(ajr, g); err == nil {
-				t.Logf("%s: ajr OK (charsum)  %s", filepath.Base(paths[i]), ajr)
+			if kind, err := twoPartKind(ajr, g); err == nil {
+				t.Logf("%s: ajr OK (%s)  %s", filepath.Base(paths[i]), kind, ajr)
 				continue
 			} else {
-				t.Errorf("%s: POSTED two-number ajr fails the charsum rule: %v", filepath.Base(paths[i]), err)
+				t.Errorf("%s: POSTED two-number ajr fails every two-number rule: %v", filepath.Base(paths[i]), err)
+				continue
+			}
+		}
+		// charsum-bare is one number committing to the grid's delt and UA; digitops is one number on delt alone,
+		// with an offset only its delivery's samples know, so a lone digitops post cannot be checked here.
+		if _, err := strconv.Atoi(ajr); err == nil {
+			deltRaw, _ := GetGridField(g, "delt")
+			uaRaw, _ := GetGridField(g, "ua")
+			delt, derr := strconv.Atoi(deltRaw)
+			var ua string
+			if derr == nil && json.Unmarshal([]byte(uaRaw), &ua) == nil && ajr == CharsumBareAjr(delt, ua) {
+				t.Logf("%s: ajr OK (charsum-bare)  %s", filepath.Base(paths[i]), ajr)
 				continue
 			}
 		}

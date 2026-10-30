@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 	"time"
+	"gofast/akamai/config"
 )
 
 // A body that carries timestamps is only as good as the clock it was made with. Measured 2026-10-01 (flow/aad.har,
@@ -64,12 +65,12 @@ func ntpOffset(server string, timeout time.Duration) (time.Duration, error) {
 // once there is a value, so a request never waits for a refresh). GOFAST_NTP=off disables it, GOFAST_CLOCK_OFFSET_MS=<n>
 // fixes it.
 func sbsdClockOffset() time.Duration {
-	if v := os.Getenv("GOFAST_CLOCK_OFFSET_MS"); v != "" {
+	if v := config.Get("GOFAST_CLOCK_OFFSET_MS"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
 			return time.Duration(n) * time.Millisecond
 		}
 	}
-	if os.Getenv("GOFAST_NTP") == "off" {
+	if config.Get("GOFAST_NTP") == "off" {
 		return 0
 	}
 	sbsdClock.mu.Lock()

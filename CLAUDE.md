@@ -1,5 +1,9 @@
 # CLAUDE.md
 
+> **Start with [PROJECT.md](PROJECT.md)** — the project goal (our own Akamai `/sensor` + `/sbsd` API in
+> `myflow/gofast`), how it works, current status, reading order and the safety rules every session follows.
+> The rest of this file covers only the original VM decompiler at the repo root.
+
 Orientation for future sessions. For the full behind-the-scenes walkthrough see
 **[docs/PIPELINE.md](docs/PIPELINE.md)**.
 

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gofast/sbsd"
+	"gofast/akamai/config"
 )
 
 // `gofast sbsd` — tooling for the strictness ladder (plan step 1): how much of an SBSD body does the edge check?
@@ -27,24 +28,38 @@ import (
 // The store defaults to $GOFAST_SBSD_BUILDS, else sbsd_builds.json.
 
 func sbsdStorePath() string {
-	if p := os.Getenv("GOFAST_SBSD_BUILDS"); p != "" {
+	if p := config.Get("GOFAST_SBSD_BUILDS"); p != "" {
 		return p
 	}
 	return "sbsd_builds.json"
 }
 
+// The server shares one Store per file (concurrent requests must Put into the same map). Keyed by path, so a
+// changed GOFAST_SBSD_BUILDS (tests) gets its own store instead of whichever file was opened first.
 var (
-	sbsdStoreOnce sync.Once
-	sbsdStoreVal  *sbsd.Store
-	sbsdStoreErr  error
+	sbsdStoresMu sync.Mutex
+	sbsdStores   = map[string]*sbsd.Store{}
 )
+
+func openSharedStore(path string) (*sbsd.Store, error) {
+	sbsdStoresMu.Lock()
+	defer sbsdStoresMu.Unlock()
+	if s, ok := sbsdStores[path]; ok {
+		return s, nil
+	}
+	s, err := sbsd.OpenStore(path)
+	if err != nil {
+		return nil, err
+	}
+	sbsdStores[path] = s
+	return s, nil
+}
 
 func openSbsdStore(path string) (*sbsd.Store, error) {
 	if path != "" && path != sbsdStorePath() {
 		return sbsd.OpenStore(path)
 	}
-	sbsdStoreOnce.Do(func() { sbsdStoreVal, sbsdStoreErr = sbsd.OpenStore(sbsdStorePath()) })
-	return sbsdStoreVal, sbsdStoreErr
+	return openSharedStore(sbsdStorePath())
 }
 
 // sbsdMakeBody builds the body of one rung for a build, taking the other builds' names from the store for the
@@ -66,9 +81,15 @@ func sbsdMakeBody(st *sbsd.Store, b sbsd.Build, scriptURL, pageURL string, level
 }
 
 func runSbsd(args []string) error {
-	usage := errors.New("usage: gofast sbsd learn --har <flow.har> | sbsd check --har <flow.har> | sbsd inspect --har <flow.har> | sbsd ladder --script <file> --url <script url> [--level 0..4|all]")
+	usage := errors.New("usage: gofast sbsd learn --har <flow.har> | sbsd check --har <flow.har> | sbsd inspect --har <flow.har> | sbsd ladder --script <file> --url <script url> [--level 0..4|all] | sbsd pull <build> | sbsd doctor <build> | sbsd regress | sbsd bodies --out <dir> <a.har>...")
 	if len(args) == 0 {
 		return usage
+	}
+	if ok, err := runSbsdTool(args); ok {
+		return err
+	}
+	if args[0] == "bodies" {
+		return runSbsdBodies(args[1:])
 	}
 	var har, script, scriptURL, storePath, level string
 	level = "all"
@@ -134,6 +155,7 @@ type sbsdBuildSamples struct {
 	script  string
 	samples []sbsd.Sample
 	from    string
+	via     []string // per sample: the solver's host, or "browser"
 }
 
 func sbsdLearnHar(st *sbsd.Store, path string) error {
@@ -197,7 +219,7 @@ func harSbsdSamples(path string) (map[string]*sbsdBuildSamples, error) {
 	type got struct{ url, text string }
 	latest := map[string]got{} // newest GET of each path that carries v=
 	out := map[string]*sbsdBuildSamples{}
-	add := func(script, scriptURL, body, from string) {
+	add := func(script, scriptURL, body, from, via string) {
 		if script == "" || scriptURL == "" || body == "" {
 			return
 		}
@@ -208,6 +230,7 @@ func harSbsdSamples(path string) (map[string]*sbsdBuildSamples, error) {
 			out[id] = b
 		}
 		b.samples = append(b.samples, sbsd.Sample{ScriptURL: scriptURL, Body: body})
+		b.via = append(b.via, via)
 	}
 
 	for _, e := range entries {
@@ -232,7 +255,7 @@ func harSbsdSamples(path string) (map[string]*sbsdBuildSamples, error) {
 					continue
 				}
 				if g, ok := latest[hp]; ok {
-					add(g.text, g.url, body, path+" (browser post)")
+					add(g.text, g.url, body, path+" (browser post)", "browser")
 				}
 				continue
 			}
@@ -266,7 +289,7 @@ func harSbsdSamples(path string) (map[string]*sbsdBuildSamples, error) {
 			} else if shp, _ := hostPath(req.ScriptURL); shp != "" {
 				script = latest[shp].text
 			}
-			add(script, req.ScriptURL, body, path+" (solver call)")
+			add(script, req.ScriptURL, body, path+" (solver call)", u.Host)
 		}
 	}
 	return out, nil

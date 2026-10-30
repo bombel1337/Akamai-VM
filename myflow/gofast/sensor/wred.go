@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gofast/akamai/config"
+	"gofast/akamai/proc"
 )
 
 // wred.go speaks the sidecar protocol of `wred`, the headless-client host from
@@ -43,7 +46,7 @@ const wredLegacyPath = "D:/wre-bin/wred.exe"
 // then under the working directory, then the legacy path. The first existing file wins; when none
 // exists the vendored path under the working directory is returned so the error names it.
 func WredPath() string {
-	if v := os.Getenv("GOFAST_WRED"); v != "" {
+	if v := config.Get("GOFAST_WRED"); v != "" {
 		return v
 	}
 	var candidates []string
@@ -110,7 +113,7 @@ func OpenWred() (*Wred, error) {
 	// `wre sandbox capture` writes. Without it only the built-in profile (a Mac) is mountable, so
 	// --wred-profile cannot name a captured Windows device. Unset => wred's own default.
 	args := []string{"--stdio"}
-	root := os.Getenv("GOFAST_WRED_ROOT")
+	root := config.Get("GOFAST_WRED_ROOT")
 	if root == "" && WredProfile() != "" {
 		// A captured profile is mounted by name out of <root>/profiles, and `wre sandbox capture` writes
 		// it beside the binary that will use it. Asking for a profile with no root is always a mistake, so
@@ -122,7 +125,7 @@ func OpenWred() (*Wred, error) {
 	if root != "" {
 		args = append(args, "--root", root)
 	}
-	cmd := exec.Command(path, args...)
+	cmd := proc.Hidden(exec.Command(path, args...))
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

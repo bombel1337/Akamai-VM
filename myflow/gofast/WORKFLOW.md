@@ -1,5 +1,12 @@
 # gofast — workflow toward generating a valid Akamai sensor
 
+> **Historical (written 2026-06 to 09-07).** This was the original map. Several of its conclusions have been
+> overtaken: offline generation works (the default `grid_clone` sensor clears `_abck` 30/30 by p3, so phase 6's
+> "harvester, not synthesizer" no longer holds), gofast now runs the delivery script in node when static reading
+> falls short (per script version for `/sensor`, per body for `/sbsd`'s checksums), and pipeline passes 02–05 are
+> implemented. For the current state read [PROJECT.md](../../PROJECT.md) and [PLAN.md](PLAN.md). The go-fAST
+> cheat-sheet and the command list below are still useful.
+
 > Authorized research only — for testing one's **own** Akamai-protected site
 > (`zalando.pl`, see [script/data.txt](script/data.txt)). This is the Go/[go-fAST]
 > counterpart to the JS [`../babelflow/`](../babelflow/) pipeline. It does **not** run
@@ -57,8 +64,8 @@ program.VisitWith(p.V)
 done by static AST work alone — they need the script executed in a real browser context.
 
 ## Phase 2 — the deobfuscation pipeline (mirrors `../babelflow/steps/`)
-Each pass is one file in [`pipeline/`](pipeline/). Today step 01 is real; 02–05 are
-pass-through stubs with the design noted, so the whole pipeline already runs.
+Each pass is one file in [`pipeline/`](pipeline/). All five are implemented (03–05 have tests:
+`step03_test.go`, `step04_test.go`, `step05_test.go`).
 
 | Pass | File | What it will do (from babelflow) |
 |------|------|----------------------------------|

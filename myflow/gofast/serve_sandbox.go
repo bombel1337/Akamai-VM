@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gofast/sensor"
+	"gofast/akamai/config"
 )
 
 // solveDeliveryViaWred is the sandbox solve. A variable so tests can stand in for the browser.
@@ -53,7 +54,7 @@ func sandboxDelivery(pageURL, ua, scriptURL, script, wantSection0 string) (senso
 	}
 
 	var pin *sensor.ScriptPin
-	if script != "" && scriptURL != "" && os.Getenv("GOFAST_SANDBOX_PIN") != "0" {
+	if script != "" && scriptURL != "" && config.Get("GOFAST_SANDBOX_PIN") != "0" {
 		pin = &sensor.ScriptPin{URL: scriptURL, Source: script}
 	}
 	var seen []string
@@ -95,7 +96,7 @@ func sandboxDelivery(pageURL, ua, scriptURL, script, wantSection0 string) (senso
 // sandboxTries is how many solves a request may spend looking for its own script version when the pin is
 // missed ($GOFAST_SANDBOX_TRIES, default 3; each solve is ~25 s).
 func sandboxTries() int {
-	if n, err := strconv.Atoi(os.Getenv("GOFAST_SANDBOX_TRIES")); err == nil && n >= 1 {
+	if n, err := strconv.Atoi(config.Get("GOFAST_SANDBOX_TRIES")); err == nil && n >= 1 {
 		return n
 	}
 	return 3
@@ -107,14 +108,11 @@ func harvestSandbox(d sensor.WredDelivery) {
 	if d.Script == "" || d.Data.Valid() != nil {
 		return
 	}
-	dir := os.Getenv("GOFAST_HARVEST_DIR")
-	if dir == "" {
-		dir = filepath.Join("captures", "sandbox")
-	}
-	if dir == "off" {
+	path := sandboxCapturePath(d.Data.Ver)
+	if path == "" {
 		return
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
 	fixture := map[string]any{
@@ -133,11 +131,22 @@ func harvestSandbox(d sensor.WredDelivery) {
 	if err != nil {
 		return
 	}
-	name := "sandbox_" + unsafeName.ReplaceAllString(d.Data.Ver, "_") + ".json"
-	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, body, 0o644); err == nil {
 		fmt.Fprintf(os.Stderr, "gofast serve: sandbox fixture saved -> %s\n", path)
 	}
+}
+
+// sandboxCapturePath is where the sandbox solve of a script version (its section0) is kept; "" when harvesting is
+// off. The dashboard's debug download reads it from the same place.
+func sandboxCapturePath(section0 string) string {
+	dir := config.Get("GOFAST_HARVEST_DIR")
+	if dir == "" {
+		dir = filepath.Join("captures", "sandbox")
+	}
+	if dir == "off" || section0 == "" {
+		return ""
+	}
+	return filepath.Join(dir, "sandbox_"+unsafeName.ReplaceAllString(section0, "_")+".json")
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9]+`)

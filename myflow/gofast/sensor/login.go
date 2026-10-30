@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"gofast/akamai/config"
 )
 
 // login.go generates the accounts.zalando.com LOGIN-flow sensor. Unlike the product-page path
@@ -182,7 +183,7 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// our.json, RE_STATE) proved hyper GENERATES fresh, self-consistent, per-post-evolving sensors — its mouse is
 	// synthesized, not real — while replaying a captured session's stale aggregates (frozen dme/doe/fct, mc≠mev, wrong
 	// meta) fails. Pool replay is still available behind GOFAST_POOL=1 for experiments.
-	if os.Getenv("GOFAST_POOL") == "1" {
+	if config.Get("GOFAST_POOL") == "1" {
 		if prog, okp := pickProgression(anchorMs); okp && len(prog.Posts) > 0 {
 			pi := postIdx
 			if pi >= len(prog.Posts) {
@@ -375,7 +376,7 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// So when the caller outpaces the model, claim the modelled age instead of the wall clock. A caller
 	// that genuinely dwells keeps its real, larger age: this is a floor, never a cap. GOFAST_AGE_FLOOR=0
 	// turns it off and restores a strictly wall-clock age.
-	if postIdx > 0 && os.Getenv("GOFAST_AGE_FLOOR") != "0" {
+	if postIdx > 0 && config.Get("GOFAST_AGE_FLOOR") != "0" {
 		gap := minPostGapMs(postIdx, rng)
 		if expOn(activity, "short_age") {
 			gap = shortPostGapMs(postIdx, gap)
@@ -612,7 +613,7 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	// already the right answer for whatever machine the canonical was captured on. Leaving it alone also
 	// keeps inf === ffs without assigning them, since both are baked equal. GOFAST_INF=empty still blanks
 	// the pair for the bare-page reading.
-	if os.Getenv("GOFAST_INF") == "empty" || expOn(activity, "ffs_empty") {
+	if config.Get("GOFAST_INF") == "empty" || expOn(activity, "ffs_empty") {
 		g = replaceBetween(g, `"ffs":"`, `"`, "")
 		g = replaceBetween(g, `"inf":"`, `"`, "")
 	}
@@ -1184,7 +1185,7 @@ func ajrHead(rng *rand.Rand, postIdx int, tail []int, encoding ...*AjrEncoding) 
 	if len(encoding) > 0 && encoding[0] != nil {
 		return encoding[0].head(tail)
 	}
-	if os.Getenv("GOFAST_AJR") == "numeric" {
+	if config.Get("GOFAST_AJR") == "numeric" {
 		// K is the ajax-request count of the login flow, and it is CONSTANT at 3 on deliveries using this
 		// form. V sits in a bounded band — idle ~4-8M, active ~2.5-11B — and does not compound.
 		k := int64(3)

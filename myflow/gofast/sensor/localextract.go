@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"gofast/akamai/proc"
 )
 
 // localextract.go recovers a delivery's ScriptData WITHOUT any third-party API, by running the akamai
@@ -92,7 +94,7 @@ func runAkrun(script, bmsz, ua, abck string) (akrunOutput, error) {
 	if ua == "" {
 		ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"
 	}
-	cmd := exec.Command("node", filepath.Join(jsrunDir, "akrun.js"), f.Name(), ua, bmsz)
+	cmd := proc.Hidden(exec.Command("node", filepath.Join(jsrunDir, "akrun.js"), f.Name(), ua, bmsz))
 	cmd.Env = os.Environ()
 	if abck != "" {
 		cmd.Env = append(cmd.Env, "GOFAST_ABCK="+abck)

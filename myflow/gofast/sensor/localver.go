@@ -2,8 +2,8 @@ package sensor
 
 import (
 	"fmt"
-	"os"
 	"sync"
+	"gofast/akamai/config"
 )
 
 // localver.go completes a static extraction from ONE local node run of the delivery's own code, for the
@@ -90,15 +90,19 @@ func localRunOnce(script, ua, bmsz string) (localRun, error) {
 
 // localNodeEnabled reports whether serve may run the script under node. GOFAST_AKRUN=0 keeps a
 // deployment pure Go, at the cost of a 422 on the deliveries this file exists for.
-func localNodeEnabled() bool { return os.Getenv("GOFAST_AKRUN") != "0" }
+func localNodeEnabled() bool { return config.Get("GOFAST_AKRUN") != "0" }
 
 // CompleteVerLocally fills a static extraction's missing ver (and key) from the node run.
 //
 // It is a no-op when ver is already known, when din or dvc is also missing (node cannot supply those,
 // so the request ends in 422 either way and the spawn would only add seconds to it), or when node is
 // disabled.
+//
+// It also fills a missing KEY when ver is known (10-27, delivery u1sJqjCE…: static found ver, din and dvc but no
+// seed in the band — "0 candidates" — and the wred sandbox built no payloads; akamai's own shuffle pair under node
+// gave 8378705). Node's ver must then equal static's, or nothing is taken.
 func CompleteVerLocally(script string, st ExtractedScriptData, ua, bmsz string) (ExtractedScriptData, bool, error) {
-	if st.Confidence.Ver || !localNodeEnabled() || !st.Confidence.Din || !st.Confidence.Dvc {
+	if (st.Confidence.Ver && st.Confidence.Key) || !localNodeEnabled() || !st.Confidence.Din || !st.Confidence.Dvc {
 		return st, false, nil
 	}
 	run, err := localRunOnce(script, ua, bmsz)
@@ -108,6 +112,12 @@ func CompleteVerLocally(script string, st ExtractedScriptData, ua, bmsz string) 
 	loc := run.data
 	if !loc.Confidence.Ver {
 		return st, false, fmt.Errorf("node ran the script but no sensor it built carried a section0")
+	}
+	if st.Confidence.Ver && loc.Data.Ver != st.Data.Ver {
+		return st, false, fmt.Errorf("section0 disagrees: static read %s, the script's own sensors say %s", st.Data.Ver, loc.Data.Ver)
+	}
+	if st.Confidence.Ver && !loc.Confidence.Key {
+		return st, false, fmt.Errorf("node ran the script but recovered no transpose seed from its shuffle")
 	}
 	// The seeds must AGREE when both are known. Static's is otherwise refused as unverifiable and
 	// akrun's comes from akamai's own shuffle pair; a disagreement means one of them is reading a delivery

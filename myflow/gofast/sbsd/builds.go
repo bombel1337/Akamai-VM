@@ -40,6 +40,16 @@ type Build struct {
 	// template is safe under any candidate; one with another count needs the build settled first (BuildBody
 	// refuses it), and a body whose piece count differs settles it.
 	AltSeeds []int `json:"altSeeds,omitempty"`
+	// Check is how the build did in the checks run after it was learned statically (nil: not checked).
+	Check *Check `json:"check,omitempty"`
+}
+
+// Check is the verdict of the checks a statically learned build gets before customers depend on it: the template's
+// format against the build's own encoding, the static read's health, and the checksum oracle on the template.
+type Check struct {
+	OK       bool     `json:"ok"`
+	Problems []string `json:"problems,omitempty"`
+	At       string   `json:"at"`
 }
 
 // Settled reports whether the transpose seed is certain.

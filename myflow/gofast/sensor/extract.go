@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"gofast/akamai/config"
+	"gofast/akamai/proc"
 )
 
 // extract.go decodes the per-delivery section0 token out of the akamai script by RUNNING the script in
@@ -21,7 +24,7 @@ import (
 // node_modules). Point GOFAST_JSRUN at the jsrun dir if it isn't ./jsrun relative to the working dir.
 
 var jsrunDir = func() string {
-	if v := os.Getenv("GOFAST_JSRUN"); v != "" {
+	if v := config.Get("GOFAST_JSRUN"); v != "" {
 		return v
 	}
 	// ./jsrun relative to the WORKING directory first, then beside the executable. The second is what
@@ -78,7 +81,7 @@ func ExtractSection0(script, ua string) (string, error) {
 	if ua != "" {
 		args = append(args, ua)
 	}
-	out, err := exec.Command("node", args...).Output()
+	out, err := proc.Hidden(exec.Command("node", args...)).Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			return "", fmt.Errorf("extract section0: node: %s", strings.TrimSpace(string(ee.Stderr)))
@@ -134,7 +137,7 @@ func ExtractSeedAbck(script, bmsz, ua, abck string) (int, error) {
 	if ua == "" {
 		ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
 	}
-	cmd := exec.Command("node", filepath.Join(jsrunDir, "akrun.js"), f.Name(), ua, bmsz)
+	cmd := proc.Hidden(exec.Command("node", filepath.Join(jsrunDir, "akrun.js"), f.Name(), ua, bmsz))
 	cmd.Env = os.Environ()
 	if abck != "" {
 		cmd.Env = append(cmd.Env, "GOFAST_ABCK="+abck)

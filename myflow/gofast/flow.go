@@ -15,6 +15,7 @@ import (
 	stdhttp "net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"github.com/bogdanfinn/tls-client/profiles"
 
 	"gofast/sensor"
+	"gofast/akamai/config"
 )
 
 // flow.go — `gofast flow`: the app's Zalando login flow (zalando-solutions, zalando/new_login.go
@@ -34,8 +36,8 @@ import (
 // app. Same TLS client and profile (tls-client, Chrome_152), same headers and header order, same page
 // sequence, same solver calls:
 //
-//	ipify -> GET www / -> pixel/sbsd/sensor scripts -> POST /api/consents -> GET /nike/ -> sbsd/sensor
-//	scripts -> SBSD x2 + sensors (<=3, until _abck validates) -> POST /sso/login -> /authorize ->
+//	ipify -> GET www / -> [--www: pixel/sbsd/sensor scripts -> POST /api/consents -> GET /nike/ -> sbsd/sensor
+//	scripts -> SBSD x2 + sensors (<=3, until _abck validates)] -> POST /sso/login -> /authorize ->
 //	/sso/authenticate -> /authenticate -> pixel/sbsd/sensor scripts -> GET /api/sso/consents ->
 //	[SBSD + sensors, 1s, username-lookup] x retries
 //
@@ -43,7 +45,7 @@ import (
 // (SENSOR_STATUS.md). The default e-mail is random, so the lookup answers "registration" and no account
 // is touched.
 //
-//	gofast flow                                  # one flow: our /sensor, bypass.fast SBSD
+//	gofast flow                                  # one flow: our /sensor and our /sbsd (no external API)
 //	gofast flow --flows 10 --alternate           # Round A: alternate ours / bypass sensors per flow
 //	gofast flow --sensor bypass --sbsd ours      # any mix of providers
 //	gofast flow --anchor off                     # what the app sends today: no anchorMs
@@ -58,25 +60,36 @@ import (
 //	gofast flow --flows 10 --sensor bypass --alternate-sbsd  # SBSD ours (level 1) vs bypass, bypass sensors
 //	gofast flow ... --sbsd-lso                   # write bm_lso before the first SBSD post, as the real script does
 //	gofast flow --flows 10 --sbsd ours --sbsd-cfi alt  # our SBSD bodies with / without recomputed checksums (sbsd_cfi.go)
+//	gofast flow --flows 20 --sbsd ours --sbsd-template alt  # SBSD from a static template / the stored one (Plan v5 S5)
 //	gofast flow ... --save-sensors runs/x  then  gofast decodeposts runs/x   # keep + decode every accounts post
 //	gofast flow ... --log runs/x.log             # the whole printout (FLOW FAILED causes, SBSD bm_sc) to a file too
 //	gofast flow --flows 20 --alternate --exp clone_mouse_shift,clone_pin_7   # replay pool session 7 every time
 //	gofast flow --flows 20 --parallel 4 --alternate --proxy-list proxies.txt # 4 flows in flight (1..10), each printed
 //	                                             # whole when it ends; --stagger 2s between the workers' first flows
+//	gofast flow --flows 20 --parallel 4 --sensor ours --sbsd ours --alternate --alternate-sbsd --proxy-list proxies.txt
+//	                                             # sensor+SBSD ours vs bypass. With AKM_REMOTE and AKM_KEY (.env here)
+//	                                             # it solves on the hosted server, and every flow is a run in its Runs
+//	                                             # tab: mode "flow sensor=… sbsd=…", passed = the accounts _abck cleared
 //
 // Flow totals add `sbsd ok` (www challenge POSTs answered bm_sc 2 / judged) and `fallback` (sessions where
 // grid_clone fell back to the generator); each session line names its www-sbsd verdict and clone=#<pool index>.
 //
 // Every flow prints its timeline (each request, solver call, `_abck` after each sensor POST, the SBSD
 // cookies) and the run ends with the same totals `gofast harclear` prints. The bypass.fast key comes
-// from --bypass-key or $BYPASS_API_KEY. The local server (`gofast serve`) must already be running.
+// from --bypass-key or $BYPASS_API_KEY. The solver is AKM_REMOTE (.env / akm\.env, e.g. https://akm.kubap.pl)
+// when set, else --gofast, else a local `gofast serve` on 127.0.0.1:18080, which must already be running.
 
 //go:embed flowdata/consents_initial.json
 var flowInitialConsents []byte
 
+// The browser the flow presents: one Chrome release, sensor.ChromeMajor (UA, Sec-CH-UA and the sensors' UA-CH all
+// follow it). The app (zalando-solutions utils.UserAgent) must be on the same release.
+var (
+	flowUA         = sensor.ChromeUA("")
+	flowSecChUa, _ = sensor.SecChUaFor(flowUA)
+)
+
 const (
-	flowUA             = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
-	flowSecChUa        = `"Chromium";v="154", "Google Chrome";v="154", "Not A(Brand";v="99"`
 	flowAcceptLanguage = "pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7"
 	flowViewport       = "2560"
 	flowAcceptNav      = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
@@ -95,6 +108,9 @@ type flowConfig struct {
 	// sbsdCfi: our SBSD bodies' checksum pair (sbsd_cfi.go). "" = the server's default (on), "on"/"off" send cfi,
 	// "alt" = odd flows on, even flows off — the A/B for "are recomputed checksums enough".
 	sbsdCfi      string
+	// sbsdTmpl: the template our SBSD bodies are made from (Plan v5 S5). "" / "stored" = the store's (bypass-learned),
+	// "static" = learned from the script alone, "alt" = odd flows static, even flows stored.
+	sbsdTmpl     string
 	exp          string // experiment arm for our sensors (sensor/experiment.go); "" = the server's default
 	expAlt       []string
 	saveDir      string   // --save-sensors: every accounts sensor post (wire, _abck after, key) + the script
@@ -116,13 +132,45 @@ type flowConfig struct {
 	email        string
 	country      string
 	verbose      bool
+	stamp        string // when the run started: the akm run ids of its flows are flow-<stamp>-<n>
+	akmKey       string // --akm-key: the key a hosted gofast (akm) admits callers by
+	canary       bool   // --canary: the runs are filed as mode "canary" (the Overview's health panel)
+	// submitSensor: "on" posts a submit-flagged sensor (f3 16384) before username-lookup, as Chrome does; "alt" =
+	// odd flows on, even off; "" / "off" = not.
+	submitSensor string
+	// www: run the shop pages first (scripts, consents, /nike/, their SBSD + sensors) as the app does. Off by
+	// default since 10-30: the flow GETs only the homepage (for the frsx xsrf cookie) and goes straight to POST
+	// /sso/login, so the www SBSD and sensors are no longer on the path to username-lookup.
+	www bool
 }
 
 func runFlow(args []string) error {
+	// BYPASS_API_KEY, AKM_REMOTE, AKM_KEY: from .env in the working folder, else the local install's akm\.env
+	// (the repo layout); the real environment wins
+	for _, f := range []string{".env", filepath.Join("akm", ".env")} {
+		if _, err := os.Stat(f); err == nil {
+			if err := config.LoadDotEnv(f); err != nil {
+				return fmt.Errorf("flow: %s: %w", f, err)
+			}
+			break
+		}
+	}
+	gofastURL := "http://127.0.0.1:18080" // serve.ps1's port; 8080 is held by another program on the dev PC
+	if v := config.Get("AKM_REMOTE"); v != "" {
+		gofastURL = strings.TrimRight(v, "/")
+	}
 	cfg := flowConfig{
-		sensor: "ours", sbsd: "bypass", flows: 1, parallel: 1, stagger: 2 * time.Second, anchor: true, sbsdLevel: 1, retries: 3,
-		delay: time.Second, pause: 5 * time.Second, gofastURL: "http://127.0.0.1:8080",
-		bypassURL: "https://api.bypass.fast/v1/solve/akamai", bypassKey: os.Getenv("BYPASS_API_KEY"), country: "pl",
+		sensor: "ours", sbsd: "ours", flows: 1, parallel: 1, stagger: 2 * time.Second, anchor: true, sbsdLevel: 1, retries: 3,
+		delay: time.Second, pause: 5 * time.Second, gofastURL: gofastURL, akmKey: config.Get("AKM_KEY"),
+		bypassURL: "https://api.bypass.fast/v1/solve/akamai", bypassKey: config.Get("BYPASS_API_KEY"), country: "pl",
+		stamp: time.Now().Format("0102-150405"),
+	}
+	// --canary (Plan v6 N3): the hourly health check — 8 all-ours flows on 2 workers, filed on akm as mode "canary",
+	// so the Overview shows the pass rate per step. Later flags still override these defaults.
+	for _, a := range args {
+		if a == "--canary" {
+			cfg.canary, cfg.sensor, cfg.sbsd, cfg.flows, cfg.parallel = true, "ours", "ours", 8, 2
+		}
 	}
 	val := func(i *int) (string, error) {
 		if *i+1 >= len(args) {
@@ -144,6 +192,11 @@ func runFlow(args []string) error {
 			continue
 		case "--sbsd-lso":
 			cfg.sbsdLso = true
+			continue
+		case "--canary":
+			continue // applied above
+		case "--www":
+			cfg.www = true
 			continue
 		case "-v", "--verbose":
 			cfg.verbose = true
@@ -176,6 +229,10 @@ func runFlow(args []string) error {
 			if cfg.sbsdCfi = v; v != "on" && v != "off" && v != "alt" {
 				err = fmt.Errorf("want on, off or alt")
 			}
+		case "--sbsd-template":
+			if cfg.sbsdTmpl = v; v != "static" && v != "stored" && v != "alt" {
+				err = fmt.Errorf("want static, stored or alt")
+			}
 		case "--retries":
 			cfg.retries, err = strconv.Atoi(v)
 		case "--delay":
@@ -188,6 +245,12 @@ func runFlow(args []string) error {
 			cfg.bypassURL = v
 		case "--bypass-key":
 			cfg.bypassKey = v
+		case "--akm-key":
+			cfg.akmKey = v
+		case "--submit-sensor":
+			if cfg.submitSensor = v; v != "on" && v != "off" && v != "alt" {
+				err = fmt.Errorf("want on, off or alt")
+			}
 		case "--proxy":
 			cfg.proxy = v
 		case "--email":
@@ -246,7 +309,7 @@ func runFlow(args []string) error {
 		return fmt.Errorf("flow: --alternate with --alternate-sbsd needs --sensor and --sbsd to name the same provider")
 	}
 	alts := 0
-	for _, on := range []bool{cfg.alternate || cfg.altSbsd, cfg.anchorAlt, cfg.expAlt != nil, cfg.sbsdCfi == "alt"} {
+	for _, on := range []bool{cfg.alternate || cfg.altSbsd, cfg.anchorAlt, cfg.expAlt != nil, cfg.sbsdCfi == "alt", cfg.sbsdTmpl == "alt", cfg.submitSensor == "alt"} {
 		if on {
 			alts++
 		}
@@ -405,6 +468,7 @@ func (cfg *flowConfig) runOne(n int, out io.Writer) (*clearSession, error) {
 	}
 	defer cfg.proxies.release(line)
 	r.anchor = cfg.anchor && !(cfg.anchorAlt && n%2 == 0)
+	r.submitSensor = cfg.submitSensor == "on" || (cfg.submitSensor == "alt" && n%2 == 1)
 	if cfg.altSbsd && n%2 == 0 {
 		r.sbsdProv = map[string]string{"ours": "bypass", "bypass": "ours"}[cfg.sbsd]
 	}
@@ -413,6 +477,12 @@ func (cfg *flowConfig) runOne(n int, out io.Writer) (*clearSession, error) {
 		r.sbsdCfi = cfg.sbsdCfi
 	case "alt":
 		r.sbsdCfi = map[bool]string{true: "on", false: "off"}[n%2 == 1]
+	}
+	switch cfg.sbsdTmpl {
+	case "static", "stored":
+		r.sbsdTmpl = cfg.sbsdTmpl
+	case "alt":
+		r.sbsdTmpl = map[bool]string{true: "static", false: "stored"}[n%2 == 1]
 	}
 	if cfg.expAlt != nil {
 		r.exp, _ = sensor.NormalizeExperiment(cfg.expAlt[(n-1)%2])
@@ -427,6 +497,7 @@ func (cfg *flowConfig) runOne(n int, out io.Writer) (*clearSession, error) {
 	}
 	s := r.session()
 	fprintSessions(out, fmt.Sprintf("flow %d", n), []*clearSession{s}, false)
+	r.reportToAkm(s)
 	return s, nil
 }
 
@@ -569,6 +640,7 @@ type flowRun struct {
 	sensorProv string
 	sbsdProv   string // "ours" | "bypass" for this flow (see --alternate-sbsd)
 	sbsdCfi    string // "on" | "off" | "" (server default) for our SBSD bodies (see --sbsd-cfi)
+	sbsdTmpl   string // "static" | "stored" | "" for our SBSD bodies (see --sbsd-template)
 	exp        string // this flow's experiment arm for our sensors (normalised; "" = default)
 	expServed  string // the arm the server actually built the accounts posts with (from the context)
 	sensorKey  int    // transpose key of our posts (from the context), for --save-sensors
@@ -576,7 +648,13 @@ type flowRun struct {
 	fallback   int    // accounts posts that asked for grid_clone but came from the generator
 	sbsdWWW    string // bm_sc state after the first www challenge POST: "2" accepted, "3" refused, "-" none set
 	anchor     bool   // this flow sends anchorMs (see --anchor)
+	// submitSensor posts a sensor flagged as a form submit (f3 16384) right before username-lookup (see
+	// --submit-sensor); trigger is the flag the sensor being built carries.
+	submitSensor bool
+	trigger      string
+	sbsdSaved    []harEntryOut // --save-sensors: this flow's SBSD script GETs + POSTs, written as sbsd.har
 	email      string
+	runID      string    // the akm run this flow's calls are filed under (X-Akm-Run)
 	out        io.Writer // this flow's printout: stdout, or a buffer printed whole when the flow ends (--parallel)
 	c          tls_client.HttpClient
 	api        *stdhttp.Client // solver calls
@@ -650,6 +728,7 @@ func newFlowRun(cfg *flowConfig, n int, sensorProv, proxy string, out io.Writer)
 	}
 	return &flowRun{
 		cfg: cfg, n: n, sensorProv: sensorProv, sbsdProv: cfg.sbsd, email: email, c: c, out: out,
+		runID:  fmt.Sprintf("flow-%s-%d", cfg.stamp, n),
 		api:    &stdhttp.Client{Timeout: 6 * time.Minute, Transport: tr},
 		origin: "https://www.zalando." + cfg.country, sbsdWho: map[string]int{},
 	}, nil
@@ -693,6 +772,9 @@ func (r *flowRun) session() *clearSession {
 	if r.cfg.sbsdCfi == "alt" {
 		arm += "/cfi-" + r.sbsdCfi
 	}
+	if r.cfg.sbsdTmpl == "alt" {
+		arm += "/tmpl-" + r.sbsdTmpl
+	}
 	s := &clearSession{har: "flow", idx: r.n, start: r.start, posts: r.abck, origins: map[string]int{arm: 1 + len(r.abck)},
 		ver: r.ver, timeline: r.timeline, gap: r.gap, sbsd: r.sbsdWho, lookups: r.lookups,
 		clone: r.clone, fallback: r.fallback, sbsdWWW: r.sbsdWWW, flow: true}
@@ -718,27 +800,30 @@ func (r *flowRun) run() error {
 		}
 	}
 	r.domain = r.origin
+	var err error
+	// the homepage stays: it alone sets frsx, and /sso/login without its x-xsrf-token is a 401 "Xsrf Error" (10-30)
 	if err := r.visitShopPage(r.origin+"/", "none", "", 0); err != nil {
 		return fmt.Errorf("homepage: %w", err)
 	}
-	var err error
 	if r.xsrf, err = r.cookie(r.origin, "frsx"); err != nil {
 		return err
 	}
-	if err := r.loadPageScripts(true); err != nil {
-		return err
-	}
-	if err := r.postConsents(); err != nil {
-		return err
-	}
-	if err := r.visitShopPage(r.origin+"/nike/", "same-origin", r.origin+"/", 0); err != nil {
-		return fmt.Errorf("/nike/: %w", err)
-	}
-	if err := r.loadPageScripts(false); err != nil {
-		return err
-	}
-	if err := r.solveAkamai(); err != nil {
-		return err
+	if r.cfg.www {
+		if err := r.loadPageScripts(true); err != nil {
+			return err
+		}
+		if err := r.postConsents(); err != nil {
+			return err
+		}
+		if err := r.visitShopPage(r.origin+"/nike/", "same-origin", r.origin+"/", 0); err != nil {
+			return fmt.Errorf("/nike/: %w", err)
+		}
+		if err := r.loadPageScripts(false); err != nil {
+			return err
+		}
+		if err := r.solveAkamai(); err != nil {
+			return err
+		}
 	}
 	authorize, err := r.ssoLogin()
 	if err != nil {
@@ -763,6 +848,12 @@ func (r *flowRun) run() error {
 			return err
 		}
 		time.Sleep(r.cfg.delay)
+		if r.submitSensor && r.sensorProv == "ours" {
+			// Chrome posts one more sensor as the form is submitted, flagged 16384 (lock.har row 51, flow.har row 37)
+			if _, err := r.postSensor("submit"); err != nil {
+				return err
+			}
+		}
 		next, status, err := r.usernameLookup()
 		r.lookups = append(r.lookups, status)
 		sent := flowAbckState(r.cookieOr(flowAccounts, "_abck"))
@@ -847,6 +938,8 @@ func (r *flowRun) visitShopPage(pageURL, site, referer string, challenges int) e
 		if r.flowID, err = flowExtractFlowID(body); err != nil {
 			return err
 		}
+	} else if id, err := flowExtractFlowID(body); err == nil && r.flowID == "" {
+		r.flowID = id // the homepage carries one too: /sso/login without it is a 400
 	}
 	r.pageURL = pageURL
 	return nil
@@ -916,15 +1009,20 @@ func (r *flowRun) postConsents() error {
 }
 
 func (r *flowRun) ssoLogin() (string, error) {
-	payload := "original_uri=" + url.QueryEscape(r.origin+"/nike/") +
-		"&original_request_id=" + url.QueryEscape(r.flowID) + "&view=login"
+	payload := "original_uri=" + url.QueryEscape(r.origin+"/nike/")
+	if r.flowID != "" { // without the www pages (cfg.www off) there is no /nike/ flowId to pass on
+		payload += "&original_request_id=" + url.QueryEscape(r.flowID)
+	}
+	payload += "&view=login"
 	req, _ := http.NewRequest(http.MethodPost, r.origin+"/sso/login", strings.NewReader(payload))
-	req.Header = flowHeaders(
-		"content-length", "", "sec-ch-ua-platform", `"Windows"`, "viewport-width", flowViewport, "x-xsrf-token", r.xsrf,
+	kv := []string{"content-length", "", "sec-ch-ua-platform", `"Windows"`, "viewport-width", flowViewport}
+	kv = append(kv, "x-xsrf-token", r.xsrf)
+	kv = append(kv,
 		"sec-ch-ua", flowSecChUa, "sec-ch-ua-mobile", "?0", "dpr", "1", "user-agent", flowUA,
 		"content-type", "application/x-www-form-urlencoded", "accept", "*/*", "origin", r.origin,
 		"sec-fetch-site", "same-origin", "sec-fetch-mode", "cors", "sec-fetch-dest", "empty", "referer", r.origin+"/nike/",
 		"accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage, "cookie", "", "priority", "u=1, i")
+	req.Header = flowHeaders(kv...)
 	resp, body, err := r.do(req)
 	if err != nil {
 		return "", fmt.Errorf("/sso/login: %w", err)
@@ -1009,7 +1107,8 @@ func (r *flowRun) accountsConsents() error {
 		return fmt.Errorf("accounts consents: %w", err)
 	}
 	r.logf("GET /api/sso/consents %d", resp.StatusCode)
-	if resp.StatusCode != 200 {
+	// 404 = no consent stored for the session: what a flow that skipped the www consents POST gets (cfg.www off)
+	if resp.StatusCode != 200 && !(resp.StatusCode == 404 && !r.cfg.www) {
 		return fmt.Errorf("accounts consents: HTTP %d", resp.StatusCode)
 	}
 	return nil
@@ -1112,6 +1211,9 @@ func (r *flowRun) sbsdPayload(scriptURL, sbsdO string) (string, error) {
 		if r.sbsdCfi != "" {
 			in["cfi"] = r.sbsdCfi == "on"
 		}
+		if r.sbsdTmpl != "" {
+			in["template"] = r.sbsdTmpl
+		}
 		target = r.cfg.gofastURL + "/sbsd" // the production route; levels 0..6 (the lab levels live on /sbsd-experiment)
 		if r.cfg.sbsdLevel > 6 {
 			target = r.cfg.gofastURL + "/sbsd-experiment"
@@ -1148,6 +1250,7 @@ func (r *flowRun) postSbsd(postURL, payload, label string) error {
 		r.ensureBmLso()
 	}
 	b, _ := json.Marshal(map[string]string{"body": payload})
+	r.saveSbsd(postURL, string(b))
 	req, _ := http.NewRequest(http.MethodPost, postURL, bytes.NewReader(b))
 	req.Header = r.akamaiPostHeaders("application/json")
 	resp, _, err := r.do(req)
@@ -1181,50 +1284,9 @@ func (r *flowRun) solveSensors() error {
 	}
 	for range 3 {
 		i := r.posts
-		abck, err := r.cookie(r.domain, "_abck")
-		if err != nil {
-			return fmt.Errorf("sensor: no _abck cookie")
-		}
-		bmsz, err := r.cookie(r.domain, "bm_sz")
-		if err != nil {
-			return fmt.Errorf("sensor: no bm_sz cookie")
-		}
-		t0 := time.Now()
-		sd, err := r.sensorData(abck, bmsz)
+		newAbck, err := r.postSensor("")
 		if err != nil {
 			return err
-		}
-		took := time.Since(t0)
-		b, _ := json.Marshal(map[string]string{"sensor_data": sd})
-		req, _ := http.NewRequest(http.MethodPost, r.sensorURL, bytes.NewReader(b))
-		req.Header = r.akamaiPostHeaders("text/plain;charset=UTF-8")
-		at := time.Now()
-		resp, body, err := r.do(req)
-		if err != nil {
-			return fmt.Errorf("sensor post: %w", err)
-		}
-		r.posts++
-		r.ensureBmLso()
-		newAbck := r.cookieOr(r.domain, "_abck")
-		state := flowAbckState(newAbck)
-		since := ""
-		if r.posts == 1 {
-			since = fmt.Sprintf("  (%.1fs after the script GET)", at.Sub(r.sensorScriptAt).Seconds())
-		}
-		r.logf("sensor#%d %s %dms -> POST %d _abck ~%s~%s", r.posts, r.sensorProv, took.Milliseconds(), resp.StatusCode, state, since)
-		if r.accounts {
-			if len(r.abck) == 0 {
-				r.firstPost, r.gap = at, at.Sub(r.sensorScriptAt)
-				if d := sensor.DecodeV3(sd); d.OK {
-					r.ver = d.Section0
-				}
-			}
-			r.abck = append(r.abck, state)
-			r.timeline = append(r.timeline, state)
-			r.savePost(sd, state, at)
-		}
-		if resp.StatusCode != 201 || !strings.Contains(string(body), "success") {
-			return fmt.Errorf("sensor post: HTTP %d: %.120s", resp.StatusCode, body)
 		}
 		if flowCookieValid(newAbck, i) {
 			break
@@ -1233,12 +1295,71 @@ func (r *flowRun) solveSensors() error {
 	return nil
 }
 
+// postSensor builds the page's next sensor (trigger "submit": the one Chrome sends as a form is submitted, f3 =
+// 16384) and posts it; it returns the _abck the post left.
+func (r *flowRun) postSensor(trigger string) (string, error) {
+	abck, err := r.cookie(r.domain, "_abck")
+	if err != nil {
+		return "", fmt.Errorf("sensor: no _abck cookie")
+	}
+	bmsz, err := r.cookie(r.domain, "bm_sz")
+	if err != nil {
+		return "", fmt.Errorf("sensor: no bm_sz cookie")
+	}
+	t0 := time.Now()
+	r.trigger = trigger
+	sd, err := r.sensorData(abck, bmsz)
+	r.trigger = ""
+	if err != nil {
+		return "", err
+	}
+	took := time.Since(t0)
+	b, _ := json.Marshal(map[string]string{"sensor_data": sd})
+	req, _ := http.NewRequest(http.MethodPost, r.sensorURL, bytes.NewReader(b))
+	req.Header = r.akamaiPostHeaders("text/plain;charset=UTF-8")
+	at := time.Now()
+	resp, body, err := r.do(req)
+	if err != nil {
+		return "", fmt.Errorf("sensor post: %w", err)
+	}
+	r.posts++
+	r.ensureBmLso()
+	newAbck := r.cookieOr(r.domain, "_abck")
+	state := flowAbckState(newAbck)
+	since := ""
+	if r.posts == 1 {
+		since = fmt.Sprintf("  (%.1fs after the script GET)", at.Sub(r.sensorScriptAt).Seconds())
+	}
+	if trigger != "" {
+		since += "  [" + trigger + "]"
+	}
+	r.logf("sensor#%d %s %dms -> POST %d _abck ~%s~%s", r.posts, r.sensorProv, took.Milliseconds(), resp.StatusCode, state, since)
+	if r.accounts {
+		if len(r.abck) == 0 {
+			r.firstPost, r.gap = at, at.Sub(r.sensorScriptAt)
+			if d := sensor.DecodeV3(sd); d.OK {
+				r.ver = d.Section0
+			}
+		}
+		r.abck = append(r.abck, state)
+		r.timeline = append(r.timeline, state)
+		r.savePost(sd, state, at)
+	}
+	if resp.StatusCode != 201 || !strings.Contains(string(body), "success") {
+		return newAbck, fmt.Errorf("sensor post: HTTP %d: %.120s", resp.StatusCode, body)
+	}
+	return newAbck, nil
+}
+
 // sensorData asks the flow's sensor provider for the next sensor of this page's sequence.
 func (r *flowRun) sensorData(abck, bmsz string) (string, error) {
 	if r.sensorProv == "ours" {
 		in := map[string]any{
 			"abck": abck, "bmsz": bmsz, "version": "3", "pageUrl": r.pageURL, "userAgent": flowUA,
 			"scriptUrl": r.sensorURL, "acceptLanguage": flowAcceptLanguage, "ip": r.ip,
+		}
+		if r.trigger != "" {
+			in["trigger"] = r.trigger
 		}
 		if r.sensorCtx != "" {
 			in["context"] = r.sensorCtx
@@ -1318,6 +1439,65 @@ func (r *flowRun) sensorData(abck, bmsz string) (string, error) {
 	return out.SensorData, nil
 }
 
+// mode is this flow's arm as the akm dashboard shows it: its Runs tab splits an A/B run by it.
+func (r *flowRun) mode() string {
+	if r.cfg.canary {
+		return "canary"
+	}
+	return "flow sensor=" + r.sensorProv + " sbsd=" + r.sbsdProv
+}
+
+// akmHeaders marks a call to a hosted gofast: its key (--akm-key, which wins over the X-API-Key bypass.fast
+// gets), this flow's run and its arm.
+func (r *flowRun) akmHeaders(req *stdhttp.Request) {
+	if r.cfg.akmKey != "" {
+		req.Header.Set("X-Akm-Key", r.cfg.akmKey)
+	}
+	req.Header.Set("X-Akm-Run", r.runID)
+	req.Header.Set("X-Akm-Mode", r.mode())
+}
+
+// reportToAkm files the finished flow as a run on a hosted gofast (akm): its arm, one line saying how it went,
+// and the verdict, so a run against akm.kubap.pl lands in the Runs tab per arm, bypass flows included. A
+// gofast without the akm layer answers 404, which is ignored, like every error here.
+func (r *flowRun) reportToAkm(s *clearSession) {
+	post := func(path string, v any) {
+		body, _ := json.Marshal(v)
+		req, err := stdhttp.NewRequest(stdhttp.MethodPost, r.cfg.gofastURL+path, bytes.NewReader(body))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-API-Key", r.cfg.bypassKey)
+		r.akmHeaders(req)
+		if resp, err := r.api.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}
+	// one event per thing the flow proves, so the dashboard counts them (the canary panel reads the steps by name):
+	// sensor = the accounts _abck cleared, lookup = username-lookup answered 200, challenge = the www hard challenge
+	// was accepted (only when one came up)
+	now := time.Now().UTC()
+	ev := func(step string, ok bool, msg string) map[string]any {
+		return map[string]any{"at": now, "level": map[bool]string{true: "INFO", false: "ERROR"}[ok], "step": step, "msg": msg}
+	}
+	lookup := false
+	for _, st := range s.lookups {
+		lookup = lookup || st == 200
+	}
+	events := []map[string]any{
+		ev("sensor", s.clearedAt > 0, fmt.Sprintf("accounts _abck %v, cleared at post %d", s.posts, s.clearedAt)),
+		ev("lookup", lookup, fmt.Sprintf("username-lookup %v", s.lookups)),
+	}
+	if s.sbsdWWW == "2" || s.sbsdWWW == "3" {
+		events = append(events, ev("challenge", s.sbsdWWW == "2", "www hard challenge bm_sc="+s.sbsdWWW))
+	}
+	passed := s.clearedAt > 0 && lookup && s.sbsdWWW != "3"
+	detail := fmt.Sprintf("accounts _abck %v, cleared at post %d, lookups %v, www sbsd %s", s.posts, s.clearedAt, s.lookups, s.sbsdWWW)
+	post("/v1/runs/events", map[string]any{"runId": r.runID, "mode": r.mode(), "account": r.email, "events": events})
+	post("/v1/report", map[string]any{"runId": r.runID, "kind": "run", "passed": passed, "detail": detail})
+}
+
 // solver posts a JSON body to a solver (bypass.fast or the local gofast) and returns the raw answer.
 // Bodies over 8 KiB are gzipped for bypass.fast, as its docs ask.
 func (r *flowRun) solver(target string, in any) ([]byte, error) {
@@ -1344,6 +1524,9 @@ func (r *flowRun) solver(target string, in any) ([]byte, error) {
 	}
 	if r.cfg.bypassKey != "" {
 		req.Header.Set("X-API-Key", r.cfg.bypassKey)
+	}
+	if !toBypass { // a hosted gofast (akm) files the call under this flow's run and arm
+		r.akmHeaders(req)
 	}
 	resp, err := r.api.Do(req)
 	if err != nil {
