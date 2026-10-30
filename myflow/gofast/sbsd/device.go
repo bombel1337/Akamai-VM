@@ -39,7 +39,30 @@ var (
 	rePipe6    = regexp.MustCompile(`^[0-9]{6}(\|[0-9]{6})+$`)
 	reFullVer  = regexp.MustCompile(`^([0-9]{2,3})\.0\.[0-9]+\.[0-9]+$`)
 	errNoDonor = errors.New("sbsd: no donor device in the store")
+	// ErrEncodedDevice: the device rung recognises values by shape, and an encoding build (d7b9 on) sends its device
+	// values shifted, so none has a shape it knows (73b9: 0 renderers, 0 vendors). Level 1 serves such builds.
+	ErrEncodedDevice = errors.New("sbsd: the device rung does not read an encoding build's values")
 )
+
+// EncodesValues reports whether the message's device values are encoded: its user agent reads as one only under a
+// shift of encAlphabet.
+func (f *FirstPost) EncodesValues() bool {
+	for _, kv := range f.Signals {
+		var s string
+		if json.Unmarshal(kv.Raw, &s) != nil || len(s) < 40 {
+			continue
+		}
+		if strings.HasPrefix(s, "Mozilla/5.0 (") {
+			return false
+		}
+		for k := 1; k < len(encAlphabet); k++ {
+			if strings.HasPrefix(shiftAlpha(s, -k), "Mozilla/5.0 (") {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // gpuDonor is one real GPU: the three values travel together.
 type gpuDonor struct{ renderer, vendor, hex string }
@@ -139,6 +162,9 @@ func (f *FirstPost) WithFreshDevice(pool *DevicePool, rng *rand.Rand) (*FirstPos
 	if pool == nil || len(pool.gpus) == 0 {
 		return nil, errNoDonor
 	}
+	if f.EncodesValues() {
+		return nil, ErrEncodedDevice
+	}
 	vals := distinctByShape(f)
 	if len(vals[reANGLE]) != 1 || len(vals[reVendor]) != 1 || len(vals[reHex64]) != 1 {
 		return nil, fmt.Errorf("sbsd: template GPU values are not one renderer/vendor/hash (%d/%d/%d)",
@@ -210,8 +236,8 @@ func (f *FirstPost) WithFreshDevice(pool *DevicePool, rng *rand.Rand) (*FirstPos
 }
 
 // BuildBodyDevice is BuildBodyFor at level 1 with a fresh device per call (LevelDevice).
-func BuildBodyDevice(b Build, scriptURL, pageURL string, now time.Time, rng *rand.Rand, pool *DevicePool) (string, error) {
-	return buildBody(b, scriptURL, pageURL, func(base *FirstPost) (*FirstPost, error) {
+func BuildBodyDevice(b Build, scriptURL, pageURL, ua string, now time.Time, rng *rand.Rand, pool *DevicePool) (string, error) {
+	return buildBody(b, scriptURL, pageURL, ua, func(base *FirstPost) (*FirstPost, error) {
 		m, err := base.Mutate(LevelFresh, now, rng, nil)
 		if err != nil {
 			return nil, err

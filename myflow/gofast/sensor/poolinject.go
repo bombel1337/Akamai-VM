@@ -270,6 +270,22 @@ func SecChUaFor(ua string) (string, bool) {
 // that never shipped.
 func KnownChromeUACH(ua string) bool { return LearnChromeUA(ua) }
 
+// BrandsJSON is a major's navigator.userAgentData brand list as Chrome serialises it: full=false the brands form
+// (`[{"brand":"Not:A-Brand","version":"8"},…]`), full=true the fullVersionList form. ok is false for a major with
+// no UA-CH profile. The SBSD bodies carry both lists (sbsd.SetChrome).
+func BrandsJSON(major string, full bool) (string, bool) { return brandsJSON(major, full) }
+
+// ChromeFullVersion is a major's uaFullVersion ("156.0.8078.48"), or "" for a major with no profile.
+func ChromeFullVersion(major string) string {
+	if b := chromeBuildFor(major); b != "" {
+		return major + ".0." + b
+	}
+	return ""
+}
+
+// ChromeMajorOf is the Chrome major of a UA ("" if it names none).
+func ChromeMajorOf(ua string) string { return chromeMajor(ua) }
+
 func chromeBuildFor(major string) string {
 	if v := config.Get("GOFAST_CHROME_BUILD"); v != "" {
 		return v

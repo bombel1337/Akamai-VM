@@ -19,6 +19,7 @@ import (
 
 	"gofast/sbsd"
 	"gofast/akamai/config"
+	"gofast/sensor"
 )
 
 // sbsdExperimentRequest asks for the body of one rung of the strictness ladder for a LIVE page load. It is the
@@ -221,6 +222,16 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 	if err != nil {
 		return sbsdReply{}, http.StatusBadRequest, fmt.Errorf("script is not base64: %w", err)
 	}
+	// the body's Chrome follows the client's (sbsd.SetChrome): a template is a donor's real body and says the donor's
+	// release (154) where the client presents 156 in its UA and Sec-CH-UA. Without a ua the client is ours (flowUA).
+	// A major with no UA-CH profile is refused, as /sensor refuses it: the body would name a browser that never existed.
+	ua := req.UA
+	if ua == "" {
+		ua = flowUA
+	}
+	if !sensor.KnownChromeUACH(ua) {
+		return sbsdReply{}, http.StatusBadRequest, fmt.Errorf("no UA-CH profile for this browser (%q): the body would carry a Chrome build that does not match the Sec-CH-UA you send; use a released Chrome, or add the major to sensor.chromeUACH", ua)
+	}
 	st, err := openSbsdStore("")
 	if err != nil {
 		return sbsdReply{}, http.StatusInternalServerError, fmt.Errorf("store: %w", err)
@@ -367,7 +378,7 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 	var body string
 	switch sbsd.Level(level) {
 	case sbsd.LevelDevice:
-		body, err = sbsd.BuildBodyDevice(b, req.ScriptURL, req.URL, sbsdNow(req.NowMs), rand.New(rand.NewSource(time.Now().UnixNano())), sbsd.PoolFromStore(st))
+		body, err = sbsd.BuildBodyDevice(b, req.ScriptURL, req.URL, ua, sbsdNow(req.NowMs), rand.New(rand.NewSource(time.Now().UnixNano())), sbsd.PoolFromStore(st))
 	case sbsd.LevelLiveRetimed:
 		// GOFAST_SBSD_LIVE_SHIFT_MS=<n>: move the live body's times by exactly n ms instead of placing them at now
 		// (0 = the live body re-encoded unchanged, the control; negative = older). Maps the edge's time rule.
@@ -387,7 +398,7 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 			fmt.Fprintf(os.Stderr, "gofast serve: sbsd live_retimed %s: epoch moved %+d ms (%s)\n", sbsd.HostOf(req.ScriptURL), moved, mode)
 		}
 	default:
-		body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, sbsd.Level(level), sbsdNow(req.NowMs))
+		body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
 	}
 	var ambiguous *sbsd.AmbiguousSeedError
 	if errors.As(err, &ambiguous) && level == int(sbsd.LevelFewer) && autolearn {
@@ -397,7 +408,7 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 			fmt.Fprintf(os.Stderr, "gofast serve: sbsd autolearn build %s: %v\n", id, serr)
 		} else {
 			b = settled
-			body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, sbsd.Level(level), sbsdNow(req.NowMs))
+			body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
 		}
 	}
 	if err != nil {
@@ -421,7 +432,7 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 		}
 	}
 	if sbsdCfiWanted(req, level) {
-		fixed, info, cerr := sbsdFixChecksums(script, req.ScriptURL, req.URL, req.UA, req.SbsdO, body, b.Constants.TransposeSeed)
+		fixed, info, cerr := sbsdFixChecksums(script, req.ScriptURL, req.URL, ua, req.SbsdO, body, b.Constants.TransposeSeed)
 		if cerr != nil {
 			// no silent fallback: a body with the template's checksums is the known-refused case
 			return sbsdReply{}, http.StatusUnprocessableEntity, fmt.Errorf("build %s checksums: %w", id, cerr)
@@ -460,8 +471,8 @@ type sbsdResponse struct {
 //	POST /sbsd {mode?, url, ua, script, script_url, sbsd_o, accept_language} -> {body, script_id, success, ...}
 //
 // It builds the level-1 ("fresh") body, which cleared 18/18 username lookups end to end with no provider call
-// (PLAN 10-15, runs\e2e-2/3). ua, sbsd_o and accept_language are accepted for shape compatibility and do not enter
-// the body (RE_STATE 10-14 B3a: the script reads bm_so only to gate its own POST). A build it has not seen is
+// (PLAN 10-15, runs\e2e-2/3). ua sets the body's Chrome release (UA, brands, uaFullVersion: sbsd.SetChrome; default
+// flowUA); sbsd_o keys the checksum pair; accept_language is accepted for shape compatibility. A build it has not seen is
 // learned from one bypass.fast call under GOFAST_SBSD_AUTOLEARN=1 (the caller's x-api-key, else $BYPASS_API_KEY);
 // that one answer is bypass's own body, marked `passthrough`. `level` (0..4) overrides the rung for experiments.
 // Errors answer success:false with a non-200 status: 400 bad input, 409 build not learned, 422 cannot build, 502

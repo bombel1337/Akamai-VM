@@ -288,7 +288,9 @@ func sbsdLearnStatic(script []byte, scriptURL string) (sbsd.Build, error) {
 // node stand in for it when it reads only `arguments` (9fae: 422 "reads the browser (\")").
 // v6 (10-29) answers the tests no donor has from node (3fbb/cf80: 126 signals), lets node overrule a weak donor
 // pairing whose value has another form (cf80's challenge 0/5), and resolves AccentColor / the focus ring as Chrome.
-const sbsdStaticFormat = "static v6"
+// v7 (10-30) learns node's answers with the setCv hook hidden from Object.prototype's listings: the test that sends
+// the extra names answered "setCv" where Chrome answers its code (3f25's AP496: "setCv", now "0" as bypass's 56c4).
+const sbsdStaticFormat = "static v7"
 
 // sbsdStaticCurrent reports whether a stored build is up to date: anything not learned statically is, and a static
 // one is when the current builder made it.

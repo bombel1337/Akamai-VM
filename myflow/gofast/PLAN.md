@@ -320,6 +320,32 @@ Chrome 154.0.8037.x (156.0.8078.48 since 10-28), many canvas and voice hashes; p
   403 `halt` on all 3 attempts). 2 flows died before a sensor session on the network (accounts /authorize GET, an
   SBSD script fetch timing out), not on our bodies.
 
+**10-30 (night): SBSD bodies follow the client's Chrome; the setCv leak (N4's FZ5) hidden.**
+- Every stored SBSD template says Chrome 154 (48/48 in sbsd_builds.json; f1ea's is static, mapped from donor 3ee9),
+  and nothing moved it: ab156-1030's bodies of f1ea, ours 105/105 Chrome 154, bypass's 104/104 156, next to an app
+  that sends 156 in its UA and Sec-CH-UA. Seven signals per page carry it (f1ea: UA, appVersion, uaFullVersion and
+  the brands / fullVersionList lists, page copies at shift 65, worker copies at 67). `sbsd.SetChrome` (sbsd/browser.go)
+  rewrites each under the shift that makes it one of those forms, as `normalizeUAVersion` does for the sensor
+  (brand lists rebuilt from `chromeUACH`: GREASE name, version and position). /sbsd takes the request's `ua` (default
+  flowUA) and refuses a major with no UA-CH profile, as /sensor does. f1ea's real template through it: the 10 version
+  signals byte-equal to bypass's 156 bodies, nothing else changed. Note dst-1030 got www 7/7 with the 154 bodies, so
+  the version was not what failed ab156 (the stale date was); this removes a UA ↔ UA-CH contradiction, not a known refusal.
+- sbsdrun.js: `Object.getOwnPropertyNames` / `Reflect.ownKeys` of Object.prototype no longer list the setCv hook.
+  3720's yk620 (`FZ5(np({}))`): node "setCv" → "6M", Chrome's real answer.
+- sbsdrun.js's `navigator.userAgentData` was Chrome 146 (brands, uaFullVersion, empty fullVersionList): it now takes
+  the UA's release from Go (`SBSD_BRANDS` / `SBSD_FULL_VERSION_LIST` / `SBSD_UA_FULL_VERSION`, runSbsdOracle).
+- Static builder **v7**: every static template is learned again on its next request, without the leaked answer.
+- our.har / their.har (the app, 10-30): ours build 3f25 (AP496 "setCv", AP974 "MA=="), bypass build 56c4 (mY017 "0",
+  mY718 "4"). AP496 is FZ5 — now "0". AP974 is NOT mY718: both are rotating VM tests, and they rotate per build.
+  56c4 learned statically here gives mY718 "4" as bypass does, and 3f25's own test answers "MA==" in node and the
+  emulator. Our static 56c4 vs bypass's real 56c4 bodies, every signal constant across bypass's bodies: only the
+  version (fixed per body by SetChrome), the page URL (per request), dpr 1.25/1 and net rtt 0/-1 (the donor's device).
+- Device rung (level 5): refuses encoding builds (`ErrEncodedDevice`, 73b9); it reads values by shape.
+- Live 23:29 (runs\chrome156-1030.log, server 4582be1+dirty jsrun a2bf67008318, 30 all-ours flows, the dst-1030
+  flags): **www hard challenge 7/7**, accounts `_abck` 29/30 by p3 (S7 never cleared), lookups 28/30 all first try.
+  The 2 failures (S14, S22) are the same 403 `halt` on all 3 lookup attempts as dst-1030's 2: the UA ↔ UA-CH
+  contradiction was not their cause. The first SBSD post of a new build took ~1.4 s (the v7 relearn).
+
 # Plan v5 (2026-10-18): new SBSD builds without bypass — static script reading
 
 The only provider call left: autolearn's one bypass.fast body per new SBSD build and page (a few a day). It supplies

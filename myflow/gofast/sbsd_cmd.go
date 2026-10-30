@@ -63,8 +63,8 @@ func openSbsdStore(path string) (*sbsd.Store, error) {
 }
 
 // sbsdMakeBody builds the body of one rung for a build, taking the other builds' names from the store for the
-// renamed rung.
-func sbsdMakeBody(st *sbsd.Store, b sbsd.Build, scriptURL, pageURL string, level sbsd.Level, now time.Time) (string, error) {
+// renamed rung. ua is the client's browser ("" keeps the template's Chrome).
+func sbsdMakeBody(st *sbsd.Store, b sbsd.Build, scriptURL, pageURL, ua string, level sbsd.Level, now time.Time) (string, error) {
 	var other []string
 	if level == sbsd.LevelRenamed {
 		for _, o := range st.Others(b.ID) {
@@ -77,7 +77,7 @@ func sbsdMakeBody(st *sbsd.Store, b sbsd.Build, scriptURL, pageURL string, level
 			return "", errors.New("the renamed rung needs a second learned build to borrow names from")
 		}
 	}
-	return sbsd.BuildBodyFor(b, scriptURL, pageURL, level, now, rand.New(rand.NewSource(now.UnixNano())), other)
+	return sbsd.BuildBodyFor(b, scriptURL, pageURL, ua, level, now, rand.New(rand.NewSource(now.UnixNano())), other)
 }
 
 func runSbsd(args []string) error {
@@ -321,7 +321,7 @@ func sbsdLadder(st *sbsd.Store, scriptFile, scriptURL, level string) error {
 	}
 	now := time.Now()
 	for _, l := range levels {
-		body, err := sbsdMakeBody(st, b, scriptURL, "", l, now)
+		body, err := sbsdMakeBody(st, b, scriptURL, "", flowUA, l, now)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "level %d (%s): %v\n", int(l), l, err)
 			continue

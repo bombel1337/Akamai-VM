@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gofast/sensor"
 )
 
 // builds.go remembers what was learned about each SBSD script BUILD, so that after one real body of a build has
@@ -307,21 +309,23 @@ func LearnBuild(scriptBytes string, samples []Sample, from string, now time.Time
 // BuildBody makes a message at a ladder level for one page load of a learned build: the level's mutation of the
 // build's template, encoded under this page load's cipher seed and the build's transpose seed.
 func BuildBody(b Build, scriptURL string, level Level, now time.Time, rng *rand.Rand, otherKeys []string) (string, error) {
-	return BuildBodyFor(b, scriptURL, "", level, now, rng, otherKeys)
+	return BuildBodyFor(b, scriptURL, "", "", level, now, rng, otherKeys)
 }
 
 // BuildBodyFor is BuildBody for a known page: the message carries the URL of the page the script runs on (every
 // real body does — `KV822` in build f2cc is www.zalando.pl/nike/ on one page and the accounts login URL on
 // another), so when pageURL is given the template's page URL is replaced by it. A template with zero or several
-// URL-valued signals is left alone: which one is the page is then a guess.
-func BuildBodyFor(b Build, scriptURL, pageURL string, level Level, now time.Time, rng *rand.Rand, otherKeys []string) (string, error) {
-	return buildBody(b, scriptURL, pageURL, func(base *FirstPost) (*FirstPost, error) {
+// URL-valued signals is left alone: which one is the page is then a guess. ua, when given, is the browser the client
+// presents: the message's Chrome release follows it (SetChrome); "" keeps the template's.
+func BuildBodyFor(b Build, scriptURL, pageURL, ua string, level Level, now time.Time, rng *rand.Rand, otherKeys []string) (string, error) {
+	return buildBody(b, scriptURL, pageURL, ua, func(base *FirstPost) (*FirstPost, error) {
 		return base.Mutate(level, now, rng, otherKeys)
 	})
 }
 
-// buildBody turns the page's template into a body: mutate, set the page URL, encode for this page load.
-func buildBody(b Build, scriptURL, pageURL string, mutate func(*FirstPost) (*FirstPost, error)) (string, error) {
+// buildBody turns the page's template into a body: mutate, move it to the client's Chrome, set the page URL, encode
+// for this page load.
+func buildBody(b Build, scriptURL, pageURL, ua string, mutate func(*FirstPost) (*FirstPost, error)) (string, error) {
 	cs, err := CipherSeed(scriptURL)
 	if err != nil {
 		return "", err
@@ -338,6 +342,15 @@ func buildBody(b Build, scriptURL, pageURL string, mutate func(*FirstPost) (*Fir
 	m, err := mutate(base)
 	if err != nil {
 		return "", err
+	}
+	if ua != "" {
+		major := sensor.ChromeMajorOf(ua)
+		if major == "" {
+			return "", fmt.Errorf("sbsd: %q is not a Chrome user agent", ua)
+		}
+		if _, err := m.SetChrome(major); err != nil {
+			return "", err
+		}
 	}
 	msg := m.Marshal()
 	if pageURL != "" {

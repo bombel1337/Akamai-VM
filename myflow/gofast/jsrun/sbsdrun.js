@@ -251,6 +251,17 @@ const NATIVE = new WeakMap();
   NATIVE.set(ts, 'toString');
   Function.prototype.toString = ts;
 }
+// The checksum hook (setCv, above) is an accessor on Object.prototype, and a test lists Object.prototype's own names
+// against Chrome's twelve and sends the extras (3720's yk620, FZ5(np({})): Chrome "6M", node "setCv" — PLAN N4).
+// Chrome has no such name, so the listings do not show it.
+{
+  const HIDDEN = new Set(['setCv']);
+  const oNames = Object.getOwnPropertyNames, oOwnKeys = Reflect.ownKeys;
+  const getOwnPropertyNames = function getOwnPropertyNames(o) { const r = oNames(o); return o === Object.prototype ? r.filter(k => !HIDDEN.has(k)) : r; };
+  const ownKeys = function ownKeys(o) { const r = oOwnKeys(o); return o === Object.prototype ? r.filter(k => !HIDDEN.has(k)) : r; };
+  NATIVE.set(getOwnPropertyNames, 'getOwnPropertyNames'); NATIVE.set(ownKeys, 'ownKeys');
+  Object.getOwnPropertyNames = getOwnPropertyNames; Reflect.ownKeys = ownKeys;
+}
 // navigator's properties live on Navigator.prototype as native getters, as in Chrome: the build tests reading them
 // check Object.getOwnPropertyDescriptor(navigator.__proto__, "plugins").get is native (3720's 1V/3d codes), and a
 // property of the instance itself is a tell.
@@ -263,13 +274,26 @@ const asNavigator = (fields) => {
   }
   return Object.create(proto);
 };
+// navigator.userAgentData of the UA's release: SBSD_BRANDS / SBSD_FULL_VERSION_LIST / SBSD_UA_FULL_VERSION from the
+// Go side (sensor.chromeUACH, GREASE brand included), so node does not answer for another Chrome than the UA names.
+const UACH = (() => {
+  const maj = (UA.match(/Chrome\/(\d+)/) || [])[1] || '156';
+  const brands = _P.env.SBSD_BRANDS ? JSON.parse(_P.env.SBSD_BRANDS) : [{ brand: 'Chromium', version: maj }, { brand: 'Google Chrome', version: maj }];
+  const fullVersionList = _P.env.SBSD_FULL_VERSION_LIST ? JSON.parse(_P.env.SBSD_FULL_VERSION_LIST) : [];
+  const uaFullVersion = _P.env.SBSD_UA_FULL_VERSION || maj + '.0.0.0';
+  return {
+    brands, mobile: false, platform: 'Windows',
+    getHighEntropyValues: () => Promise.resolve({ architecture: 'x86', bitness: '64', brands, mobile: false, model: '', platform: 'Windows', platformVersion: '19.0.0', uaFullVersion, fullVersionList, wow64: false }),
+    toJSON() { return { brands, mobile: false, platform: 'Windows' }; },
+  };
+})();
 global.navigator = new Proxy(asNavigator({
   userAgent: UA, platform: 'Win32', languages: ['pl-PL', 'pl', 'en-US', 'en'], language: 'pl-PL',
   hardwareConcurrency: 16, deviceMemory: 8, maxTouchPoints: 0, webdriver: false, pdfViewerEnabled: true, vibrate() { return true },
   plugins: { length: 5, refresh() {}, item() { return null }, namedItem() { return null } }, mimeTypes: { length: 2 },
   vendor: 'Google Inc.', vendorSub: '', appVersion: UA.replace('Mozilla/', ''), appName: 'Netscape', appCodeName: 'Mozilla',
   product: 'Gecko', productSub: '20030107', doNotTrack: null, cookieEnabled: true, onLine: true,
-  userAgentData: { brands: [{ brand: 'Chromium', version: '146' }, { brand: 'Google Chrome', version: '146' }], mobile: false, platform: 'Windows', getHighEntropyValues: () => Promise.resolve({ architecture: 'x86', bitness: '64', platformVersion: '15.0.0', uaFullVersion: '146.0.0.0', fullVersionList: [] }) },
+  userAgentData: UACH,
   connection: { effectiveType: '4g', rtt: 50, downlink: 10, type: 'wifi', saveData: false, addEventListener() {} },
   permissions: { query: () => Promise.resolve({ state: 'granted', addEventListener() {} }) },
   mediaDevices: { enumerateDevices: () => Promise.resolve([]) }, getBattery: () => Promise.resolve({ charging: true, level: 1, addEventListener() {} }),

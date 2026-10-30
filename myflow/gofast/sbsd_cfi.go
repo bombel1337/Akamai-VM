@@ -18,6 +18,7 @@ import (
 	"gofast/akamai/config"
 	"gofast/akamai/proc"
 	"gofast/sbsd"
+	"gofast/sensor"
 )
 
 // The SBSD checksum pair (RE_STATE 2026-10-16): two signals of every first post are computed from the session's bm_so,
@@ -159,6 +160,14 @@ func runSbsdOracle(script []byte, ua string, env ...string) ([]byte, error) {
 	}
 	if ua == "" {
 		ua = flowUA
+	}
+	// navigator.userAgentData of the UA's release, so node's answers describe the browser the body names
+	if major := sensor.ChromeMajorOf(ua); major != "" {
+		brands, ok1 := sensor.BrandsJSON(major, false)
+		full, ok2 := sensor.BrandsJSON(major, true)
+		if ver := sensor.ChromeFullVersion(major); ok1 && ok2 && ver != "" {
+			env = append(env, "SBSD_BRANDS="+brands, "SBSD_FULL_VERSION_LIST="+full, "SBSD_UA_FULL_VERSION="+ver)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

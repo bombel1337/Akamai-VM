@@ -153,7 +153,7 @@ func sbsdFormatProblems(readDir string, b sbsd.Build) []string {
 func sbsdCheckBuild(b sbsd.Build, script []byte, scriptURL, readDir string) sbsd.Check {
 	problems := sbsdFormatProblems(readDir, b)
 	page := "https://" + sbsd.HostOf(scriptURL) + "/"
-	body, err := sbsdMakeBody(nil, b, scriptURL, page, sbsd.LevelFresh, time.Now())
+	body, err := sbsdMakeBody(nil, b, scriptURL, page, flowUA, sbsd.LevelFresh, time.Now())
 	if err == nil {
 		_, _, err = sbsdFixChecksums(script, scriptURL, page, "", sbsdSampleBmSo, body, b.Constants.TransposeSeed)
 	}

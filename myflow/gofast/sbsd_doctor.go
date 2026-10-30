@@ -322,7 +322,11 @@ func sbsdDoctor(arg, scriptURL, page, bmSo, ua string) error {
 	}
 	stage("format", time.Since(t), ferr)
 	t = time.Now()
-	body, err := sbsdMakeBody(nil, b, scriptURL, page, sbsd.LevelFresh, time.Now())
+	bodyUA := ua
+	if bodyUA == "" {
+		bodyUA = flowUA
+	}
+	body, err := sbsdMakeBody(nil, b, scriptURL, page, bodyUA, sbsd.LevelFresh, time.Now())
 	var info sbsdCfi
 	if err == nil {
 		_, info, err = sbsdFixChecksums(script, scriptURL, page, ua, bmSo, body, b.Constants.TransposeSeed)

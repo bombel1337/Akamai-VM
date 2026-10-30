@@ -182,6 +182,11 @@ func TestSbsdProductionRouteSpeaksBypassShape(t *testing.T) {
 		"mode": "sbsd", "url": "https://www.zalando.pl/nike/", "ua": "Mozilla/5.0", "accept_language": "pl-PL",
 		"script": base64.StdEncoding.EncodeToString([]byte(fx.Script)), "script_url": fx.ScriptUrl, "sbsd_o": "X~Y~3",
 	}
+	// a UA with no Chrome release in it is refused, as /sensor refuses it: the body's brands follow the UA
+	if code, o := call(reqBody); code != http.StatusBadRequest || o.Success {
+		t.Fatalf("a UA with no UA-CH profile: %d %+v, want 400", code, o)
+	}
+	reqBody["ua"] = flowUA
 	var out sbsdResponse
 	for i := 0; i <= len(firstPosts); i++ {
 		code, o := call(reqBody)
