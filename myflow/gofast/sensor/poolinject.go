@@ -283,6 +283,42 @@ func ChromeFullVersion(major string) string {
 	return ""
 }
 
+// chromeBuildsSeen are the patch builds of a major real clients were seen on. One build on every session is a
+// fingerprint of its own: on 10-31 (runs\vt-ab1031) ours said 156.0.8078.48 on all 10 sessions, sensor and SBSD,
+// while bypass.fast's bodies spread over .48/.49/.73/.74/.76/.79 (every one decoded from its userAgentData).
+// A major missing here has only its chromeUACH build.
+var chromeBuildsSeen = map[string][]string{
+	"156": {"8078.48", "8078.49", "8078.73", "8078.74", "8078.76", "8078.79"},
+}
+
+// PickChromeFullVersion draws a uaFullVersion of the major from the builds seen on it ("" for a major with no
+// profile). GOFAST_CHROME_BUILD pins it, as it pins ChromeFullVersion.
+func PickChromeFullVersion(major string, rng *rand.Rand) string {
+	builds := chromeBuildsSeen[major]
+	if config.Get("GOFAST_CHROME_BUILD") != "" || len(builds) == 0 || rng == nil {
+		return ChromeFullVersion(major)
+	}
+	if _, ok := uachFor(major); !ok {
+		return ""
+	}
+	return major + ".0." + builds[rng.Intn(len(builds))]
+}
+
+// BrandsJSONFull is the fullVersionList of a major at one uaFullVersion ("156.0.8078.73").
+func BrandsJSONFull(full string) (string, bool) {
+	major, build, ok := strings.Cut(full, ".0.")
+	if !ok {
+		return "", false
+	}
+	return brandsJSONBuild(major, build, true)
+}
+
+// NOTE: the sensor does NOT rotate its Chrome patch build per session. A version was tried on 2026-10-31
+// (withSessionChromeBuild) to answer value-table lead 3 (ours pinned .48 vs bypass's .49–.79 spread); it was
+// reverted the same day — the grids it produced were byte-identical to the pinned ones in the control, and the
+// afternoon's _abck regression was device/IP reputation from pool reuse, not the patch level. PickChromeFullVersion
+// stays for SBSD (sbsd/donor.go), where bodies are made fresh, not replayed from a cleared real session.
+
 // ChromeMajorOf is the Chrome major of a UA ("" if it names none).
 func ChromeMajorOf(ua string) string { return chromeMajor(ua) }
 
@@ -297,11 +333,15 @@ func chromeBuildFor(major string) string {
 // brandsJSON renders a major's brand list. full=false gives the brands[] form ("152"), full=true the
 // fullVersionList form ("152.0.7977.75"), with the GREASE brand padded to "<ver>.0.0.0" as Chrome does.
 func brandsJSON(major string, full bool) (string, bool) {
+	return brandsJSONBuild(major, chromeBuildFor(major), full)
+}
+
+// brandsJSONBuild is brandsJSON at a given patch build of the major.
+func brandsJSONBuild(major, build string, full bool) (string, bool) {
 	e, ok := uachFor(major)
 	if !ok {
 		return "", false
 	}
-	build := chromeBuildFor(major)
 	var b strings.Builder
 	b.WriteByte('[')
 	for i, br := range e.Brands {

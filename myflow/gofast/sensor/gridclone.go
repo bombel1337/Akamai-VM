@@ -53,8 +53,28 @@ func clonePick(anchorMs int64, activity []*LoginActivity) int {
 			}
 		}
 	}
-	return rand.New(rand.NewSource(anchorMs ^ 0x636c6f6e65)).Intn(len(gridPool)) // "clone"
+	r := rand.New(rand.NewSource(anchorMs ^ 0x636c6f6e65)) // "clone"
+	if expOn(activity, "clone_rich") && len(richClones) > 0 {
+		return richClones[r.Intn(len(richClones))]
+	}
+	return r.Intn(len(gridPool))
 }
+
+// richCloneMc is the mouse-event count a recording's last post needs for clone_rich. The app's passcode submit
+// is a quiet continuation of that post, so its mc/mevl/tovl/tst are what Account Protector sees: bypass's
+// cleared passcode carried mc 95 / tst 193 s, ours (a thin draw) mc 21 / tst 79 s and was halted.
+const richCloneMc = 60
+
+// richClones are the pool sessions whose last post has at least richCloneMc mouse events.
+var richClones = func() []int {
+	var out []int
+	for i, p := range gridPool {
+		if n := len(p.Posts); n > 0 && gridInt(p.Posts[n-1].Canon, "mc") >= richCloneMc {
+			out = append(out, i)
+		}
+	}
+	return out
+}()
 
 // clonePinIndex reads a `clone_pin_<n>` toggle; ok only for an index inside this build's pool.
 func clonePinIndex(toggle string) (int, bool) {

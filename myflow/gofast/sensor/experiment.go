@@ -114,6 +114,8 @@ func clickAt(idx, t int, where *mouseRow, first mouseRow) mouseRow {
 //	clone_age_late  with grid_clone: claim the clone's ages 1.5-2.5 s after its last event (the reverse probe)
 //	clone_device_pool  with grid_clone: a different pool machine per session (when the recorded path fits)
 //	mouse60     mouse rows at ~60 Hz and no zero-distance moves (bypass: 16-17 ms, 0-3 repeats; ours 8-10 ms, 7-28)
+//	clone_rich  with grid_clone: draw only recordings whose last post has mc >= 60 (richClones), so the
+//	            passcode submit (a quiet continuation of that post) carries a mature session (bypass: mc 95)
 //	clone_pin_<n>  grid_clone (implied) replaying pool session n in every session instead of one drawn per
 //	            session (Plan v3 S1, replay durability); n must be inside this build's pool. Add
 //	            clone_mouse_shift to match the default arm.
@@ -124,7 +126,7 @@ var experimentNames = map[string]bool{
 	"mouse60": true, "grid_clone": true, "clone_sww_odd": true, "clone_meta_ours": true, "clone_device_ours": true,
 	"clone_mouse_ours": true, "clone_misc_ours": true, "mouse_pool": true,
 	"mouse_pool_c": true, "clone_mouse_shift": true, "age_at_event": true, "clone_age_late": true,
-	"clone_device_pool": true,
+	"clone_device_pool": true, "clone_rich": true,
 }
 
 // bypassShape is what bypass_shape switches on: every difference between our posts and bypass's on the same

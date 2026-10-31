@@ -124,10 +124,15 @@ func refreshZone(g string, anchorMs int64) string {
 			g = SetGridField(g, k, strconv.Quote(akamaiDateLike(cur, anchorMs)))
 		}
 	}
-	if zoneOf == "" {
-		return g
+	// The opening post has no s025/s026 (sww is just {"s024":-1}) but still carries fpt. Its -60/-120 is a Central
+	// European offset by itself (withFptTimezone touches nothing else), so it follows the clock change without a
+	// date to read the zone from: before this, post 0 said summer time (-120) while posts 1+ said -60 (valtable
+	// of our.har vs their.har, 10-31; bypass sends -60 on every post).
+	min, ok := -CentralEuropeanOffset(t)/60, true
+	if zoneOf != "" {
+		min, ok = TimezoneOffsetMinutes(zoneOf, t)
 	}
-	if min, ok := TimezoneOffsetMinutes(zoneOf, t); ok {
+	if ok {
 		if cur, ok := GetGridField(g, "fpt"); ok {
 			if s, err := strconv.Unquote(cur); err == nil {
 				if nw := withFptTimezone(s, min); nw != s {

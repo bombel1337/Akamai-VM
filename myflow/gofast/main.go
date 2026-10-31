@@ -89,6 +89,8 @@ func main() {
 		err = runCheckStatic(os.Args[2:])
 	case "harcompare":
 		err = runHarCompare(os.Args[2:])
+	case "valtable":
+		err = runValTable(os.Args[2:])
 	case "harclear":
 		err = runHarClear(os.Args[2:])
 	case "flow":

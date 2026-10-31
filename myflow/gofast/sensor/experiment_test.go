@@ -614,6 +614,28 @@ func TestClonePin(t *testing.T) {
 	}
 }
 
+// TestCloneRich: clone_rich draws only recordings whose last post has mc >= richCloneMc, so the passcode submit
+// (post 3, a quiet continuation of that post) carries a mature session; the draw still varies with the anchor.
+func TestCloneRich(t *testing.T) {
+	if len(richClones) < 2 {
+		t.Skipf("grid_pool.json has %d rich sessions", len(richClones))
+	}
+	drawn := map[int]bool{}
+	for i := int64(0); i < 20; i++ {
+		anchor := 1791613244000 + i*77777
+		pick := clonePick(anchor, []*LoginActivity{{Exp: "clone_mouse_shift,clone_rich,grid_clone"}})
+		p := gridPool[pick].Posts
+		if mc := gridInt(p[len(p)-1].Canon, "mc"); mc < richCloneMc {
+			t.Errorf("anchor %d: pool #%d ends at mc %d", anchor, pick, mc)
+		}
+		drawn[pick] = true
+	}
+	if len(drawn) < 2 {
+		t.Error("twenty anchors drew the same rich session")
+	}
+	t.Logf("%d of %d pool sessions are rich; 20 anchors drew %d", len(richClones), GridPoolSize(), len(drawn))
+}
+
 // A post past the recording keeps the machine and the session constants and only moves time and counters, like
 // Chrome's quiet posts (lock.har posts 4-5).
 func TestCloneContinuationIsQuiet(t *testing.T) {

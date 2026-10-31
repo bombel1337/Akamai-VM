@@ -1,0 +1,5024 @@
+{
+ "devices": [
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x0000468B) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "28327576",
+    "20061589",
+    "150"
+   ],
+   "list": [
+    "086341",
+    "282990",
+    "295335"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "3d0a .."
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "c16bb47cec60e5e10a7968f0e68b2ddb89fb8de5cee6436a2b165ef6a5486a41",
+   "hashNN": "414e0619c7247fbbb982527b039125213d5829b663a51b64dc31d670e749790f-22-19",
+   "heap": [
+    "4395630592",
+    "29037150",
+    "20320197",
+    "150"
+   ],
+   "list": [
+    "229072",
+    "204047",
+    "505742",
+    "843766",
+    "277668",
+    "577730",
+    "229808",
+    "788696",
+    "562048",
+    "318306",
+    "525564",
+    "173410",
+    "557097",
+    "413474",
+    "992191"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "3d0a .."
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "8d5ffcd10dfbe89c085fd2cc450332c07a313a80beba16b5171e533121a3efc0-23-19",
+   "heap": [
+    "4395630592",
+    "16744539",
+    "13219813",
+    "0"
+   ],
+   "list": [
+    "072801",
+    "082110",
+    "539103",
+    "300683",
+    "268468",
+    "084251",
+    "310624",
+    "670402",
+    "819544",
+    "244344"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "3d0a .."
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "bc60883952e829c2333c9ee93db52d8b0fb1e9da7de4c64ed667766cea87f2dc",
+   "hashNN": "7d26b6614d1980290954afb30caca74545ccab03ad51ef3a3c43f6d23de12c7b-22-19",
+   "heap": [
+    "2248146944",
+    "30286180",
+    "23783737",
+    "100"
+   ],
+   "list": [
+    "078184",
+    "942072",
+    "915289",
+    "592394",
+    "827107",
+    "418312",
+    "394882",
+    "202320",
+    "728626",
+    "671573",
+    "610408"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "3d0a .."
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00004628) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "929b4c481e6b773a6221e2ccfaf927551766e055343dbe29eab7cbc00324620e-27-19",
+   "heap": [
+    "2248146944",
+    "33773498",
+    "27934060",
+    "50"
+   ],
+   "list": [
+    "174953",
+    "762091",
+    "196394",
+    "518600",
+    "417351",
+    "001855",
+    "043132",
+    "237321",
+    "684574",
+    "537794",
+    "087140",
+    "794384"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "3d0a .."
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00004626) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "999ff346b54f964f470bd1542a395e752ef2b4263e4c532d219c91efd91dd5bf",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "17954844",
+    "12834122",
+    "250"
+   ],
+   "list": [
+    "086341",
+    "626150",
+    "638495"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "3d0a .."
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x000015D8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "cab10bdfaca4b9cd3ca1a174960c17cfb8dd731a8f0cfc7f5731029eb02874ff",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "23399506",
+    "17374133",
+    "100"
+   ],
+   "list": [
+    "449807",
+    "577944",
+    "745986",
+    "914942",
+    "464174",
+    "628646",
+    "324012",
+    "162933",
+    "629269",
+    "770239",
+    "400244",
+    "039710"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "3d0a .."
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 620 (0x00005916) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "a4dfabeed35020a7022b83e418584180fb4ae24a7cc48e04fda23a055f5bcdcb",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2200698880",
+    "16236720",
+    "11630362",
+    "100"
+   ],
+   "list": [
+    "370480",
+    "699233",
+    "390337",
+    "012561",
+    "746271",
+    "430876",
+    "548478",
+    "441815",
+    "002917",
+    "813554",
+    "964704"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "3d0a .."
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009A78) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2248146944",
+    "17630677",
+    "11479333",
+    "150"
+   ],
+   "list": [
+    "011210",
+    "057197",
+    "531557",
+    "102983",
+    "445094",
+    "900573",
+    "343120",
+    "471967",
+    "439322",
+    "825850",
+    "345304",
+    "751311",
+    "903757",
+    "333580"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "3d0a .."
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Graphics (0x0000A7AD) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2248146944",
+    "26765782",
+    "19340954",
+    "300"
+   ],
+   "list": [
+    "869173",
+    "150347",
+    "028073",
+    "521623",
+    "744315",
+    "782499",
+    "157768",
+    "626087",
+    "024438",
+    "048370",
+    "717055"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "3d0a .."
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x0000A7A1) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "5b3f4a8be9260807a5525a56c2c797e3cc1b81ea47642a1bfcc5b7193f0ecdee-25-19",
+   "heap": [
+    "4395630592",
+    "18076520",
+    "13221166",
+    "50"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow02_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA Quadro 2000 (0x00000DD8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "16e39b4d1d13994abaec39be54907a7dfafa11816b127290aa9730c9ca999761",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "24396877",
+    "19227178",
+    "100"
+   ],
+   "list": [
+    "034326",
+    "389815",
+    "358607",
+    "599733",
+    "006991",
+    "557271",
+    "320692",
+    "961412",
+    "943281",
+    "529254"
+   ],
+   "media": [
+    "videoinput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow02_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009A78) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "b165cd416f6e183c1168e82980d1c3bd48a795f1675b92b7b3d55f1a3121753d",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "33977544",
+    "27810619",
+    "50"
+   ],
+   "list": [
+    "533083",
+    "165019",
+    "465937",
+    "355009",
+    "214529",
+    "509393",
+    "688397",
+    "661616",
+    "063776",
+    "156257",
+    "562619",
+    "985656",
+    "447905"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow02_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00008A56) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "16359046",
+    "11868487",
+    "100"
+   ],
+   "list": [
+    "266663",
+    "249864",
+    "787689",
+    "843450",
+    "241311",
+    "310349",
+    "552596",
+    "771947",
+    "036252",
+    "603186"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow02_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics (0x00000152) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "9c43d4c9265cfd84cb04357d6d25fdffffeb4036a9fb595636aa0f6c00b0c6af",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2185756672",
+    "21256738",
+    "16918237",
+    "100"
+   ],
+   "list": [
+    "245916",
+    "961486",
+    "453110",
+    "110984",
+    "930462",
+    "886645",
+    "406744",
+    "240064",
+    "951827",
+    "219562",
+    "411268",
+    "699019",
+    "893911",
+    "815626"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow02_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 3000 Direct3D9Ex vs_3_0 ps_3_0, igdumd64.dll)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "03c45ae7d402d516e822e67d95320f7ec8f0bfa3faf08a2950aab13cd054e84c",
+   "hashNN": "5c8cf8750d5aa2cdfdd0d627e7e37b97006b59327cf682ce743d825eda183ed2-19-19",
+   "heap": [
+    "2025062400",
+    "16382915",
+    "12388760",
+    "200"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow04_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 (0x00002882) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "aae9128cc08a87135f82652d030c68228bba1592deb01f73d15dea81830ecbfb",
+   "hashNN": "51a7a41f007a5a961f2fbb33f6161e4ff28082bcb6f114ee851d43564c7172b3-23-19",
+   "heap": [
+    "4395630592",
+    "17475699",
+    "11378427",
+    "50"
+   ],
+   "list": [
+    "929047",
+    "864305",
+    "603365",
+    "536587",
+    "689059",
+    "715194",
+    "770618",
+    "569181",
+    "528801",
+    "414827",
+    "828909",
+    "920546",
+    "933671",
+    "074473",
+    "263168"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow04_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x0000A7A0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "3644f0682673735978fe037f9ef48a786fc9d281f92899f0eef1928f8b9dcbac-26-19",
+   "heap": [
+    "4395630592",
+    "19868956",
+    "15102393",
+    "600"
+   ],
+   "list": [
+    "532422",
+    "761725",
+    "722840",
+    "754313",
+    "498714",
+    "489480",
+    "120694",
+    "725982",
+    "917427",
+    "092764",
+    "151127",
+    "022218"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow04_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 620 (0x00005921) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "3cb2e8adb301ca2e36cebd38dd474c495c7beb97cb352d634476a1ec4a1eaef3",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2177892352",
+    "18086844",
+    "14764290",
+    "150"
+   ],
+   "list": [
+    "855901",
+    "993174",
+    "858534",
+    "317849",
+    "564972",
+    "990427",
+    "741586",
+    "173673",
+    "442971",
+    "591848"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow04_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "c16bb47cec60e5e10a7968f0e68b2ddb89fb8de5cee6436a2b165ef6a5486a41",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "23047451",
+    "16849991",
+    "50"
+   ],
+   "list": [
+    "806839",
+    "622615",
+    "742450",
+    "900516",
+    "600774",
+    "442981",
+    "760628",
+    "656352",
+    "011934",
+    "358526"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow04_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 Ti (0x00001C82) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "b4e6da67430a9b374fced8e4d1332fbe04a00b4671aaff76918a3a1fe9ab4750",
+   "hashNN": "749abd3349a36ed8943a3bc7c0c1192e14fbd24c2679f4a861a2194e14222445-22-19",
+   "heap": [
+    "4395630592",
+    "33390995",
+    "25527415",
+    "50"
+   ],
+   "list": [
+    "400070",
+    "975002",
+    "908654",
+    "593150",
+    "335582",
+    "282318",
+    "048008",
+    "919937",
+    "151067",
+    "005972",
+    "128811",
+    "755482"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow06_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "bc60883952e829c2333c9ee93db52d8b0fb1e9da7de4c64ed667766cea87f2dc",
+   "hashNN": "19e7b136bad054c99cc51583e9cbd2e19f79836ecb85c0a803c3c86843a1d9b4-24-19",
+   "heap": [
+    "4395630592",
+    "29146290",
+    "19866111",
+    "50"
+   ],
+   "list": [
+    "112888",
+    "549078",
+    "569453",
+    "471368",
+    "134132",
+    "898405",
+    "104773",
+    "866208",
+    "652645",
+    "898877",
+    "269798"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "15.0.0",
+   "from": "f1ea flow06_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 5500 (0x00001616) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "9c43d4c9265cfd84cb04357d6d25fdffffeb4036a9fb595636aa0f6c00b0c6af",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "32443170",
+    "25626859",
+    "350"
+   ],
+   "list": [
+    "731030",
+    "004484",
+    "092198",
+    "998653",
+    "982148",
+    "858613",
+    "238893",
+    "017487",
+    "343068",
+    "720460",
+    "426046",
+    "462841"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow06_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "8217a0916aca79404089202aab79f1a396c9965caa4dbde69b831db349521a61-25-19",
+   "heap": [
+    "2248146944",
+    "33301412",
+    "22578357",
+    "600"
+   ],
+   "list": [
+    "594383",
+    "970011",
+    "097694",
+    "051917",
+    "778446",
+    "520165",
+    "136321",
+    "194763",
+    "759583",
+    "179888",
+    "469538",
+    "644514",
+    "871996"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow06_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Plus Graphics (0x00008A52) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "91f412788ebd21be87ba4ec82604ed0d751e098979cb4d324382eecb74e31180-25-19",
+   "heap": [
+    "2248146944",
+    "15237724",
+    "12549789",
+    "300"
+   ],
+   "list": [
+    "117675",
+    "496982",
+    "992731",
+    "284600",
+    "051047",
+    "342357",
+    "629498",
+    "482732",
+    "007153",
+    "021326"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow08_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 (0x00001F0A) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "16e39b4d1d13994abaec39be54907a7dfafa11816b127290aa9730c9ca999761",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "21367847",
+    "15743829",
+    "50"
+   ],
+   "list": [
+    "744750",
+    "562968",
+    "722973",
+    "182113",
+    "745446",
+    "465831",
+    "914476",
+    "064725",
+    "904310",
+    "040362",
+    "840896",
+    "511982"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow08_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 Ti (0x00001C82) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "16e39b4d1d13994abaec39be54907a7dfafa11816b127290aa9730c9ca999761",
+   "hashNN": "2aa4d290213c00e2b3997b796693c80146a11e25265897d46d4412a5fcebc1a9-21-19",
+   "heap": [
+    "4395630592",
+    "19837164",
+    "14848117",
+    "50"
+   ],
+   "list": [
+    "552012",
+    "700461",
+    "703711",
+    "295159",
+    "034659",
+    "087629",
+    "495819",
+    "068776",
+    "392985",
+    "494671",
+    "387677"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow08_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GT 710 (0x0000128B) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "c7330d0215ed69b8d5f13d9a404ca828a37554b2a073742aaa5ac004b0442ad9",
+   "hashNN": "42e970d61ce1160f94b924d3c20a4f7afc4d417020e034325f4c7b8e4f587c47-3-0",
+   "heap": [
+    "4294967296",
+    "103203646",
+    "66259446",
+    "50"
+   ],
+   "list": [
+    "119170",
+    "263567",
+    "949181",
+    "822747",
+    "423691",
+    "564763",
+    "807204",
+    "806631",
+    "011785",
+    "173272",
+    "129104",
+    "189078",
+    "622861"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow08_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics (0x00000402) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "9c43d4c9265cfd84cb04357d6d25fdffffeb4036a9fb595636aa0f6c00b0c6af",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2190475264",
+    "19874081",
+    "13701191",
+    "150"
+   ],
+   "list": [
+    "772856",
+    "057064",
+    "905396",
+    "283025",
+    "413217",
+    "479344",
+    "578144",
+    "766750",
+    "243204",
+    "122531",
+    "378643",
+    "039640"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow10_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009B41) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "0f7bf44d796ffe748e22dc23e3ec748dd8bbd18119e283ec7b14ad35e2ab5499",
+   "hashNN": "2aa4d290213c00e2b3997b796693c80146a11e25265897d46d4412a5fcebc1a9-21-19",
+   "heap": [
+    "2162163712",
+    "24998589",
+    "20818824",
+    "100"
+   ],
+   "list": [
+    "287123",
+    "461975",
+    "387400",
+    "176400",
+    "722579",
+    "760806",
+    "667886",
+    "328855",
+    "412047",
+    "951865",
+    "121848",
+    "863434"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow10_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Arc(TM) Graphics (0x00007D55) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "58262f6d101cb8ed36c456bf3bc4920a49fb41b2ccd3e6958c92c98bd268e347",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "25399941",
+    "17541199",
+    "50"
+   ],
+   "list": [
+    "279001",
+    "897499",
+    "553825",
+    "644003",
+    "181512",
+    "798494",
+    "043395",
+    "893663",
+    "374311",
+    "567410",
+    "508063",
+    "501268",
+    "990618"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow10_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E92) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "7c6e2961dd31d968da2613eb77e588fb3359844d5c0c2f5ccceb51cc212e3b8f",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "25884676",
+    "20826810",
+    "200"
+   ],
+   "list": [
+    "818804",
+    "077109",
+    "698734",
+    "951059",
+    "063203",
+    "002869",
+    "524160",
+    "281359",
+    "088817",
+    "457415"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "13.0.0",
+   "from": "f1ea flow10_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 630 (0x00005912) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "a4dfabeed35020a7022b83e418584180fb4ae24a7cc48e04fda23a055f5bcdcb",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "20899946",
+    "14032223",
+    "50"
+   ],
+   "list": [
+    "270733",
+    "665117",
+    "943854",
+    "479823",
+    "669016",
+    "205310",
+    "329815",
+    "218041",
+    "215378",
+    "242453",
+    "842028",
+    "797065",
+    "330101",
+    "909266",
+    "773782"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow12_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009BC4) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "c16bb47cec60e5e10a7968f0e68b2ddb89fb8de5cee6436a2b165ef6a5486a41",
+   "hashNN": "b514f415fe54b65b20c08e53e5d9a95f231892ac203e8e41e4ba259ae7f57d85-23-19",
+   "heap": [
+    "4395630592",
+    "16193293",
+    "12285851",
+    "100"
+   ],
+   "list": [
+    "854545",
+    "078506",
+    "913873",
+    "654047",
+    "990586",
+    "190279",
+    "223237",
+    "491396",
+    "381003",
+    "801553",
+    "313603",
+    "367492"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow12_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E9B) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "0b297afab2168bf1447a96e3649939ce4d533bd199e89fb014a6a8d124b07a93",
+   "hashNN": "f6b76ec564b4dbe76b3e87ffe9ecf2c014a10574c29ed4d97e306764a1f34bee-22-19",
+   "heap": [
+    "4395630592",
+    "31121287",
+    "24968608",
+    "150"
+   ],
+   "list": [
+    "911398",
+    "868030",
+    "278945",
+    "588872",
+    "079960",
+    "887440",
+    "438723",
+    "069723",
+    "191049",
+    "284433",
+    "109824",
+    "715224",
+    "433873",
+    "616692"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow12_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 4600 (0x00000412) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "9c43d4c9265cfd84cb04357d6d25fdffffeb4036a9fb595636aa0f6c00b0c6af",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "27291937",
+    "19783925",
+    "50"
+   ],
+   "list": [
+    "343659",
+    "810665",
+    "152063",
+    "196666",
+    "538399",
+    "124269",
+    "804265",
+    "972949",
+    "608213",
+    "739776",
+    "409955"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow12_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 Ti (0x00002182) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "aae9128cc08a87135f82652d030c68228bba1592deb01f73d15dea81830ecbfb",
+   "hashNN": "8d5ffcd10dfbe89c085fd2cc450332c07a313a80beba16b5171e533121a3efc0-23-19",
+   "heap": [
+    "4395630592",
+    "20657936",
+    "14570042",
+    "50"
+   ],
+   "list": [
+    "356475",
+    "294974",
+    "358679",
+    "992918",
+    "634746",
+    "272731",
+    "644272",
+    "873420",
+    "908655",
+    "266377",
+    "470674",
+    "082280",
+    "159988"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow14_bypass"
+  },
+  {
+   "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Microsoft)",
+   "hash": "73b02c0ea445c52d2283ceaffedc75a21ae91dcdad432209cc068aab6a14888a",
+   "hashNN": "7bc7ce387362ddcb84b73505d97783e5faf8db3a987fdf1adf1595fc63507d95-4-0",
+   "heap": [
+    "4294967296",
+    "103203646",
+    "66259446",
+    "50"
+   ],
+   "list": [
+    "056932",
+    "102489",
+    "273662",
+    "318505",
+    "893845",
+    "319779",
+    "425513",
+    "698109",
+    "426019",
+    "642638"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput",
+    "videoinput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow14_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 Ti (0x00001C82) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "16e39b4d1d13994abaec39be54907a7dfafa11816b127290aa9730c9ca999761",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "32350280",
+    "20872400",
+    "250"
+   ],
+   "list": [
+    "912854",
+    "377895",
+    "563155",
+    "471885",
+    "432228",
+    "449077",
+    "552217",
+    "680850",
+    "064435",
+    "781292"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow14_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics (0x000015D8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "5792fd71abcc14b4b8e4487e91f1cde3dd7174d21771b6b2949834ddc2b3f651",
+   "hashNN": "318a678f4ebe91d0a659323583e7c9702d9adf95211fc8a5615224529f8731c0-21-19",
+   "heap": [
+    "2248146944",
+    "29909385",
+    "20472974",
+    "100"
+   ],
+   "list": [
+    "325521",
+    "664643",
+    "873621",
+    "156963",
+    "830961",
+    "827918",
+    "200021",
+    "986363",
+    "013607",
+    "095694",
+    "879453",
+    "137043",
+    "073007"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow14_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "cab10bdfaca4b9cd3ca1a174960c17cfb8dd731a8f0cfc7f5731029eb02874ff",
+   "hashNN": "318a678f4ebe91d0a659323583e7c9702d9adf95211fc8a5615224529f8731c0-21-19",
+   "heap": [
+    "4395630592",
+    "27949906",
+    "23223576",
+    "100"
+   ],
+   "list": [
+    "332387",
+    "718475",
+    "420405",
+    "343355",
+    "216923",
+    "357463",
+    "050980",
+    "085582",
+    "311803",
+    "198657",
+    "851004"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow16_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x000046A3) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "929b4c481e6b773a6221e2ccfaf927551766e055343dbe29eab7cbc00324620e-27-19",
+   "heap": [
+    "4395630592",
+    "27421670",
+    "20813047",
+    "250"
+   ],
+   "list": [
+    "367419",
+    "087532",
+    "571302",
+    "765051",
+    "899707",
+    "320585",
+    "695783",
+    "374293",
+    "065770",
+    "460313",
+    "626461",
+    "558353",
+    "790152",
+    "877280"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow16_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x000046D0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "bc60883952e829c2333c9ee93db52d8b0fb1e9da7de4c64ed667766cea87f2dc",
+   "hashNN": "9bc603a70617dcfd533b113b5d077ff81e60888944f2ea5a5fd3987cf9e2bea5-24-19",
+   "heap": [
+    "2248146944",
+    "27201017",
+    "20504126",
+    "150"
+   ],
+   "list": [
+    "175030",
+    "812558",
+    "619459",
+    "749555",
+    "376833",
+    "047630",
+    "195961",
+    "158836",
+    "825586",
+    "612479",
+    "641878",
+    "334234",
+    "413206",
+    "452257"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "15.0.0",
+   "from": "f1ea flow16_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics Direct3D9Ex vs_3_0 ps_3_0, igdumd32.dll)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "03c45ae7d402d516e822e67d95320f7ec8f0bfa3faf08a2950aab13cd054e84c",
+   "hashNN": "1da75c7a63d19f425b2369abef8f9e007089bf1f65518948ff463e74ad761c86-21-19",
+   "heap": [
+    "950534144",
+    "32982567",
+    "22147793",
+    "200"
+   ],
+   "list": [
+    "253490",
+    "033919",
+    "976395",
+    "425541",
+    "204899",
+    "008656",
+    "221185",
+    "753968",
+    "033014",
+    "280160",
+    "348937",
+    "445605",
+    "668176"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow16_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "16e39b4d1d13994abaec39be54907a7dfafa11816b127290aa9730c9ca999761",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "29676047",
+    "19986817",
+    "0"
+   ],
+   "list": [
+    "634098",
+    "385897",
+    "122250",
+    "450536",
+    "499717",
+    "885028",
+    "844944",
+    "808491",
+    "151259",
+    "056946"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow18_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics (0x000022B1) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "9c43d4c9265cfd84cb04357d6d25fdffffeb4036a9fb595636aa0f6c00b0c6af",
+   "hashNN": "b8bd9e8b84c0f858bcbc2feadfad16f9622edf6d738ac20330d4738b829785a6-23-19",
+   "heap": [
+    "2162163712",
+    "16287700",
+    "12782586",
+    "250"
+   ],
+   "list": [
+    "619956",
+    "394976",
+    "195331",
+    "364202",
+    "836368",
+    "790545",
+    "484368",
+    "857030",
+    "202201",
+    "244495",
+    "453756",
+    "405869",
+    "999476"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "1.0.0",
+   "from": "f1ea flow18_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009A78) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "bb6d658e6489cdb9f1c4c7c70fdcaeceb89c3ac100899d5f4b5803c61ce35a20-26-19",
+   "heap": [
+    "2248146944",
+    "32192156",
+    "23548562",
+    "50"
+   ],
+   "list": [
+    "115014",
+    "973107",
+    "921030",
+    "285976",
+    "847588",
+    "110809",
+    "178067",
+    "485484",
+    "771841",
+    "927604",
+    "513798",
+    "433381",
+    "927515",
+    "224789",
+    "748233"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow18_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1060 3GB (0x00001C02) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "16e39b4d1d13994abaec39be54907a7dfafa11816b127290aa9730c9ca999761",
+   "hashNN": "5c8cf8750d5aa2cdfdd0d627e7e37b97006b59327cf682ce743d825eda183ed2-19-19",
+   "heap": [
+    "4395630592",
+    "25671960",
+    "20250042",
+    "100"
+   ],
+   "list": [
+    "962791",
+    "411304",
+    "258313",
+    "865395",
+    "849117",
+    "491085",
+    "809329",
+    "134397",
+    "967091",
+    "783763",
+    "499765",
+    "175312"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow18_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 520 (0x00001916) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "de79a30899ec6981cb4ece62512e49f6861852a285426dc912cad4f5680714a9",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2197553152",
+    "33083567",
+    "27611545",
+    "50"
+   ],
+   "list": [
+    "654068",
+    "304523",
+    "622459",
+    "973662",
+    "831706",
+    "279462",
+    "306988",
+    "818667",
+    "365602",
+    "225453",
+    "208727",
+    "948992",
+    "720815",
+    "642506",
+    "371489"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow20_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 620 (0x00005916) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "a4dfabeed35020a7022b83e418584180fb4ae24a7cc48e04fda23a055f5bcdcb",
+   "hashNN": "249fb5c0e98fbfff36dcc7019f8af7f6ff1e7c592cca45f4eb33f82f14693335-24-19",
+   "heap": [
+    "2200698880",
+    "29355412",
+    "20249363",
+    "50"
+   ],
+   "list": [
+    "588303",
+    "392054",
+    "040046",
+    "781323",
+    "625668",
+    "115278",
+    "406125",
+    "053316",
+    "434306",
+    "826622",
+    "721260",
+    "898984",
+    "574132"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow20_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2248146944",
+    "22810245",
+    "17541078",
+    "50"
+   ],
+   "list": [
+    "606750",
+    "707845",
+    "349406",
+    "374469",
+    "616969",
+    "376033",
+    "680015",
+    "338193",
+    "337984",
+    "019348",
+    "121435",
+    "716062",
+    "043284",
+    "537241",
+    "138658"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow20_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009B41) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "c16bb47cec60e5e10a7968f0e68b2ddb89fb8de5cee6436a2b165ef6a5486a41",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2248146944",
+    "28059613",
+    "20194503",
+    "150"
+   ],
+   "list": [
+    "401753",
+    "070332",
+    "066854",
+    "583144",
+    "786788",
+    "777533",
+    "841925",
+    "484888",
+    "504392",
+    "426305",
+    "863170",
+    "902361"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow20_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "c16bb47cec60e5e10a7968f0e68b2ddb89fb8de5cee6436a2b165ef6a5486a41",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "22037393",
+    "15371081",
+    "350"
+   ],
+   "list": [
+    "920933",
+    "754249",
+    "084864",
+    "849945",
+    "093645",
+    "012344",
+    "704526",
+    "275523",
+    "072041",
+    "276032"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow22_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009BC4) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "a4dfabeed35020a7022b83e418584180fb4ae24a7cc48e04fda23a055f5bcdcb",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "22382456",
+    "15072345",
+    "50"
+   ],
+   "list": [
+    "257130",
+    "261535",
+    "357963",
+    "866092",
+    "617281",
+    "502252",
+    "630835",
+    "953494",
+    "767024",
+    "811630",
+    "601707",
+    "531255",
+    "591370",
+    "093106"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow22_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Arc(TM) Graphics (0x00007D55) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "521dc2badd15a024a37e01f6388d7768f17e7745ae818b4333672b5102712cb3-20-19",
+   "heap": [
+    "4395630592",
+    "25564743",
+    "16425347",
+    "150"
+   ],
+   "list": [
+    "251821",
+    "992781",
+    "377922",
+    "779093",
+    "661202",
+    "355665",
+    "316877",
+    "783868",
+    "224655",
+    "189300"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow22_bypass"
+  },
+  {
+   "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Microsoft)",
+   "hash": "20e9159796d13ded7bd2675c771bfe3ce24959f5074cf94b6938b9a46e939f8e",
+   "hashNN": "2aa4d290213c00e2b3997b796693c80146a11e25265897d46d4412a5fcebc1a9-21-19",
+   "heap": [
+    "4395630592",
+    "29944746",
+    "21425465",
+    "50"
+   ],
+   "list": [
+    "035385",
+    "566551",
+    "576702",
+    "525193",
+    "908909",
+    "156763",
+    "357454",
+    "554643",
+    "945215",
+    "487427",
+    "651105",
+    "966170",
+    "545089",
+    "747813",
+    "443778"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow22_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001636) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "4016cc9ad389516a981ccfa0a9014d7d66087596886093e6995d0c688b3dbe00",
+   "hashNN": "9549e751ba4ea24383e7fdd70a0ab98671c798be1f594e6687e8a3d5192f94fb-23-19",
+   "heap": [
+    "4395630592",
+    "30752942",
+    "19838722",
+    "150"
+   ],
+   "list": [
+    "792402",
+    "322591",
+    "728058",
+    "427686",
+    "838968",
+    "785329",
+    "707873",
+    "756996",
+    "720285",
+    "468837",
+    "533936",
+    "913353"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow24_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics Direct3D9Ex vs_3_0 ps_3_0, igdumd64.dll)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "03c45ae7d402d516e822e67d95320f7ec8f0bfa3faf08a2950aab13cd054e84c",
+   "hashNN": "f18b33615c2ff8eb30417697780373c3a3c419052b07752bf15ca4fdda965387-23-19",
+   "heap": [
+    "2189688832",
+    "21883078",
+    "18305194",
+    "250"
+   ],
+   "list": [
+    "042040",
+    "098514",
+    "909727",
+    "287372",
+    "674158",
+    "165510",
+    "680747",
+    "715282",
+    "911685",
+    "921967"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow24_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics Direct3D9Ex vs_3_0 ps_3_0, igdumd64.dll)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "03c45ae7d402d516e822e67d95320f7ec8f0bfa3faf08a2950aab13cd054e84c",
+   "hashNN": "530046eec2362d928f6e6d807ba35cbfea7f308188dca17a9609781ec8347747-22-19",
+   "heap": [
+    "2248146944",
+    "17969870",
+    "13802657",
+    "200"
+   ],
+   "list": [
+    "572570",
+    "706539",
+    "305975",
+    "968605",
+    "828935",
+    "768610",
+    "901025",
+    "281012",
+    "302715",
+    "748236",
+    "660026"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "3.0.0",
+   "from": "f1ea flow24_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, Radeon RX 580 Series (0x000067DF) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "d57bf29e97854a895ef7521c229a716fe589c7cac9a6d3345680f510ff328c8f",
+   "hashNN": "341f5cbbd0aa394c560ada5379b735befcf3e3ef01336ca3d241c501b3b3dd05-20-19",
+   "heap": [
+    "4395630592",
+    "19038822",
+    "14587545",
+    "200"
+   ],
+   "list": [
+    "303426",
+    "764337",
+    "536826",
+    "709714",
+    "466619",
+    "337399",
+    "963801",
+    "965952",
+    "404207",
+    "488755",
+    "666890",
+    "972069"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow24_bypass"
+  },
+  {
+   "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Microsoft)",
+   "hash": "0aeef79784579b8690e5bf0eec7f711c979936e6d344a99af8b1890b63385a42",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "29541510",
+    "19902115",
+    "50"
+   ],
+   "list": [
+    "876619",
+    "374380",
+    "386725"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow26_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "7c6e2961dd31d968da2613eb77e588fb3359844d5c0c2f5ccceb51cc212e3b8f",
+   "hashNN": "14a72b08804cf09bc0ded2db1231aa6cd28f19796c4568a882b781746fcc2af4-24-19",
+   "heap": [
+    "2248146944",
+    "28376118",
+    "20206633",
+    "150"
+   ],
+   "list": [
+    "815695",
+    "021700",
+    "121243",
+    "966991",
+    "297229",
+    "434990",
+    "975887",
+    "649547",
+    "694242",
+    "353952",
+    "661413",
+    "306690"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow26_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) Vega 3 Graphics (0x000015D8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "4016cc9ad389516a981ccfa0a9014d7d66087596886093e6995d0c688b3dbe00",
+   "hashNN": "7d26b6614d1980290954afb30caca74545ccab03ad51ef3a3c43f6d23de12c7b-22-19",
+   "heap": [
+    "1951662080",
+    "19197338",
+    "15490332",
+    "50"
+   ],
+   "list": [
+    "991245",
+    "762833",
+    "954841",
+    "704925",
+    "348029",
+    "118501",
+    "477818",
+    "694781",
+    "737119",
+    "052643",
+    "499026",
+    "578352"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow26_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon RX 7600 (0x00007480) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "cab10bdfaca4b9cd3ca1a174960c17cfb8dd731a8f0cfc7f5731029eb02874ff",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "23061848",
+    "15825040",
+    "50"
+   ],
+   "list": [
+    "164355",
+    "732168",
+    "090889",
+    "230969",
+    "264135",
+    "071662",
+    "175037",
+    "407536",
+    "991660",
+    "444798",
+    "949430",
+    "806989",
+    "138166",
+    "055524",
+    "915858"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow26_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 750 (0x00004C8A) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "929ba8210606dd8fd360eff8640e1fef9caa83a988c23b1986e67f744834898e",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "27411807",
+    "22458493",
+    "100"
+   ],
+   "list": [
+    "207269",
+    "679399",
+    "826518",
+    "151486",
+    "854823",
+    "815707",
+    "403688",
+    "863281",
+    "915600",
+    "133644",
+    "496975",
+    "244702",
+    "412089"
+   ],
+   "media": [
+    "audioinput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow26_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 530 (0x00001912) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "c16bb47cec60e5e10a7968f0e68b2ddb89fb8de5cee6436a2b165ef6a5486a41",
+   "hashNN": "318a678f4ebe91d0a659323583e7c9702d9adf95211fc8a5615224529f8731c0-21-19",
+   "heap": [
+    "2248146944",
+    "18901262",
+    "14862062",
+    "0"
+   ],
+   "list": [
+    "748133",
+    "620204",
+    "336614",
+    "050931",
+    "685717",
+    "094231",
+    "324234",
+    "167537",
+    "858080",
+    "004837",
+    "677950",
+    "112500",
+    "537973"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow28_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 (0x00001F91) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "67a25d5c7eb7a7c9cb3e643b547dd109c2c097189dcf4fddbfda86381ec693b5",
+   "hashNN": "b33cd4426a4ccbfce9cf7ec9e13abc0d1bdd9555af4578d72f1868122ad71918-21-19",
+   "heap": [
+    "2248146944",
+    "21568254",
+    "15007191",
+    "50"
+   ],
+   "list": [
+    "642545",
+    "404191",
+    "456824",
+    "684330",
+    "610783",
+    "173163",
+    "480130",
+    "971116",
+    "208049",
+    "498747",
+    "214287",
+    "894510",
+    "166387",
+    "551332",
+    "020016"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow28_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Graphics (0x00007D45) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "58262f6d101cb8ed36c456bf3bc4920a49fb41b2ccd3e6958c92c98bd268e347",
+   "hashNN": "7d2b953567fc7526f87ca96f9fdaacf1093338088d345a60848525d9f8a48230-27-19",
+   "heap": [
+    "4395630592",
+    "25631572",
+    "16783553",
+    "950"
+   ],
+   "list": [
+    "415777",
+    "055686",
+    "971425",
+    "761919",
+    "749864",
+    "472053",
+    "873106",
+    "474432",
+    "946396",
+    "116940",
+    "464324"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow28_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 600 (0x00003185) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "112635c2e1a9b715bc1c0d7997bf5ff30dd2a1af2acd7dd0ce6e8a8d7a3e2c10",
+   "hashNN": "f6b76ec564b4dbe76b3e87ffe9ecf2c014a10574c29ed4d97e306764a1f34bee-22-19",
+   "heap": [
+    "2156134400",
+    "20550030",
+    "16639359",
+    "100"
+   ],
+   "list": [
+    "261774",
+    "226033",
+    "133598",
+    "432823",
+    "433284",
+    "703671",
+    "932270",
+    "057747",
+    "711682",
+    "911257",
+    "588192",
+    "078998",
+    "848716",
+    "627070",
+    "375981"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "15.0.0",
+   "from": "f1ea flow28_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 530 (0x0000191B) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "f3df08b1f214e5941c5c2954d88112a2ac6a7898695f6239592299af0a7528f0",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "24126548",
+    "16917535",
+    "50"
+   ],
+   "list": [
+    "194788",
+    "966622",
+    "561487",
+    "170187",
+    "639023",
+    "992098",
+    "263747",
+    "853517",
+    "372651",
+    "279698",
+    "332971"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow30_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 520 (0x00001916) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "9f0daf9aa32ac98151f6e9c892a561c5a8ef0b26ffbc116f8fba808f58ddb8a2",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "31209180",
+    "23413126",
+    "350"
+   ],
+   "list": [
+    "858170",
+    "050934",
+    "837339",
+    "269730",
+    "166528",
+    "672381",
+    "354917",
+    "990508",
+    "010809",
+    "362757"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow30_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009B41) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "0b297afab2168bf1447a96e3649939ce4d533bd199e89fb014a6a8d124b07a93",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "33471672",
+    "23045246",
+    "50"
+   ],
+   "list": [
+    "807768",
+    "933706",
+    "534781",
+    "205487",
+    "227307",
+    "272604",
+    "558930",
+    "031456",
+    "415519",
+    "772330",
+    "460507",
+    "302457",
+    "110714",
+    "232922"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow30_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (0x00002204) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "aae9128cc08a87135f82652d030c68228bba1592deb01f73d15dea81830ecbfb",
+   "hashNN": "8d5ffcd10dfbe89c085fd2cc450332c07a313a80beba16b5171e533121a3efc0-23-19",
+   "heap": [
+    "4395630592",
+    "20149724",
+    "13248443",
+    "50"
+   ],
+   "list": [
+    "096927",
+    "297054",
+    "812678",
+    "916381",
+    "067627",
+    "416637",
+    "922698",
+    "042055",
+    "075489",
+    "917151",
+    "983375",
+    "874848",
+    "155785",
+    "972727"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow30_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001638) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "43f8aeb91d08bc24bdaec28c80cedf0df19a608817168a638f889b434a09d562",
+   "hashNN": "f6b76ec564b4dbe76b3e87ffe9ecf2c014a10574c29ed4d97e306764a1f34bee-22-19",
+   "heap": [
+    "4395630592",
+    "21844871",
+    "16521275",
+    "50"
+   ],
+   "list": [
+    "516362",
+    "660869",
+    "551711",
+    "463600",
+    "207802",
+    "024156",
+    "328909",
+    "206330",
+    "190845",
+    "880915",
+    "863935",
+    "258654",
+    "774835",
+    "762843",
+    "633919"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow32_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) RX Vega 11 Graphics (0x000015D8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "235439a5cff66f1909a5590b9629900fc2c39b9acad735d42d7fc9412c876f45",
+   "hashNN": "318a678f4ebe91d0a659323583e7c9702d9adf95211fc8a5615224529f8731c0-21-19",
+   "heap": [
+    "4395630592",
+    "19066777",
+    "13606052",
+    "150"
+   ],
+   "list": [
+    "660498",
+    "333520",
+    "222481",
+    "062424",
+    "040347",
+    "205905",
+    "782382",
+    "438248",
+    "031496",
+    "694169"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow32_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 (0x00002D05) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "aae9128cc08a87135f82652d030c68228bba1592deb01f73d15dea81830ecbfb",
+   "hashNN": "52f2ce69a608f02516d14aaf74ae637e735d48fa33977bbf4a450ad847285bb6-23-19",
+   "heap": [
+    "4395630592",
+    "23490036",
+    "17934642",
+    "300"
+   ],
+   "list": [
+    "455158",
+    "011153",
+    "355791",
+    "829535",
+    "309403",
+    "033260",
+    "835273",
+    "882759",
+    "274079",
+    "615764",
+    "413626",
+    "704579",
+    "026897",
+    "259049"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow32_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3050 (0x00002584) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "890d176b792ba6968b7815e505f7b9378f0b22810cfb8e8278d371c6ddafe532",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "21572727",
+    "16684347",
+    "50"
+   ],
+   "list": [
+    "236015",
+    "840546",
+    "791285",
+    "395621",
+    "289066",
+    "669788",
+    "305559",
+    "971756",
+    "102956",
+    "169703",
+    "717903",
+    "929273",
+    "683139"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow32_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Arc(TM) Graphics (0x00007D55) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "8d5ffcd10dfbe89c085fd2cc450332c07a313a80beba16b5171e533121a3efc0-23-19",
+   "heap": [
+    "4395630592",
+    "22949083",
+    "15279499",
+    "50"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow34_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001636) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "cab10bdfaca4b9cd3ca1a174960c17cfb8dd731a8f0cfc7f5731029eb02874ff",
+   "hashNN": "9bc603a70617dcfd533b113b5d077ff81e60888944f2ea5a5fd3987cf9e2bea5-24-19",
+   "heap": [
+    "4395630592",
+    "22536773",
+    "18728058",
+    "0"
+   ],
+   "list": [
+    "411410",
+    "147668",
+    "417743",
+    "332977",
+    "016081",
+    "801951",
+    "821901",
+    "878998",
+    "625781",
+    "936100",
+    "142307",
+    "089713",
+    "535582"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow34_bypass"
+  },
+  {
+   "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Microsoft)",
+   "hash": "0aeef79784579b8690e5bf0eec7f711c979936e6d344a99af8b1890b63385a42",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2177105920",
+    "15952595",
+    "12182996",
+    "50"
+   ],
+   "list": [
+    "230864",
+    "520214",
+    "119456",
+    "648071",
+    "320389",
+    "247417",
+    "141388",
+    "235752",
+    "324450",
+    "967808",
+    "395662",
+    "439870",
+    "289124"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow34_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009B41) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "c16bb47cec60e5e10a7968f0e68b2ddb89fb8de5cee6436a2b165ef6a5486a41",
+   "hashNN": "b33cd4426a4ccbfce9cf7ec9e13abc0d1bdd9555af4578d72f1868122ad71918-21-19",
+   "heap": [
+    "2248146944",
+    "26909081",
+    "20663483",
+    "50"
+   ],
+   "list": [
+    "221974",
+    "563822",
+    "530221",
+    "211157",
+    "831923",
+    "543410",
+    "996142",
+    "303023",
+    "423553",
+    "327339"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow34_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E9B) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "0b297afab2168bf1447a96e3649939ce4d533bd199e89fb014a6a8d124b07a93",
+   "hashNN": "07d6e8bb387ef1c8ac4414466abc34bc5e18b64651dfe5ac3504d52a48fb9746-25-19",
+   "heap": [
+    "2248146944",
+    "28996630",
+    "22359301",
+    "50"
+   ],
+   "list": [
+    "188788",
+    "932803",
+    "889257",
+    "489337",
+    "577985",
+    "219294",
+    "461346",
+    "351029",
+    "131477",
+    "262674",
+    "107173",
+    "703419",
+    "134967",
+    "525873",
+    "798577"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow34_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E9B) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "0b297afab2168bf1447a96e3649939ce4d533bd199e89fb014a6a8d124b07a93",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2248146944",
+    "27121494",
+    "17940868",
+    "150"
+   ],
+   "list": [
+    "100024",
+    "713472",
+    "329935",
+    "808575",
+    "035443",
+    "792608",
+    "507636",
+    "688563",
+    "571135",
+    "771189",
+    "316772",
+    "450777"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow36_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00008A56) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "8f5b7fe1fff1bad2d1dfb97943ae3a9bd8044c4e683115188560782945ce89ae",
+   "hashNN": "8d5ffcd10dfbe89c085fd2cc450332c07a313a80beba16b5171e533121a3efc0-23-19",
+   "heap": [
+    "2126249984",
+    "33054607",
+    "22030895",
+    "0"
+   ],
+   "list": [
+    "202800",
+    "716881",
+    "145994",
+    "700690",
+    "569493",
+    "761164",
+    "810217",
+    "484911",
+    "244195",
+    "577106",
+    "120529",
+    "129084",
+    "832641"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow36_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics (0x000015DD) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "7cc4228b9619fbcf05a589d31de1d1a10d26445754e1ffe4bd1a02526d755e3b",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "1956380672",
+    "22444433",
+    "18653568",
+    "50"
+   ],
+   "list": [
+    "437984",
+    "998066",
+    "957017",
+    "591050",
+    "114089",
+    "200980",
+    "760839",
+    "719852",
+    "195027",
+    "639417",
+    "282002",
+    "100891",
+    "508188",
+    "697202"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow36_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00003EA0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "0b297afab2168bf1447a96e3649939ce4d533bd199e89fb014a6a8d124b07a93",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2248146944",
+    "27253808",
+    "22361749",
+    "50"
+   ],
+   "list": [
+    "109864",
+    "405958",
+    "179471",
+    "776863",
+    "328920",
+    "414852",
+    "533198",
+    "450064",
+    "836810",
+    "413640",
+    "646118",
+    "776290"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow36_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, Radeon RX 580 Series (0x000067DF) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "67b933c087cc998d558e0c36a5a828f0f3a68b3edfa46aec373223d7f9f49b91",
+   "hashNN": "9bc603a70617dcfd533b113b5d077ff81e60888944f2ea5a5fd3987cf9e2bea5-24-19",
+   "heap": [
+    "4395630592",
+    "16817561",
+    "12265047",
+    "0"
+   ],
+   "list": [
+    "753498",
+    "802643",
+    "266221",
+    "247850",
+    "745693",
+    "112821",
+    "134924",
+    "355508",
+    "868050",
+    "966166",
+    "039374",
+    "470630",
+    "552488"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow38_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00004E55) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2148532224",
+    "29257892",
+    "19096626",
+    "200"
+   ],
+   "list": [
+    "460976",
+    "319784",
+    "240883",
+    "627754",
+    "170291",
+    "590209",
+    "510993",
+    "782661",
+    "143089",
+    "305701",
+    "836799",
+    "298830",
+    "249067"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow38_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009A78) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2248146944",
+    "25367258",
+    "17505944",
+    "800"
+   ],
+   "list": [
+    "795239",
+    "905950",
+    "537045",
+    "464692",
+    "620723",
+    "596340",
+    "739669",
+    "252323",
+    "769970",
+    "667524",
+    "618614",
+    "914951",
+    "843316",
+    "432416",
+    "494127"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow38_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "f3bd6f4b326940532acc1bfedec3476a24b2c804d46e53a26c4fb0d364cfaaeb",
+   "hashNN": "9549e751ba4ea24383e7fdd70a0ab98671c798be1f594e6687e8a3d5192f94fb-23-19",
+   "heap": [
+    "4395630592",
+    "26396825",
+    "18200610",
+    "50"
+   ],
+   "list": [
+    "761729",
+    "167432",
+    "312437",
+    "647322",
+    "767160",
+    "974175",
+    "699181",
+    "862238",
+    "270677",
+    "334551",
+    "147043",
+    "300722"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow38_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x000015D8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "235439a5cff66f1909a5590b9629900fc2c39b9acad735d42d7fc9412c876f45",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "17459051",
+    "11919294",
+    "150"
+   ],
+   "list": [
+    "227841",
+    "993802",
+    "275816",
+    "612181",
+    "172045",
+    "547739",
+    "734793",
+    "673458",
+    "637502",
+    "835376",
+    "368769",
+    "964701",
+    "670541",
+    "531396"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "15.0.0",
+   "from": "f1ea flow40_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Q45/Q43 Express Chipset (Microsoft Corporation - WDDM 1.1) Direct3D9Ex vs_3_0 ps_3_0, igdumd64.dll)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "2d3fdc93b658647fa8680d96b046ed961bdce52d8a972a388f2a087a28219349",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "1962672128",
+    "17664553",
+    "11577348",
+    "100"
+   ],
+   "list": [
+    "492945",
+    "301363",
+    "200592",
+    "805753",
+    "199213",
+    "834884",
+    "413797",
+    "368007",
+    "434676",
+    "589670",
+    "148175",
+    "931117"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow40_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics (0x00000152) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "9c43d4c9265cfd84cb04357d6d25fdffffeb4036a9fb595636aa0f6c00b0c6af",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "33216773",
+    "23686880",
+    "50"
+   ],
+   "list": [
+    "181605",
+    "271167",
+    "609348",
+    "918822",
+    "972220",
+    "321205",
+    "330943",
+    "396139",
+    "156908",
+    "653763"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow40_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon RX 7600 (0x00007480) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "d68776c4ee47d9278dbe55636c88a44b89de189e73d7e14d7b0b5c41750149b0",
+   "hashNN": "7bc7ce387362ddcb84b73505d97783e5faf8db3a987fdf1adf1595fc63507d95-4-0",
+   "heap": [
+    "4294967296",
+    "103203646",
+    "66259446",
+    "50"
+   ],
+   "list": [
+    "464107",
+    "854835",
+    "007615",
+    "760416",
+    "235614",
+    "874768",
+    "270079",
+    "365922",
+    "386386",
+    "511645",
+    "225274",
+    "958391",
+    "100413"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow40_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 520 (0x00001916) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "7c6e2961dd31d968da2613eb77e588fb3359844d5c0c2f5ccceb51cc212e3b8f",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "28307929",
+    "22759574",
+    "200"
+   ],
+   "list": [
+    "834213",
+    "744532",
+    "722403",
+    "628679",
+    "266126",
+    "823668",
+    "736025",
+    "520217",
+    "970758",
+    "601942",
+    "908148",
+    "958953",
+    "113968",
+    "842786"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow42_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 4000 (0x00000166) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "9c43d4c9265cfd84cb04357d6d25fdffffeb4036a9fb595636aa0f6c00b0c6af",
+   "hashNN": "a622e19d64bd9ebb4ea3b2adc0c40f633048f4fa7cbf686c09bc4cbba2a8a66e-3-0",
+   "heap": [
+    "2186543104",
+    "17860876",
+    "12349009",
+    "200"
+   ],
+   "list": [
+    "032692",
+    "478891",
+    "172063",
+    "436181",
+    "140362",
+    "143199",
+    "964967",
+    "283344",
+    "611282",
+    "549573",
+    "888224"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "8.0.0",
+   "from": "f1ea flow42_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "929b4c481e6b773a6221e2ccfaf927551766e055343dbe29eab7cbc00324620e-27-19",
+   "heap": [
+    "2248146944",
+    "19732979",
+    "12944834",
+    "250"
+   ],
+   "list": [
+    "573554",
+    "063105",
+    "785155",
+    "528482",
+    "680521",
+    "767858",
+    "399261",
+    "045710",
+    "407198",
+    "929338",
+    "293806",
+    "543519",
+    "634394"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow42_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics (0x000015D8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "7cc4228b9619fbcf05a589d31de1d1a10d26445754e1ffe4bd1a02526d755e3b",
+   "hashNN": "972627953ead4f855bf969643893ebe830e2892a990ccd6284f9e778777b75c5-26-19",
+   "heap": [
+    "2248146944",
+    "33112960",
+    "25881089",
+    "100"
+   ],
+   "list": [
+    "401150",
+    "295708",
+    "195405",
+    "383064",
+    "053792",
+    "419167",
+    "031664",
+    "891454",
+    "048317",
+    "526497",
+    "049716",
+    "811790",
+    "514149",
+    "785270"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow42_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 4600 (0x00000416) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "9c43d4c9265cfd84cb04357d6d25fdffffeb4036a9fb595636aa0f6c00b0c6af",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "19554837",
+    "14550754",
+    "150"
+   ],
+   "list": [
+    "870461",
+    "783944",
+    "159230",
+    "011598",
+    "955075",
+    "116875",
+    "342286",
+    "435413",
+    "871464",
+    "649846"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "14.0.0",
+   "from": "f1ea flow44_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 5500 (0x00001616) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "2b5a9038a4b23263bca62fa347acfcde093c957d677e3e917b653d79d1cdb60f",
+   "hashNN": "1da75c7a63d19f425b2369abef8f9e007089bf1f65518948ff463e74ad761c86-21-19",
+   "heap": [
+    "2248146944",
+    "33818640",
+    "25965951",
+    "100"
+   ],
+   "list": [
+    "792143",
+    "053787",
+    "524577",
+    "643841",
+    "108040",
+    "441532",
+    "283147",
+    "847971",
+    "367279",
+    "061465"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow44_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009BC4) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "c16bb47cec60e5e10a7968f0e68b2ddb89fb8de5cee6436a2b165ef6a5486a41",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2248146944",
+    "17574675",
+    "11381359",
+    "250"
+   ],
+   "list": [
+    "116560",
+    "589521",
+    "791435",
+    "540362",
+    "057636",
+    "457791",
+    "100087",
+    "376879",
+    "201258",
+    "031348",
+    "051431",
+    "976020"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow44_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "aae9128cc08a87135f82652d030c68228bba1592deb01f73d15dea81830ecbfb",
+   "hashNN": "8c50adc3b6a2409d542ebd67a9fe714ec97ece772980584d129eae2c89289006-26-19",
+   "heap": [
+    "4395630592",
+    "16978352",
+    "13283862",
+    "50"
+   ],
+   "list": [
+    "168965",
+    "026196",
+    "847893",
+    "967009",
+    "238510",
+    "857850",
+    "283461",
+    "275194",
+    "191708",
+    "981558",
+    "143960"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow44_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) 8060S Graphics (0x00001586) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "cab10bdfaca4b9cd3ca1a174960c17cfb8dd731a8f0cfc7f5731029eb02874ff",
+   "hashNN": "8d5ffcd10dfbe89c085fd2cc450332c07a313a80beba16b5171e533121a3efc0-23-19",
+   "heap": [
+    "4395630592",
+    "15659293",
+    "12361445",
+    "0"
+   ],
+   "list": [
+    "905018",
+    "951884",
+    "679095",
+    "792962",
+    "840139",
+    "536111",
+    "811185",
+    "466518",
+    "088750",
+    "211581",
+    "940027",
+    "329864"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow46_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009A60) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "b165cd416f6e183c1168e82980d1c3bd48a795f1675b92b7b3d55f1a3121753d",
+   "hashNN": "a6a5b826f6ce1694898d727e55681f32c39a54826001dae580ad7671f193b1a5-23-19",
+   "heap": [
+    "2248146944",
+    "20046357",
+    "13252646",
+    "50"
+   ],
+   "list": [
+    "437057",
+    "325484",
+    "324785",
+    "831767",
+    "494258",
+    "205158",
+    "185077",
+    "053609",
+    "487987",
+    "749185",
+    "355223",
+    "219601",
+    "010429"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow46_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009A68) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "30577872",
+    "25407153",
+    "200"
+   ],
+   "list": [
+    "262510",
+    "327837",
+    "731268",
+    "153502",
+    "174291",
+    "572695",
+    "741724",
+    "784798",
+    "948046",
+    "907757",
+    "939112",
+    "295792",
+    "672252",
+    "366722",
+    "540063"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow46_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 SUPER (0x00002702) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "aae9128cc08a87135f82652d030c68228bba1592deb01f73d15dea81830ecbfb",
+   "hashNN": "9be316dcc6e9fc26d9e18898650cd8ca135c56d9529ea390bddcb2ecfef32dd4-26-19",
+   "heap": [
+    "4395630592",
+    "32382589",
+    "27198136",
+    "0"
+   ],
+   "list": [
+    "707597",
+    "691053",
+    "835275",
+    "888484",
+    "629027",
+    "369166",
+    "398385",
+    "238670",
+    "812200",
+    "470089",
+    "493829",
+    "241871"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow46_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00008A56) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "bc60883952e829c2333c9ee93db52d8b0fb1e9da7de4c64ed667766cea87f2dc",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "18320641",
+    "11880935",
+    "50"
+   ],
+   "list": [
+    "312212",
+    "938178",
+    "968250",
+    "667706",
+    "707745",
+    "587012",
+    "088360",
+    "937571",
+    "637137",
+    "663748"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "15.0.0",
+   "from": "f1ea flow48_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "bb97c9b6f255c38c3dfa09861746f0c53218d524f5000f84b582ecdb05bce55a-27-19",
+   "heap": [
+    "4395630592",
+    "22862655",
+    "16911505",
+    "250"
+   ],
+   "list": [
+    "067834",
+    "745404",
+    "709399",
+    "499018",
+    "327105",
+    "518773",
+    "557595",
+    "974640",
+    "134580",
+    "224584",
+    "538889",
+    "527384",
+    "857340",
+    "511454",
+    "809733"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow48_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x0000164C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "cab10bdfaca4b9cd3ca1a174960c17cfb8dd731a8f0cfc7f5731029eb02874ff",
+   "hashNN": "a209258aa3c0f51699278f84d8734a1bb0109a546533ac38ceb438dc1827c508-30-19",
+   "heap": [
+    "2248146944",
+    "28220451",
+    "18899236",
+    "50"
+   ],
+   "list": [
+    "083224",
+    "227035",
+    "588381",
+    "609447",
+    "953256",
+    "704369",
+    "010243",
+    "571798",
+    "911846",
+    "649580",
+    "105908",
+    "100024",
+    "540293"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow48_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, Radeon RX 5500 XT (0x00007340) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "d57bf29e97854a895ef7521c229a716fe589c7cac9a6d3345680f510ff328c8f",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "21267018",
+    "13900122",
+    "0"
+   ],
+   "list": [
+    "470757",
+    "201823",
+    "350823",
+    "850755",
+    "601409",
+    "926030",
+    "146497",
+    "583221",
+    "843928",
+    "592768",
+    "246024",
+    "448750"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow48_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon (TM) Graphics (0x000015E7) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "cab10bdfaca4b9cd3ca1a174960c17cfb8dd731a8f0cfc7f5731029eb02874ff",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "30686934",
+    "21471647",
+    "300"
+   ],
+   "list": [
+    "027357",
+    "829780",
+    "340935",
+    "360256",
+    "153937",
+    "961435",
+    "364376",
+    "084580",
+    "858609",
+    "274280",
+    "896247",
+    "638702",
+    "850933",
+    "813807"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow50_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 650 (0x00000FC6) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "16e39b4d1d13994abaec39be54907a7dfafa11816b127290aa9730c9ca999761",
+   "hashNN": "749abd3349a36ed8943a3bc7c0c1192e14fbd24c2679f4a861a2194e14222445-22-19",
+   "heap": [
+    "2248146944",
+    "30291079",
+    "19919413",
+    "50"
+   ],
+   "list": [
+    "508814",
+    "309703",
+    "700007",
+    "279597",
+    "417013",
+    "165842",
+    "993221",
+    "855862",
+    "943236",
+    "749036",
+    "755972",
+    "059893"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow50_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 4000 (0x00000166) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "9c43d4c9265cfd84cb04357d6d25fdffffeb4036a9fb595636aa0f6c00b0c6af",
+   "hashNN": "79d476b3ee7a1d053d47c234f8b00e881ef941614b47791e1d4610cb5e47a0ff-20-19",
+   "heap": [
+    "2248146944",
+    "25888930",
+    "17306749",
+    "100"
+   ],
+   "list": [
+    "149567",
+    "184685",
+    "070729",
+    "316538",
+    "866181",
+    "562106",
+    "198042",
+    "230892",
+    "482154",
+    "288942",
+    "842704",
+    "109753"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "f1ea flow50_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER (0x000021C4) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "aae9128cc08a87135f82652d030c68228bba1592deb01f73d15dea81830ecbfb",
+   "hashNN": "8d5ffcd10dfbe89c085fd2cc450332c07a313a80beba16b5171e533121a3efc0-23-19",
+   "heap": [
+    "4395630592",
+    "19319833",
+    "14420323",
+    "50"
+   ],
+   "list": [
+    "097380",
+    "795976",
+    "296928",
+    "462138",
+    "368319",
+    "889993",
+    "875616",
+    "545562",
+    "386357",
+    "855282",
+    "757598",
+    "599401",
+    "325092"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "f1ea flow50_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 530 (0x0000191B) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "7c6e2961dd31d968da2613eb77e588fb3359844d5c0c2f5ccceb51cc212e3b8f",
+   "hashNN": "318a678f4ebe91d0a659323583e7c9702d9adf95211fc8a5615224529f8731c0-21-19",
+   "heap": [
+    "4395630592",
+    "19208552",
+    "12529738",
+    "50"
+   ],
+   "list": [
+    "517261",
+    "020721",
+    "214875",
+    "960281",
+    "543232",
+    "434447",
+    "303867",
+    "505682",
+    "184068",
+    "191190",
+    "601233",
+    "622519",
+    "203205",
+    "588057"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "5a5e flow02_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics Direct3D9Ex vs_3_0 ps_3_0, igdumd64.dll)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "03c45ae7d402d516e822e67d95320f7ec8f0bfa3faf08a2950aab13cd054e84c",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2248146944",
+    "21955106",
+    "15649599",
+    "150"
+   ],
+   "list": [
+    "131705",
+    "154004",
+    "251108",
+    "228233",
+    "883963",
+    "395275",
+    "854505",
+    "022081",
+    "394861",
+    "491647",
+    "264416",
+    "046326",
+    "242019"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "5a5e flow02_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009A78) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "bc60883952e829c2333c9ee93db52d8b0fb1e9da7de4c64ed667766cea87f2dc",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2248146944",
+    "15485362",
+    "11922180",
+    "200"
+   ],
+   "list": [
+    "296985",
+    "889627",
+    "345815",
+    "881959",
+    "036056",
+    "393405",
+    "974605",
+    "303957",
+    "307924",
+    "326981",
+    "033904",
+    "429869",
+    "908251",
+    "675408",
+    "000387"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "15.0.0",
+   "from": "5a5e flow02_bypass"
+  },
+  {
+   "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Microsoft)",
+   "hash": "0aeef79784579b8690e5bf0eec7f711c979936e6d344a99af8b1890b63385a42",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "1174405120",
+    "24947944",
+    "20903882",
+    "250"
+   ],
+   "list": [
+    "385359",
+    "643822",
+    "652541",
+    "858047",
+    "686809",
+    "343190",
+    "916973",
+    "019852",
+    "175210",
+    "028448",
+    "214608",
+    "953673",
+    "454130",
+    "095513",
+    "302774"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "8.0.0",
+   "from": "5a5e flow02_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 530 (0x0000191B) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "2acdc34f6e5b623e8456ceeee4d3b05ec82955dfa45f852294d3cd3a398679e6",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "33883564",
+    "26442733",
+    "200"
+   ],
+   "list": [
+    "755482",
+    "051054",
+    "752124",
+    "589942",
+    "035918",
+    "962568",
+    "546963",
+    "112901",
+    "318446",
+    "037656",
+    "579274",
+    "984250",
+    "452169",
+    "512191",
+    "873200"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow04_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009BC4) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "0b297afab2168bf1447a96e3649939ce4d533bd199e89fb014a6a8d124b07a93",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "31832214",
+    "26299775",
+    "50"
+   ],
+   "list": [
+    "535115",
+    "107499",
+    "486542",
+    "752351",
+    "141644",
+    "540867",
+    "135992",
+    "076147",
+    "945098",
+    "447173",
+    "582873",
+    "176156",
+    "048842"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow04_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009A68) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "f6b76ec564b4dbe76b3e87ffe9ecf2c014a10574c29ed4d97e306764a1f34bee-22-19",
+   "heap": [
+    "2248146944",
+    "15489545",
+    "11995103",
+    "50"
+   ],
+   "list": [
+    "785530",
+    "591507",
+    "423917",
+    "681702",
+    "870069",
+    "404868",
+    "743269",
+    "405467",
+    "043241",
+    "629609",
+    "882855",
+    "017937"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow04_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 600 (0x00003185) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "a4dfabeed35020a7022b83e418584180fb4ae24a7cc48e04fda23a055f5bcdcb",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2145124352",
+    "27631985",
+    "22989811",
+    "50"
+   ],
+   "list": [
+    "285740",
+    "262939",
+    "015821",
+    "146107",
+    "327083",
+    "933163",
+    "364177",
+    "486159",
+    "298009",
+    "455188",
+    "463093"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "5a5e flow04_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00008A56) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "ceb649c753e791cf6cbd387315aa27b4e1e41abd5bd415805677fab0d71dc457-24-19",
+   "heap": [
+    "2248146944",
+    "24148397",
+    "19205220",
+    "200"
+   ],
+   "list": [
+    "126753",
+    "646388",
+    "532299",
+    "436922",
+    "048523",
+    "964808",
+    "323366",
+    "214642",
+    "209218",
+    "138727",
+    "782373",
+    "317770",
+    "954185",
+    "505306"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow06_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E9B) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "a4dfabeed35020a7022b83e418584180fb4ae24a7cc48e04fda23a055f5bcdcb",
+   "hashNN": "28f0f8c721188758a6898a43b62dd548d0a57f05be75b746ef4ca5fed44755cb-21-19",
+   "heap": [
+    "2248146944",
+    "30794833",
+    "24703615",
+    "450"
+   ],
+   "list": [
+    "654537",
+    "098396",
+    "102805",
+    "519060",
+    "242394",
+    "668308",
+    "531747",
+    "045235",
+    "127880",
+    "826868"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "15.0.0",
+   "from": "5a5e flow06_bypass"
+  },
+  {
+   "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Microsoft)",
+   "hash": "0aeef79784579b8690e5bf0eec7f711c979936e6d344a99af8b1890b63385a42",
+   "hashNN": "2aa4d290213c00e2b3997b796693c80146a11e25265897d46d4412a5fcebc1a9-21-19",
+   "heap": [
+    "2243166208",
+    "24742621",
+    "16691372",
+    "100"
+   ],
+   "list": [
+    "848063",
+    "985210",
+    "047118",
+    "627089",
+    "683044",
+    "768577",
+    "187074",
+    "321934",
+    "703306",
+    "315073",
+    "401624",
+    "503305",
+    "617506",
+    "148137",
+    "979466"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "5a5e flow06_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon RX 6650 XT (0x000073EF) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "cab10bdfaca4b9cd3ca1a174960c17cfb8dd731a8f0cfc7f5731029eb02874ff",
+   "hashNN": "414e0619c7247fbbb982527b039125213d5829b663a51b64dc31d670e749790f-22-19",
+   "heap": [
+    "4395630592",
+    "30120447",
+    "22096359",
+    "100"
+   ],
+   "list": [
+    "640067",
+    "434957",
+    "005220",
+    "689248",
+    "973874",
+    "899807",
+    "109134",
+    "509996",
+    "260435",
+    "959339",
+    "051526",
+    "688926"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow06_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00008A56) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "7d26b6614d1980290954afb30caca74545ccab03ad51ef3a3c43f6d23de12c7b-22-19",
+   "heap": [
+    "2113404928",
+    "32515943",
+    "26685834",
+    "100"
+   ],
+   "list": [
+    "540434",
+    "702890",
+    "628373",
+    "527714",
+    "560007",
+    "454276",
+    "341581",
+    "454419",
+    "342330",
+    "284014",
+    "845911",
+    "947748",
+    "249895"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow08_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "0ae9ca0c678c30c6f43e80a4f522db403d5077ee719843e77df70477c62462a8-23-19",
+   "heap": [
+    "2248146944",
+    "31842426",
+    "24779775",
+    "100"
+   ],
+   "list": [
+    "894202",
+    "276487",
+    "133942",
+    "753499",
+    "145921",
+    "233592",
+    "381392",
+    "755493",
+    "767521",
+    "803205",
+    "618283"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow08_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "0b297afab2168bf1447a96e3649939ce4d533bd199e89fb014a6a8d124b07a93",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2166882304",
+    "18630154",
+    "14332177",
+    "150"
+   ],
+   "list": [
+    "711793",
+    "284179",
+    "515645",
+    "156742",
+    "991955",
+    "069965",
+    "505149",
+    "898664",
+    "034820",
+    "774297"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow08_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00008A56) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "28523609",
+    "23857146",
+    "50"
+   ],
+   "list": [
+    "483610",
+    "116499",
+    "968902",
+    "923140",
+    "241773",
+    "146337",
+    "218952",
+    "307159",
+    "978328",
+    "762484",
+    "868664",
+    "053510",
+    "584988"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow08_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "414e0619c7247fbbb982527b039125213d5829b663a51b64dc31d670e749790f-22-19",
+   "heap": [
+    "4395630592",
+    "26909303",
+    "18610473",
+    "50"
+   ],
+   "list": [
+    "366073",
+    "495763",
+    "414196",
+    "891533",
+    "891492",
+    "271958",
+    "887285",
+    "904599",
+    "377118",
+    "662940",
+    "135430"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow10_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5090 (0x00002B85) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "1fc9c29c83a77e92c7518e829ee999661c1cc795e1033759978fee01a667b6b4",
+   "hashNN": "b514f415fe54b65b20c08e53e5d9a95f231892ac203e8e41e4ba259ae7f57d85-23-19",
+   "heap": [
+    "4395630592",
+    "29258749",
+    "21487625",
+    "50"
+   ],
+   "list": [
+    "249378",
+    "100256",
+    "198568",
+    "762155",
+    "959349",
+    "969425",
+    "547738",
+    "334026",
+    "092414",
+    "692719",
+    "649130",
+    "299782",
+    "327980",
+    "166877",
+    "021610"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow10_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Ti (0x00002489) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "1fc9c29c83a77e92c7518e829ee999661c1cc795e1033759978fee01a667b6b4",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "21682172",
+    "16528319",
+    "50"
+   ],
+   "list": [
+    "227644",
+    "048737",
+    "461753",
+    "023098",
+    "361276",
+    "106184",
+    "767913",
+    "520874",
+    "840862",
+    "434060",
+    "764298",
+    "635723",
+    "602856",
+    "248030",
+    "623100"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow10_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1070 (0x00001B81) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "aae9128cc08a87135f82652d030c68228bba1592deb01f73d15dea81830ecbfb",
+   "hashNN": "b6d7a1f1af33a28fdc300f1d1501e663a2d2d95023a829691bec33c35f235ea3-23-19",
+   "heap": [
+    "4395630592",
+    "32009745",
+    "26344020",
+    "50"
+   ],
+   "list": [
+    "087702",
+    "965235",
+    "496225",
+    "811997",
+    "229933",
+    "549558",
+    "413135",
+    "877079",
+    "775619",
+    "491068",
+    "370866",
+    "989874",
+    "341911",
+    "475209"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow10_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1060 6GB (0x00001B83) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "aae9128cc08a87135f82652d030c68228bba1592deb01f73d15dea81830ecbfb",
+   "hashNN": "8d5ffcd10dfbe89c085fd2cc450332c07a313a80beba16b5171e533121a3efc0-23-19",
+   "heap": [
+    "4395630592",
+    "30023836",
+    "22980244",
+    "50"
+   ],
+   "list": [
+    "519825",
+    "536324",
+    "124580",
+    "256918",
+    "442371",
+    "979262",
+    "871542",
+    "716524",
+    "676108",
+    "487220",
+    "012881",
+    "175494",
+    "785696",
+    "329688"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow12_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Arc(TM) Graphics (0x00007D55) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "58262f6d101cb8ed36c456bf3bc4920a49fb41b2ccd3e6958c92c98bd268e347",
+   "hashNN": "8d5ffcd10dfbe89c085fd2cc450332c07a313a80beba16b5171e533121a3efc0-23-19",
+   "heap": [
+    "4395630592",
+    "28467948",
+    "19637190",
+    "50"
+   ],
+   "list": [
+    "226453",
+    "919922",
+    "510119",
+    "329269",
+    "948317",
+    "129202",
+    "784499",
+    "896559",
+    "530890",
+    "797192",
+    "813318",
+    "937890"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow12_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon RX 6600 XT (0x000073FF) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "cab10bdfaca4b9cd3ca1a174960c17cfb8dd731a8f0cfc7f5731029eb02874ff",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "31230798",
+    "25871593",
+    "0"
+   ],
+   "list": [
+    "880721",
+    "640224",
+    "348839",
+    "577481",
+    "690287",
+    "385524",
+    "948879",
+    "319035",
+    "213631",
+    "702841",
+    "756227",
+    "672760"
+   ],
+   "media": [
+    "audioinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "5a5e flow12_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics Direct3D9Ex vs_3_0 ps_3_0, igdumd64.dll)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "4be940b00d5d1199c1f277e06abd9a89a6d52a5b552a30aac4ae4ffcb3ef8184",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "29500398",
+    "23945473",
+    "150"
+   ],
+   "list": [
+    "066549",
+    "488716",
+    "595878",
+    "024616",
+    "182909",
+    "960429",
+    "705171",
+    "053502",
+    "218076",
+    "392462",
+    "524960",
+    "021370",
+    "711099",
+    "234684"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "5a5e flow12_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA Quadro 600 (0x00000DF8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "16e39b4d1d13994abaec39be54907a7dfafa11816b127290aa9730c9ca999761",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "33571832",
+    "26206172",
+    "250"
+   ],
+   "list": [
+    "293104",
+    "349164",
+    "962416",
+    "871093",
+    "023202",
+    "621081",
+    "144351",
+    "562645",
+    "564796",
+    "533307"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "5a5e flow14_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 520 (0x00001916) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "7c6e2961dd31d968da2613eb77e588fb3359844d5c0c2f5ccceb51cc212e3b8f",
+   "hashNN": "2aa4d290213c00e2b3997b796693c80146a11e25265897d46d4412a5fcebc1a9-21-19",
+   "heap": [
+    "2248146944",
+    "21592377",
+    "14991587",
+    "50"
+   ],
+   "list": [
+    "767391",
+    "704798",
+    "076937",
+    "426507",
+    "550278",
+    "456422",
+    "223327",
+    "984341",
+    "762086",
+    "720834",
+    "979074",
+    "824116",
+    "007260"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "5a5e flow14_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Ti (0x00002489) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "aae9128cc08a87135f82652d030c68228bba1592deb01f73d15dea81830ecbfb",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "33683859",
+    "25811941",
+    "50"
+   ],
+   "list": [
+    "629127",
+    "932617",
+    "883497",
+    "442259",
+    "089938",
+    "289525",
+    "064572",
+    "687684",
+    "745509",
+    "893361",
+    "621369",
+    "842343",
+    "714370"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "a7cc flow14_bypass"
+  },
+  {
+   "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Microsoft)",
+   "hash": "9c07b4092b18a8d6c1ee3a1fc2609ddf257b95c4727a2e8dc6b3e457b25057ea",
+   "hashNN": "8d5ffcd10dfbe89c085fd2cc450332c07a313a80beba16b5171e533121a3efc0-23-19",
+   "heap": [
+    "4395630592",
+    "25542487",
+    "18109623",
+    "50"
+   ],
+   "list": [
+    "279286",
+    "055411",
+    "089312",
+    "484903",
+    "379435",
+    "916974",
+    "602118",
+    "931862",
+    "030479",
+    "215425",
+    "040575",
+    "782890",
+    "170386",
+    "243361"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "a7cc flow14_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x0000A7A1) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "929b4c481e6b773a6221e2ccfaf927551766e055343dbe29eab7cbc00324620e-27-19",
+   "heap": [
+    "4395630592",
+    "16266968",
+    "10801266",
+    "50"
+   ],
+   "list": [
+    "752612",
+    "914432",
+    "055564",
+    "816675",
+    "341621",
+    "448635",
+    "000622",
+    "509025",
+    "982903",
+    "874296",
+    "090236",
+    "782029",
+    "973952",
+    "560803"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "a7cc flow16_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009BC4) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "a4dfabeed35020a7022b83e418584180fb4ae24a7cc48e04fda23a055f5bcdcb",
+   "hashNN": "521dc2badd15a024a37e01f6388d7768f17e7745ae818b4333672b5102712cb3-20-19",
+   "heap": [
+    "4395630592",
+    "30427440",
+    "22528476",
+    "100"
+   ],
+   "list": [
+    "709379",
+    "394344",
+    "400349",
+    "808694",
+    "224029",
+    "679653",
+    "526746",
+    "541476",
+    "898072",
+    "469422",
+    "748880",
+    "311024",
+    "747208"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "a7cc flow16_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A720) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "33979177",
+    "28539110",
+    "50"
+   ],
+   "list": [
+    "048052",
+    "379301",
+    "422630",
+    "780513",
+    "357627",
+    "090510",
+    "806508",
+    "131067",
+    "496672",
+    "868053",
+    "115136",
+    "545796"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "a7cc flow16_bypass"
+  },
+  {
+   "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001638) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (AMD)",
+   "hash": "cab10bdfaca4b9cd3ca1a174960c17cfb8dd731a8f0cfc7f5731029eb02874ff",
+   "hashNN": "a6a5b826f6ce1694898d727e55681f32c39a54826001dae580ad7671f193b1a5-23-19",
+   "heap": [
+    "2248146944",
+    "33081470",
+    "24106467",
+    "50"
+   ],
+   "list": [
+    "528643",
+    "430187",
+    "485476",
+    "139424",
+    "633121",
+    "633279",
+    "562244",
+    "963426",
+    "267739",
+    "923189"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "a7cc flow16_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 4600 (0x00000412) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "9c43d4c9265cfd84cb04357d6d25fdffffeb4036a9fb595636aa0f6c00b0c6af",
+   "hashNN": "79d476b3ee7a1d053d47c234f8b00e881ef941614b47791e1d4610cb5e47a0ff-20-19",
+   "heap": [
+    "2248146944",
+    "19882473",
+    "14800512",
+    "50"
+   ],
+   "list": [
+    "952029",
+    "003845",
+    "392136",
+    "935693",
+    "528146",
+    "103901",
+    "798619",
+    "421130",
+    "352234",
+    "592369",
+    "632785"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "a7cc flow18_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "e26d80f47bf6bd95687a65a8710476ec0b386e79820dddea1c173b31f7efbcb8",
+   "hashNN": "42e970d61ce1160f94b924d3c20a4f7afc4d417020e034325f4c7b8e4f587c47-3-0",
+   "heap": [
+    "4294967296",
+    "103203646",
+    "66259446",
+    "50"
+   ],
+   "list": [
+    "623378",
+    "012840",
+    "447215",
+    "659745",
+    "689537",
+    "403330",
+    "903788",
+    "545851",
+    "180714",
+    "794395",
+    "097350",
+    "488707",
+    "736889",
+    "410145",
+    "993985"
+   ],
+   "media": [
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "a7cc flow18_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x000046B3) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "25568164",
+    "19155668",
+    "350"
+   ],
+   "list": [
+    "398248",
+    "788683",
+    "727503",
+    "739499",
+    "988819",
+    "487217",
+    "579769",
+    "141230",
+    "449055",
+    "615737"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "a7cc flow18_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) HD Graphics 520 (0x00001916) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "7c6e2961dd31d968da2613eb77e588fb3359844d5c0c2f5ccceb51cc212e3b8f",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "26191090",
+    "18008993",
+    "100"
+   ],
+   "list": [
+    "016363",
+    "344837",
+    "191023",
+    "405776",
+    "646208",
+    "475756",
+    "078872",
+    "732761",
+    "072898",
+    "516967",
+    "760890",
+    "045014",
+    "861748",
+    "956144",
+    "634679"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "a7cc flow18_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00004E55) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "3dffbbf5a5110add6fa1dc5845f20118a8f9a9d55733cab63955ca9fb61fc631-21-19",
+   "heap": [
+    "4395630592",
+    "31754192",
+    "25857438",
+    "50"
+   ],
+   "list": [
+    "915912",
+    "011034",
+    "196481",
+    "171913",
+    "861791",
+    "034459",
+    "583501",
+    "757831",
+    "969509",
+    "768203",
+    "895580",
+    "810890",
+    "820026",
+    "162680"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "a7cc flow20_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00008A56) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "2bf13274bc0400891ad525dabf59ffead2a6b84bebef03b6a221e5eec5671606",
+   "hashNN": "2aa4d290213c00e2b3997b796693c80146a11e25265897d46d4412a5fcebc1a9-21-19",
+   "heap": [
+    "4395630592",
+    "17553380",
+    "11590496",
+    "0"
+   ],
+   "list": [
+    "803625",
+    "785871",
+    "178250",
+    "000324",
+    "421568",
+    "387891",
+    "725170",
+    "110425",
+    "042952",
+    "849408",
+    "701866"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "a7cc flow20_bypass"
+  },
+  {
+   "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 960 (0x00001401) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (NVIDIA)",
+   "hash": "16e39b4d1d13994abaec39be54907a7dfafa11816b127290aa9730c9ca999761",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "4395630592",
+    "33008295",
+    "26964476",
+    "100"
+   ],
+   "list": [
+    "024675",
+    "100809",
+    "770374",
+    "370811",
+    "199968",
+    "221109",
+    "639485",
+    "307556",
+    "244077",
+    "892965",
+    "968603",
+    "714003",
+    "004631"
+   ],
+   "media": [
+    "audiooutput"
+   ],
+   "platform": "10.0.0",
+   "from": "a7cc flow20_bypass"
+  },
+  {
+   "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00004628) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "vendor": "Google Inc. (Intel)",
+   "hash": "69b55ad1d325ca3bc0b4296b5b466cf6f85fd1c38305409b59321034c1e12be3",
+   "hashNN": "f7162ad09dac1001fcfab82f5b119a215430305f729acbf3753a1e8aeca78553-22-19",
+   "heap": [
+    "2248146944",
+    "27942029",
+    "23300857",
+    "100"
+   ],
+   "list": [
+    "873833",
+    "342170",
+    "769685",
+    "479331",
+    "735394",
+    "679302",
+    "334285",
+    "472818",
+    "692527",
+    "735447",
+    "627039",
+    "597537",
+    "895684",
+    "101843"
+   ],
+   "media": [
+    "audioinput",
+    "videoinput",
+    "audiooutput"
+   ],
+   "platform": "19.0.0",
+   "from": "a7cc flow20_bypass"
+  }
+ ],
+ "constants": [
+  "list=610944|954069|423737|123551"
+ ]
+}

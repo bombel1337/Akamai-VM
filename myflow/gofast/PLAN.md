@@ -50,6 +50,11 @@ day), accounts `_abck` cleared 30/30, username-lookup 27/30. The fix was "static
 their values, and our static templates now speak that encoding. **Work now follows "Plan v6" directly below**; it is
 written as a record of what changed on 10-26/27 and the four next steps.
 
+Status (2026-10-31): both APIs pass end to end (10-30 night: www hard challenge 7/7, lookups 28/30). **The work now
+is value parity**: `gofast valtable --runs` over an A/B run (`flow --alternate --alternate-sbsd --save-sensors`)
+lists every value ours sends that bypass's flows never do. Start at "10-31" at the end of "Plan v6 progress" — it
+has the commands, the leads found so far and the next step (a fresh 10 vs 10 on today's code).
+
 # Plan v6 (2026-10-27): keep it working without anyone stepping in
 
 The user's rule since 10-27: **no external API in production** (no bypass.fast, no autolearn). Ground truth for
@@ -345,6 +350,220 @@ Chrome 154.0.8037.x (156.0.8078.48 since 10-28), many canvas and voice hashes; p
   flags): **www hard challenge 7/7**, accounts `_abck` 29/30 by p3 (S7 never cleared), lookups 28/30 all first try.
   The 2 failures (S14, S22) are the same 403 `halt` on all 3 lookup attempts as dst-1030's 2: the UA ↔ UA-CH
   contradiction was not their cause. The first SBSD post of a new build took ~1.4 s (the v7 relearn).
+
+**10-31: the value table — every value ours sends against bypass's, one flow or a whole A/B run.**
+- **Goal of this step:** list every value our `/sensor` and `/sbsd` bodies send that a passing provider's never does,
+  and fix those, instead of guessing from pass rates. The tool is `gofast valtable`; the A/B run feeding it is
+  `gofast flow --alternate --alternate-sbsd --save-sensors`.
+- `valtable.go` (one flow vs one flow): `gofast valtable --ours <our.har | jsrun\debug> --theirs <their.har> --out
+  <dir>` decodes both flows (sensor grids per post with each flow's own script, wire header, SBSD first-post signals,
+  solver input, headers, cookies, protected request) into `values.csv` / `values.md`, a row per value with status
+  (same / DIFF / only ours / only theirs) and class `session` (differs between any two sessions by construction).
+  Verdicts on top (`runs\vt-last\HOW-VERDICTS.md`, `verdicts.md`): a DIFF is only "ours wrong" when the vendor
+  cleared fixture (`sensor/vendor/`) and theirs agree and ours does not. (The `build.js` / `template.html` that
+  rendered the verdict page lived in a session scratchpad and are not in the repo.)
+- Findings of the single pair (runs\vt-last, ours = jsrun\debug vs their.har): `fpt` on post 0 said -120 (summer) while
+  posts 1+ said -60 → **fixed** in `sensor/cetzone.go` (post 0 has no s025/s026 date, so its offset now comes from
+  `CentralEuropeanOffset(t)` directly). `mst.fct=1` is right (vendor = 1; theirs' 3 is the outlier — don't "fix" it).
+  Lead: `doe` / `mst.devl` 41 vs vendor and theirs 54.
+- `sensor/gridclone.go`: experiment toggle **`clone_rich`** (with grid_clone): draw only pool recordings whose last
+  post has mc ≥ 60, for the passcode / Account Protector maturity gap (bypass mc 95 vs ours 21). Not in the default
+  arm, not measured yet.
+- **`valtable --runs <dir> --out <dir>`** (`valtable_runs.go`, new): reads a `--save-sensors` folder
+  (`flowNN_ours*` / `flowNN_bypass`; other arms such as `flow99_chrome` are skipped), and per value compares the SET
+  ours' flows sent with the set bypass's flows sent. Statuses, leads first: **split** (both constant, different),
+  **ours low / ours high** (ours' whole numeric range outside bypass's), **only ours / only theirs**, **ours fixed**
+  (ours constant at a value bypass never sent), **ours varies**, **disjoint**, then overlap / same (not leads).
+  `values.md` lists the leads (class ≠ session), `values.csv` every row with value counts per arm. ~7 s per flow
+  (static extraction of each flow's script).
+- Fixes in valtable.go: `wire.cipherSeed` was never classed session-bound (the map key had a capital S, the lookup
+  is lower case); SBSD rows are now keyed `<host> <build[:4]> <n>`, so only the same build's posts share a row.
+- First use, on the old runs\ab156-1030 (25 vs 25, 10-30 00:41, before the DST / Chrome-156 / v7 fixes) →
+  runs\vt-ab156\values.md. Confirms the known (fpt -120, oed/rext missing — both fixed since) and gives:
+  - **p0 `mst.delt` / `mst.ssts`: ours 37–61 ms, bypass 0–5 ms** (25 vs 25, no overlap). New lead.
+  - **login posts p3/p4: ours `te`=`pte`=0 and `tcd`={} on every flow**; bypass carries key/input event counts (the
+    email typed). `mc`, `pc`, `mevl`, `tst` all below bypass's whole range. Same story as the passcode maturity
+    gap — fix by sending the real typing events, not by inflating counters.
+  - **SBSD f1ea (static template): 27 signals per page constant in both arms but different** — node mock answers
+    (`260`, `e`, `undefined@0`, `null`), short lists (`000` vs `000000`, `0@0` vs `0@0@0@0@0`), values under the wrong
+    signal names. The "ours 46/74" problem of 10-30; check whether today's builds still show it.
+  - `fpc` 4533 vs 4488: vendor agrees with ours, leave it.
+- **Next (the user runs serve):** a fresh 10 vs 10 on today's code, then the table. The hosted akm is
+  `4582be1+dirty` (10-30 23:20) and lacks today's changes, so use a local serve (or deploy first and drop `--gofast`):
+  ```powershell
+  .\serve.ps1     # user's terminal
+  .\gofast.exe flow --flows 20 --parallel 4 --www --sensor ours --sbsd ours --alternate --alternate-sbsd --submit-sensor on --proxy-list proxies.txt --gofast http://127.0.0.1:18080 --save-sensors runs\vt-ab1031 --log runs\vt-ab1031.log
+  .\gofast.exe valtable --runs runs\vt-ab1031 --out runs\vt-ab1031-table
+  ```
+  Then go through `runs\vt-ab1031-table\values.md` lead by lead: split / ours low / only theirs first; for each,
+  confirm against the vendor fixture and the generator code before changing anything, and record the verdict here.
+- **Run vt-ab1031 done** (local serve, today's code, 10 ours + 10 bypass, deliveries K5SJlo2p / r5NNHcVa, SBSD builds
+  5a5e / a7cc): pass rates tie — `_abck` by p3 10/10 both, lookups ours 9/10 (8 first try), bypass 9/10. The static
+  notes valtable prints ("section0 not recovered … refusing") are harmless: node completion recovers the key, every
+  post decodes. Table: runs\vt-ab1031-table. Reading it:
+  - **Closed:** `fpt` -60 on every post (the cetzone fix works); `oed`/`rext` present; `doe`/`devl` 25–114 vs 26–314
+    and `mst.fct` 0–3 both arms overlap — the 10-31 morning "41 vs 54" lead was one-pair noise.
+  - **1 — SBSD net signal (likely wrong, easy):** ours `["4g",0,"null"]` on every page of both builds (tt741/tt955,
+    XR476/XR939), bypass `["4g",-1,"null"]` on all 10 flows, and **our own sensor's sww s039 says `["4g",-1,"null"]`**
+    in the same flow. The donor's rtt 0 left in the template.
+  - **2 — SBSD device frozen across sessions:** every ours session sends the same device — accounts: RTX 5060 Ti,
+    heap `4395630592,19438879,14034870,0`, hash `8d5f…-23-19`, 13-entry list `007638|705290|…`; www: Intel UHD
+    0x4628, heap `2248146944,33789898,26089180,50`, a **2-entry** list `144853|485235` (bypass 13–15 entries) —
+    while the sensor in the same flow rotates the device pool. bypass draws a new device on every SBSD post (even
+    p0 vs p1 of one host differ), so cross-post consistency is not what Akamai checks; one fingerprint on every
+    session is the risk (the 10-11 decay was keyed on something constant in ours).
+  - **3 — Chrome patch pinned:** ours 156.0.8078.48 in the sensor (s061/s065) and SBSD on every flow; bypass spreads
+    .49/.73/.74/.76/.79. Medium.
+  - **4 — sensor p0 `mst.delt` / `mst.ssts`: ours 38–56 ms, bypass 1–5 ms** (10 vs 10; ab156 showed the same 25 vs 25).
+    Real lead in the generator's first-post timing.
+  - **5 — login posts:** ours always sends the submit sensor (wire field3 16384) with `te`=`pte`=0, `tcd`={}, `kc`=0;
+    the bypass arm sends no submit sensor (only flow08 has a p3/p4, with key events `kev`, `kc` 12, `tcd` key/input
+    counts). One bypass flow only — weak; needs a real Chrome login capture to settle.
+  - Not leads: screen, GPU, wsl, hz1, dsi.* (device pool), s148–153 (timing spread), wire.meta strings.
+  - Tool note: posts are paired by index, so from p3 on ours (submit sensor) and bypass (none) are different posts.
+- **Fixes for leads 1–3 (built 11:12, not yet measured):**
+  - `sbsd/donor.go` + `serve_sbsd.go`: every level-1 `/sbsd` body is now `sbsd.BuildBodyRotated` — per body (not per
+    session, as bypass does) the device of ONE real bypass body: WebGL renderer + vendor + their 64-hex hash, the
+    64-hex-NN-NN hash, the heap string, the 6-digit list, the media-device kinds, the platform version; plus a drawn
+    Chrome patch build (`SetChromeFull`) and the rtt fix (`FixNetRTT`: `["4g",0,"null"]` → `-1`). Roles are read by
+    shape; an encoding build's values are read under every shift (a role only where exactly one shift fits) and
+    written back under the same shift and the template's separator; a plain build is read unshifted only. Role
+    values most bodies share are script constants and never move (5a5e's `610944|954069|423737|123551`). Screen,
+    cores, memory, dpr stay the template's (bare numbers, no shape). `GOFAST_SBSD_ROTATE=0` = the old one-device bodies.
+  - The pool: `sbsd/device_pool.json`, embedded. 154 devices / 83 GPUs from bypass's first posts of runs\vt-ab1031,
+    runs\ab156-1030 and their.har (builds f1ea, 5a5e, a7cc, 3d0a). Refresh with
+    `gofast sbsd devices --out sbsd\device_pool.json runs\<ab run> ...` (takes `flowNN_bypass*\sbsd.har` only where the
+    flow's p0.json says sbsd=bypass — ab-1030's bypass folders hold OUR SBSD bodies), then rebuild.
+  - Sensor: `sensor.PickChromeFullVersion` draws from `chromeBuildsSeen` (156: 8078.48/.49/.73/.74/.76/.79, all seen in
+    bypass bodies); `withSessionChromeBuild` sets s061/s062 + s065/s066 once per session (keyed on anchorMs) in
+    grid_clone and the generator. Sec-CH-UA-Full-Version-List follows the grid. `GOFAST_CHROME_BUILD` still pins it.
+  - Tests: `sbsd/donor_test.go` (all 88 stored templates take a donor; only role values move, shift/separator kept,
+    constants kept, ≥4 GPUs in 10 bodies; rtt fix plain + shifted; SetChromeFull), `sensor/chromebuild_test.go`.
+    golden sbsd.json re-recorded (intended). `go test ./sbsd` ok. Not from this change, still failing in `go test .`:
+    3 serve_sandbox tests (the `sensor-values-real-clock.json` delivery now resolves statically, so the "refuses
+    without sandbox" premise no longer holds) and sensor's untracked `zz_har_test.go` (needs ..\bypass.har).
+  - **Next:** the same 10 vs 10 (`--save-sensors runs\vt-ab1031b`) and `valtable --runs`: leads 1–3 should leave the
+    table (SBSD device/Chrome rows overlap instead of "ours fixed"), and pass rates must hold.
+  - runs\vt-ab1031b (11:13) did NOT test the fix: the serve it ran against was started 09:57 on the 09:48 exe
+    (log line "server build … built=2026-10-31T09:48:51"), so ours still sent one device, rtt 0 and .48 everywhere.
+    It is a repeat of the baseline on build cf0a / delivery BULXCTgu: pass rates tie again (`_abck` 10/10 both,
+    lookups 8/10 both), and the p0 `mst.delt` lead holds a third time (38–60 ms vs 0–5). Re-run after restarting serve
+    as vt-ab1031c. (`/version` said `stale: false` although gofast.exe on disk was newer — worth a look.)
+  - **runs\vt-ab1031c (11:25, the fix live, server built 11:12, delivery 5IKJxvCc, SBSD build 1a24): REGRESSION.**
+    Ours `_abck` by p3 **4/10** (bypass 10/10), lookups 2/10 (bypass 9/10). The first four ours flows (S1/S3/S5/S7,
+    11:25:33–11:26:09) cleared at p3; **every ours flow from S9 (11:26:33) on never cleared** (12 posts each, all -1).
+    Not the Chrome build (cleared and failed flows drew the same .74/.76/.79; bypass sends the same spread and clears),
+    not the clone (S1 and S19 replay recording #16: one cleared, one not), no sensor field separates the two groups.
+    It looks like a decay that sets in after a few sessions, keyed on something our bodies now share.
+  - The rotation itself worked: in the table the SBSD GPU, heap, list, hashes, media, Chrome build and rtt now overlap
+    bypass's. What is still "ours fixed": cores `10`, screen `1920×1080` (accounts) / `1536×864` (www), dpr `1.25` —
+    the bare numbers donor.go keeps. Hypothesis: every session now pairs a different real GPU/heap/hash with the SAME
+    screen/cores/dpr, a combination no real population shows, where before it was one plausible device repeated.
+  - **Next: attribute it** before anything else. A/B on the serve side, same flow command each time, a few minutes
+    apart: (a) `$env:GOFAST_SBSD_ROTATE='0'; .\serve.ps1 -Keep` (sensor patch rotation still on) — ours recovering
+    means the SBSD rotation is the cause; (b) if not, also `$env:GOFAST_CHROME_BUILD='8078.48'` to pin the sensor.
+    If (a) recovers: either rotate screen/cores/dpr too (needs key mapping, same-build donors) or keep one whole
+    donor device per… session/IP rather than per post. Until then, consider ROTATE=0 the safe setting.
+  - **runs\vt-ab1031d (11:37, ROTATE=0 confirmed in the bodies: SBSD back to the template device and rtt 0; the
+    sensor's patch rotation still on, delivery jJ2pvdlY): ours 0/8 by p3** (every session, from S1 on; lookups 403
+    `halt` ×3), bypass 10/10, lookups 7/10. 2 ours flows (S11, S13) got no sensor delivery at all (`ver=?`, network).
+    So switching the SBSD rotation off did not bring ours back. Two readings left: (1) the sensor's per-session
+    Chrome patch is what is refused; (2) a flag set during vt-ab1031c (11:26) still holds against something every
+    ours session shares, whatever the code does now.
+  - **Next: the full control** — the old behaviour exactly: `$env:GOFAST_SBSD_ROTATE='0'; $env:GOFAST_CHROME_BUILD='8078.48'; .\serve.ps1 -Keep`,
+    same flow command → vt-ab1031e. Ours back to ~10/10 = the sensor patch rotation is the cause (revert it). Still
+    0/10 = a lasting flag (or an Akamai-side change at 11:26); then wait 30–60 min and run the control again before
+    blaming any code.
+  - **runs\vt-ab1031e (11:44, the control; confirmed in the bodies: s061 156.0.8078.48 on all 10, the template SBSD
+    device, rtt 0 — i.e. this morning's behaviour, delivery YMC2haff): ours 0/10 by p3** (lookups 403 halt ×3 each),
+    bypass 9/9 (1 flow got no delivery). **So the code now running is not what fails ours**: the same behaviour
+    went 10/10 at 10:00 (vt-ab1031) and 11:13 (vt-ab1031b). Something since 11:26 refuses every ours session.
+  - Prime suspect for having *triggered* it: vt-ab1031c's SBSD rotation copied bypass's per-session values verbatim
+    (the exact heap total/used, the 6-digit list, the hashes of earlier bypass sessions), so ours replayed identifiers
+    Akamai had already seen on other sessions — four sessions passed, then the cliff. What the flag is keyed on now
+    (it survives ROTATE=0 and the pinned Chrome) is unknown: the template device/canvas constants, the grid-pool
+    recordings, or something else every ours session sends. Bypass on the same proxies is unaffected.
+  - **Next:** (1) check akm.kubap.pl's Overview/canary for a drop at ~11:26 — production runs 4582be1 (no rotation);
+    a drop there too means Akamai changed something or flagged a shared constant, not this lab's code; (2) wait
+    30–60 min and run the control (vt-ab1031f) again; (3) before any further rotation: never copy a donor's
+    per-session values (heap used/total, the 6-digit list) verbatim — generate them, copy only the device class
+    (GPU strings and their hash, media kinds, platform); and rotate screen/cores/dpr with it or not at all.
+  - **13:36 attribution (three runs, delivery TQJP+Bw8). The flag is on the SENSOR, SBSD is cleared:**
+    - sensor=bypass + sbsd=**ours** → `_abck` cleared **5/5** (and sensor=bypass + sbsd=bypass 5/5). Our SBSD bodies,
+      rotation included, do NOT stop the clear.
+    - sensor=**ours** + sbsd=bypass → `_abck` cleared **0/5**; the control (old behaviour, vt-ab1031f) → ours 0/9.
+      Our sensor never clears now, whatever the SBSD.
+    - So our sensor — unchanged code that cleared 10/10 at 10:00 and 11:13 — is being refused since ~11:26. The
+      SBSD device-rotation work is not the cause of the regression (it only likely TRIGGERED the heat; see run c).
+    - Caveat: bypass's own lookups are degraded too (3/10, then 0/5, then 1/5; `_abck` still clears for bypass), and
+      one lookup 403'd even on a cleared bypass `_abck` (S10 `L403@0`). The IPs/accounts are under broad heat, so
+      grade on `_abck`-by-p3 only right now; lookup counts are unreliable until the environment cools.
+  - **What our sensor sends identically every session (the flag's likely key):** it replays a small fixed pool of
+    real recorded login grids (grid_clone), so the device, canvas, WebGL, screen and hardware constants repeat across
+    all sessions and all IPs — the same shape of over-reuse that run c created for SBSD. This is the thing to vary.
+  - **Next (diagnose before coding, grade on `_abck`):** (1) wait for the environment to cool (30–60 min) and re-run
+    the control; if ours `_abck` recovers it was transient heat, if not the sensor pool is flagged. (2) `gofast flow
+    --sensor ours --exp device_pool` (sensor/devicepool.go already rotates the machine per session) vs the default,
+    5 flows each, to see whether varying the sensor's device restores the clear. (3) only then rework SBSD rotation
+    to generate per-session values (never replay a donor's) and apply the same device_pool idea there.
+  - **14:20 — the sensor body is NOT the bug; reverted the sensor change, gated SBSD rotation off by default.**
+    Proof: a passing-run sensor grid (vt-ab1031, 10:00) and a failing-run one (vt-ab1031e, 11:44) are BYTE-IDENTICAL
+    on every Chrome field and the UA (s047 / s061 / s065 / din.ua all equal). The morning binary cleared 10/10 with
+    those exact bytes; the afternoon refuses them. So nothing in the sensor content changed — the regression is
+    device/IP REPUTATION: the grid pool is only 71 recordings over ~10 screen widths (1920 ×23, 1536 ×18, 1366 ×12,
+    1280 ×8), a handful of device classes that have now been sent clearing hundreds of times across many IPs today
+    (run c's broken bodies burned accounts/IPs fast). bypass draws from a far larger device population, so it still
+    clears. Code can't undo a burned fingerprint — it recovers with cooldown.
+    - Reverted `withSessionChromeBuild` (the 11:12 per-session sensor patch rotation, lead 3): the sensor is back to
+      the exact morning behaviour. `PickChromeFullVersion`/`BrandsJSONFull` stay for SBSD only.
+    - `GOFAST_SBSD_ROTATE` now defaults OFF; `=1` opts into the donor-device bodies (research). golden sbsd.json back
+      to its committed bytes; `go test ./sensor` + golden pass; exe rebuilt 14:20.
+  - **To actually reach bypass's level (device diversity, the real lesson):** enlarge/rotate the sensor's device
+    population so no fingerprint is reused enough to earn a reputation. Options, in order of safety: (a) harvest many
+    more distinct cleared sessions into grid_pool (`gofast gridpool <hars>`) — whole real devices, no synthetic
+    combos (the 10-11 `device_pool` 0/10 was foreign devices spliced into a real grid); (b) only then revisit
+    per-session device swaps with screen/cores/dpr moved together. Measure each on a COOLED environment, grade on
+    `_abck`-by-p3, never reuse a donor's per-session values.
+  - **Right now:** wait 30–60 min for the accounts/IPs to cool, then re-run the plain control (no env vars needed —
+    rotation is off by default); ours `_abck`-by-p3 should return toward bypass's. If it does not after cooling, the
+    pool devices themselves are burned and need (a).
+  - **~14:30 ghostwire header check (real Chrome 156, headless=false, www.zalando.pl).** The sensor POST is a
+    same-origin `fetch` from the Akamai script (201, randomised path). Real Chrome reports UA `Chrome/156.0.0.0`,
+    brands `Not:A-Brand;8, Chromium;156, Google Chrome;156`, platform Windows — all byte-equal to `flowUA` /
+    `flowSecChUa` / the `chromeUACH["156"]` table. So the flow's browser identity is NOT the tell. Limits: `gw_network`
+    does not expose wire header order (CDP extra-info), and JS can't see Chrome's auto headers, so on-wire order was
+    not read from here — but it is fixed in `flowHeaders` (pseudo `:method,:authority,:scheme,:path` = Chrome's) and
+    unchanged since the 10/10 runs. One real discrepancy, PRE-EXISTING (present when it cleared 10/10, so not today's
+    cause): `akamaiPostHeaders` (flow.go:1558) sends legacy `dpr:1` + `viewport-width:2560`, which Chrome 156 no longer
+    sends as bare headers — worth dropping as hardening, separately and measured.
+  - **18:52 pool enlarged 71 → 216 (the durable fix, applied).** `gofast gridpool <26 --save-sensors run dirs>`
+    harvested every bypass session that cleared exactly at p3 (178 found, 145 new after dedup by first-post canon),
+    merged 1:1 into `sensor/grid_pool.json` (existing 71 kept; scratchpad merge_pool.py, ASCII-safe). Distinct screen
+    widths 10 → 21. These are bypass's real whole devices copied verbatim — no synthetic splicing (the 10-11
+    `device_pool` 0/10 was foreign devices spliced into a real grid). Backup at %TEMP%\grid_pool.backup.json. Tests
+    `go test ./sensor -run Clone|Pool|Login` ok; exe rebuilt 18:52. NOTE the 145 new sessions include ones run today
+    on these accounts/IPs, so some share the current heat; the diversity win shows best once the environment cools.
+  - **Next:** after cooldown, plain control (vt-ab1031h) on the 216-pool; grade `_abck`-by-p3. If ours recovers toward
+    bypass, the pool size was the lever — keep harvesting every bypass arm to grow it. Hold the dpr/viewport-width
+    drop as a separate one-change test after that.
+  - **runs\vt-ab1031h (19:08, 216-pool, delivery qxu4WgRQ): ours 4/10 by p3 (was 0/10 at 14:24), lookups 4/4 on the
+    cleared ones; bypass 9/9 clear but only 6/9 lookup, 1 flow no delivery.** Partial recovery — but TWO things
+    changed since 14:24 (pool 71→216 AND ~4.5 h elapsed), and bypass's own lookups also rose (3/10→6/9), so the
+    environment cooled too; the pool's share of the gain is not isolated. No screen-width/GPU split separates the 4
+    cleared ours flows from the 6 failed. (Probe tried to tag each flow's device as old-71 vs new but the backup
+    canon stores the GPU differently, so old/new didn't resolve — inconclusive, not worth another run.)
+  - **Do not keep hammering hot IPs** — it re-flags devices and burns bypass credits for noisy numbers. The clean
+    test is ONE control after a FULL cooldown (a few hours / next morning), 216-pool, no env vars, grade `_abck`-by-p3
+    against bypass on the same run. Only then read whether the enlarged pool closed the gap. The pool change stays
+    regardless (more diversity is correct); keep growing it by harvesting every future bypass arm with `gofast gridpool`.
+  - **runs\vt-ab1031i (19:16, 8 min after h): ours 4/10 again, bypass 8-9/10, lookups ours 3/3-when-cleared, bypass
+    7/10. Ours has PLATEAUED at ~40%** over two back-to-back runs — repetition isn't moving it. grid_clone IS firing
+    (the 19:08 probe showed ours drawing varied real GPUs — Intel UHD / AMD / GT 730 / HD 4000 — which the default
+    generator never does), so the 40% is a reputation cap, not a fallback to the old generator (even though ~40% was
+    the pre-grid_clone rate). Two unresolved possibilities, not separable on a warm env: (a) 145/216 pool devices are
+    from today's hot runs so still carry heat; (b) a real remaining sensor difference. **Stop running on warm IPs.**
+    Clean next step: ONE run after a real (hours) cooldown; if ours is still ~40% vs a cold bypass ~100%, run
+    `valtable --runs` on THAT cold run and chase the remaining difference — not more rotation.
 
 # Plan v5 (2026-10-18): new SBSD builds without bypass — static script reading
 

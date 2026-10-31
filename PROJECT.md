@@ -1,7 +1,7 @@
 # PROJECT.md — what this repo is for, how it works, and the rules
 
 Read this first in every new session. It is the map; the detail lives in the files it points to.
-State as of **2026-10-29**. When the status below changes, update the "Where we are" section here.
+State as of **2026-10-31**. When the status below changes, update the "Where we are" section here.
 
 ## 1. The goal
 
@@ -40,6 +40,8 @@ Inside `myflow/gofast/`:
 | `jsrun/` | node/python oracles run per request or per build (`sbsdrun.js`, `sbsdstatic.js`, `sbsdtemplate.py`, …) |
 | `akm/`, `serve_akm.go`, `deploy-akm.ps1` | Hosted-service layer: Postgres `akm`, API keys, attempts/runs/logs, embedded frontend |
 | `flow.go` | `gofast flow`: runs the app's full Zalando flow against our API and reports results (our measuring tool) |
+| `valtable.go`, `valtable_runs.go` | `gofast valtable`: every decoded value ours sent next to bypass's — one flow vs one flow, or (`--runs`) a whole A/B run arm vs arm. How we find WHAT to fix |
+| `harcompare.go`, `flowsave.go` | HAR decoding shared by valtable; `flow --save-sensors` layout + `gofast decodeposts` |
 | `runs/` | Logs of measured rounds — the evidence behind every claim in PLAN.md |
 
 ## 3. How it works (one paragraph per path)
@@ -65,13 +67,25 @@ health panel. API contract: [myflow/gofast/SERVE_API.md](myflow/gofast/SERVE_API
 
 ## 4. Where we are (update this)
 
-- **Sensor:** at parity with bypass. Accounts `_abck` cleared 30/30 by p3 in the last all-ours round.
-- **SBSD:** fully ours. Static learning is the default; www hard challenge **5/5** after static v4 (per-build
-  separators, 2026-10-28). Audio rotating test fixed (static v5).
-- **Lookups:** ~92 % with one extra `"trigger": "submit"` sensor right before username-lookup (vs 75 % without).
-- **Plan v6 steps:** N1 (builds check themselves) done, N3 (canary) done, **N2 in progress** (static `/sensor` for
-  every captured script version — survey the sandbox captures, bucket failures, fix by bucket), **N4 not started**
-  (7 test codes node's mock answers unlike Chrome).
+- **Sensor:** at parity with bypass on pass rate. Accounts `_abck` cleared 29/30 by p3 (10-30 night).
+- **SBSD:** fully ours. Static learning is the default (builder v7); www hard challenge **7/7** (10-30, after the
+  winter-time fix and the Chrome-156 bodies).
+- **Lookups:** 28/30 first try; the 2 left are a 403 `halt` on all 3 attempts (not UA-CH, cause open).
+- **Current work (10-31): value parity.** Pass rates hide what still differs, so we list every value our bodies send
+  that bypass's never do: `gofast flow --alternate --alternate-sbsd --save-sensors <dir>` (10 ours + 10 bypass flows),
+  then `gofast valtable --runs <dir> --out <table>` and go through `values.md` lead by lead. First 10 vs 10 (runs\vt-ab1031,
+  pass rates tie) left five leads: SBSD net signal rtt 0 vs -1; one frozen SBSD device on every session; Chrome patch
+  pinned at .48; sensor p0 `mst.delt` 38–56 ms vs 1–5; no key events on the login submit sensor. The first three
+  are fixed in code (11:12: a real bypass device + Chrome patch on every SBSD body, `sbsd/donor.go`; the sensor's
+  patch per session). **The first live run with them regressed (ours 4/10 cleared vs 10/10, runs\vt-ab1031c)**;
+  attributing it with `GOFAST_SBSD_ROTATE=0` is the next step, and ROTATE=0 is the safe setting until then.
+  Resolved 14:20: the sensor BODY is not at fault (a passing and a failing sensor grid are byte-identical); the
+  afternoon regression is device/IP reputation from reusing a 71-recording / ~10-screen-width pool all day. Sensor
+  change reverted, `GOFAST_SBSD_ROTATE` defaults off. Real fix = device diversity (bigger grid_pool of whole real
+  devices); clears recover with cooldown. See PLAN.md "10-31". Details and the exact commands: PLAN.md "10-31" → "Run vt-ab1031 done"
+  and "Fixes for leads 1–3".
+- **Plan v6 steps:** N1 done, N3 done, N2 in progress (static `/sensor` for every captured script version), N4 partly
+  (setCv leak hidden 10-30; the remaining node-mock answers are the SBSD leads above).
 
 The authoritative, dated status is the top of [myflow/gofast/PLAN.md](myflow/gofast/PLAN.md) (Plan v6 + "Plan v6
 progress"). If it disagrees with this section, PLAN.md wins — then fix this section.
@@ -118,6 +132,10 @@ progress"). If it disagrees with this section, PLAN.md wins — then fix this se
 - `gofast validate` (akamai-v3.fxnatic.dev oracle) finds generator bugs; it is not acceptance (a cleared post scores
   11/13), and it cannot parse non-ASCII (use `--ascii-fold`).
 - Diff **structure** (field sets, sizes) before bisecting values.
+- A DIFF against one provider flow is not "wrong" (another device, another session). Trust a value-table lead only
+  when it holds arm vs arm over many flows (`valtable --runs`) or the vendor fixture agrees with theirs. Don't fake
+  counters to close a gap — find the event ours does not send.
+- Check the hosted akm's `/version` before measuring against it: it can lag the local code by a day.
 - Every result goes into PLAN.md "progress" with the run log under `runs/` that proves it.
 
 ## 7. Everyday commands (run from `myflow/gofast`; the user runs the server ones)
@@ -127,6 +145,10 @@ go build -buildvcs=false -o gofast.exe .   # build
 go test ./...                              # tests (akm integration test needs AKM_TEST_DB_URL)
 .\serve.ps1                                # USER RUNS: API on 127.0.0.1:18080 (8080 is taken on this PC)
 go run . flow --help                       # measured rounds against our API
+# A/B for value parity: 10 ours + 10 bypass flows (bypass flows are paid calls; local serve = today's code)
+.\gofast.exe flow --flows 20 --parallel 4 --www --sensor ours --sbsd ours --alternate --alternate-sbsd --submit-sensor on --proxy-list proxies.txt --gofast http://127.0.0.1:18080 --save-sensors runs\<name> --log runs\<name>.log
+.\gofast.exe valtable --runs runs\<name> --out runs\<name>-table      # -> values.md (leads), values.csv (all)
+.\gofast.exe valtable --ours jsrun\debug --theirs their.har --out runs\vt-last   # one flow vs one HAR
 go run . sbsd doctor <build> --home akm\data   # why a new SBSD build fails to learn
 go run . sbsd regress --home akm\data          # what a jsrun change altered, before deploy
 ```

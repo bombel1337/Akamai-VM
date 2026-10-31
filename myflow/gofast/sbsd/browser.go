@@ -30,9 +30,21 @@ var (
 // sensor.KnownChromeUACH). It reports how many signals it rewrote; values already on `major` stay as they are, so a
 // donor's own build of the same major is kept.
 func (f *FirstPost) SetChrome(major string) (int, error) {
-	full := sensor.ChromeFullVersion(major)
+	return f.setChrome(major, sensor.ChromeFullVersion(major), false)
+}
+
+// SetChromeFull is SetChrome at one patch build: uaFullVersion and the fullVersionList say `full` (a build of
+// `major`, sensor.PickChromeFullVersion) even where the template is on `major` already at another build.
+func (f *FirstPost) SetChromeFull(major, full string) (int, error) {
+	if !strings.HasPrefix(full, major+".0.") {
+		return 0, fmt.Errorf("sbsd: %s is not a build of Chrome %s", full, major)
+	}
+	return f.setChrome(major, full, true)
+}
+
+func (f *FirstPost) setChrome(major, full string, exact bool) (int, error) {
 	brands, ok1 := sensor.BrandsJSON(major, false)
-	brandsFull, ok2 := sensor.BrandsJSON(major, true)
+	brandsFull, ok2 := sensor.BrandsJSONFull(full)
 	if full == "" || !ok1 || !ok2 {
 		return 0, fmt.Errorf("sbsd: no UA-CH profile for Chrome %s", major)
 	}
@@ -44,7 +56,7 @@ func (f *FirstPost) SetChrome(major string) (int, error) {
 		}
 		for k := 0; k < len(encAlphabet); k++ {
 			plain := shiftAlpha(s, -k)
-			moved, isBrowser := chromeValue(plain, major, full, brands, brandsFull)
+			moved, isBrowser := chromeValue(plain, major, full, brands, brandsFull, exact)
 			if !isBrowser {
 				continue
 			}
@@ -58,8 +70,9 @@ func (f *FirstPost) SetChrome(major string) (int, error) {
 	return n, nil
 }
 
-// chromeValue recognises a browser-version value in plain text and returns it on `major`.
-func chromeValue(v, major, full, brands, brandsFull string) (string, bool) {
+// chromeValue recognises a browser-version value in plain text and returns it on `major`. exact: the full
+// version forms must say `full`, not just its major.
+func chromeValue(v, major, full, brands, brandsFull string, exact bool) (string, bool) {
 	switch {
 	case strings.HasPrefix(v, "Mozilla/5.0 (") || strings.HasPrefix(v, "5.0 ("): // the UA, appVersion
 		m := reChromeUA.FindStringSubmatch(v)
@@ -71,10 +84,10 @@ func chromeValue(v, major, full, brands, brandsFull string) (string, bool) {
 		}
 		return reChromeUA.ReplaceAllLiteralString(v, "Chrome/"+major+".0.0.0"), true
 	case reUAFullVer.MatchString(v): // uaFullVersion
-		if reUAFullVer.FindStringSubmatch(v)[1] == major {
-			return v, true
+		if exact || reUAFullVer.FindStringSubmatch(v)[1] != major {
+			return full, true
 		}
-		return full, true
+		return v, true
 	case strings.HasPrefix(v, `[{"brand":"`): // brands / fullVersionList
 		var list []struct {
 			Brand   string `json:"brand"`
@@ -84,11 +97,12 @@ func chromeValue(v, major, full, brands, brandsFull string) (string, bool) {
 		if json.Unmarshal([]byte(v), &list) != nil || m == nil {
 			return v, false
 		}
-		if m[1] == major {
+		isFull := strings.Contains(list[0].Version, ".")
+		if m[1] == major && !(exact && isFull) {
 			return v, true
 		}
 		// the whole list, not its versions: the GREASE brand's name, version and position change per release too
-		if strings.Contains(list[0].Version, ".") {
+		if isFull {
 			return brandsFull, true
 		}
 		return brands, true

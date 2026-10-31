@@ -102,6 +102,8 @@ func runSbsdTool(args []string) (bool, error) {
 		return false, nil
 	}
 	switch args[0] {
+	case "devices":
+		return true, runSbsdDevices(args[1:])
 	case "pull", "doctor", "regress", "reference":
 	default:
 		return false, nil

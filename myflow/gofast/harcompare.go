@@ -210,7 +210,12 @@ func loadHarFlow(path string) (*harFlow, error) {
 		break
 	}
 
-	// 4. constants and decode.
+	f.decode()
+	return f, nil
+}
+
+// decode reads the constants from the flow's script and decodes every post with them.
+func (f *harFlow) decode() {
 	if f.script != "" {
 		st := sensor.ExtractStatic(f.script)
 		if merged, _, err := sensor.CompleteVerLocally(f.script, st, "", ""); err == nil {
@@ -241,7 +246,6 @@ func loadHarFlow(path string) (*harFlow, error) {
 			}
 		}
 	}
-	return f, nil
 }
 
 func short(s string, n int) string {
