@@ -79,10 +79,11 @@ health panel. API contract: [myflow/gofast/SERVE_API.md](myflow/gofast/SERVE_API
   are fixed in code (11:12: a real bypass device + Chrome patch on every SBSD body, `sbsd/donor.go`; the sensor's
   patch per session). **The first live run with them regressed (ours 4/10 cleared vs 10/10, runs\vt-ab1031c)**;
   attributing it with `GOFAST_SBSD_ROTATE=0` is the next step, and ROTATE=0 is the safe setting until then.
-  Resolved 14:20: the sensor BODY is not at fault (a passing and a failing sensor grid are byte-identical); the
-  afternoon regression is device/IP reputation from reusing a 71-recording / ~10-screen-width pool all day. Sensor
-  change reverted, `GOFAST_SBSD_ROTATE` defaults off. Real fix = device diversity (bigger grid_pool of whole real
-  devices); clears recover with cooldown. See PLAN.md "10-31". Details and the exact commands: PLAN.md "10-31" → "Run vt-ab1031 done"
+  Resolved 10-31: the regression was the grid pool's first-post TIMING, not the sensor body. Half the 216-pool
+  recordings (the older fpc-4533 captures) sent their first sensor post 37–61 ms after the anchor; bypass sends it in
+  0–5 ms, and on a cold A/B every ours flow that drew a slow one was refused while the fast ones cleared. Fix:
+  `clonePick` draws only `goodClones` (first post ≤10 ms). Cold run vt-ab1031j: ours `_abck` by p3 **10/10 = parity
+  with bypass** (lookups 8/10 vs 10/10, the next target). `GOFAST_SBSD_ROTATE` stays off. See PLAN.md "10-31". Details and the exact commands: PLAN.md "10-31" → "Run vt-ab1031 done"
   and "Fixes for leads 1–3".
 - **Plan v6 steps:** N1 done, N3 done, N2 in progress (static `/sensor` for every captured script version), N4 partly
   (setCv leak hidden 10-30; the remaining node-mock answers are the SBSD leads above).

@@ -564,6 +564,28 @@ Chrome 154.0.8037.x (156.0.8078.48 since 10-28), many canvas and voice hashes; p
     from today's hot runs so still carry heat; (b) a real remaining sensor difference. **Stop running on warm IPs.**
     Clean next step: ONE run after a real (hours) cooldown; if ours is still ~40% vs a cold bypass ~100%, run
     `valtable --runs` on THAT cold run and chase the remaining difference — not more rotation.
+  - **runs\vt-ab1031i (22:46, COLD; bypass 10/10 cleared + 10/10 lookups = env fully cooled): ours 6/10 by p3,
+    5/5 lookups when cleared.** So 40%→60% was partly heat, but bypass at a clean 10/10 proves the remaining gap is
+    OURS-SPECIFIC, not environmental. And the cause is now pinned: cleared vs failed splits 100% cleanly on the
+    FIRST-POST TIMING of the drawn recording —
+      - cleared (6): first-post `mst.delt` 0–4 ms, `fpc` 4488 (the bypass-harvested recordings)
+      - failed (4): first-post `mst.delt` 37–49 ms, `fpc` 4533 (the older captures)
+    Pool composition (216): fpc 4533 = 119 recs, p0 delt 37–61; fpc 4488 = 87 recs, p0 delt median 3; 88 recs total
+    have p0 delt ≤10 ms. Bypass's own first posts are 0–5 ms. So the old captures' slow first post is the tell; the
+    standing `mst.delt` p0 lead (seen in ab156, vt-ab1031) was the real gap all along.
+  - **FIX (gridclone.go, built 22:xx): `clonePick` now draws only `goodClones`** — recordings whose first post is
+    ≤`goodCloneMaxP0Delt` (10 ms), 88 of the 216. The slow-first-post recordings stay in the pool but are not drawn
+    unless the new `clone_slowp0` exp toggle asks for them (the A/B control). Test `goodclones_test.go`. The old pool
+    being half dead weight also explains why a bigger pool only reached 40% — half the draws were duds.
+  - **runs\vt-ab1031j (22:58, COLD, goodClones build 22:56): ours `_abck` by p3 10/10 — AT PARITY with bypass 10/10.**
+    Lookups ours 8/10 (first try) vs bypass 10/10. So the first-post-timing filter closed the `_abck` gap entirely
+    (6/10 → 10/10); confirmed the slow-first-post recordings were the whole clear-rate regression. A smaller
+    lookup gap (2 flows cleared `_abck` but didn't pass username-lookup) is the next, separate target — likely the
+    submit-sensor / session-maturity axis ([[passcode-account-protector]], mc/tst), not the clear path.
+  - **Next:** (1) repeat once more on a cold env to confirm 10/10 holds (it's one run); (2) chase the lookup 8/10 via
+    `valtable --runs` focused on the submit sensor (p3+) and the maturity counters; (3) durable pieces — LRU draw so
+    goodClones don't themselves burn, auto-harvest to keep refilling the fast-first-post set; (4) deploy once a cold
+    run holds and `sbsd regress` passes.
 
 # Plan v5 (2026-10-18): new SBSD builds without bypass — static script reading
 

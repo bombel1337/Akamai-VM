@@ -57,8 +57,31 @@ func clonePick(anchorMs int64, activity []*LoginActivity) int {
 	if expOn(activity, "clone_rich") && len(richClones) > 0 {
 		return richClones[r.Intn(len(richClones))]
 	}
+	// Default to the fast-first-post recordings (goodClones). On the 2026-10-31 cold A/B every ours session that
+	// drew a slow-first-post recording (p0 delt 37-61 ms, the older fpc-4533 captures) was refused, while the
+	// <=10 ms ones cleared 6/6 — bypass's own first posts go out within a few ms. clone_slowp0 keeps the old
+	// behaviour (draw from the whole pool) for A/B.
+	if len(goodClones) > 0 && !expOn(activity, "clone_slowp0") {
+		return goodClones[r.Intn(len(goodClones))]
+	}
 	return r.Intn(len(gridPool))
 }
+
+// goodCloneMaxP0Delt is the most ms a recording's FIRST sensor post may sit after the session anchor to be drawn
+// by default. Bypass's real first posts are within a few ms; the older captures (fpc 4533) sat 37-61 ms and failed
+// every time on the 10-31 cold run, so they are kept in the pool but not drawn unless clone_slowp0 asks for them.
+const goodCloneMaxP0Delt = 10
+
+// goodClones are the pool indices whose first post goes out within goodCloneMaxP0Delt ms.
+var goodClones = func() []int {
+	var out []int
+	for i, p := range gridPool {
+		if len(p.Posts) > 0 && gridInt(p.Posts[0].Canon, "delt") <= goodCloneMaxP0Delt {
+			out = append(out, i)
+		}
+	}
+	return out
+}()
 
 // richCloneMc is the mouse-event count a recording's last post needs for clone_rich. The app's passcode submit
 // is a quiet continuation of that post, so its mc/mevl/tovl/tst are what Account Protector sees: bypass's
