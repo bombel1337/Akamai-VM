@@ -582,10 +582,15 @@ Chrome 154.0.8037.x (156.0.8078.48 since 10-28), many canvas and voice hashes; p
     (6/10 → 10/10); confirmed the slow-first-post recordings were the whole clear-rate regression. A smaller
     lookup gap (2 flows cleared `_abck` but didn't pass username-lookup) is the next, separate target — likely the
     submit-sensor / session-maturity axis ([[passcode-account-protector]], mc/tst), not the clear path.
-  - **Next:** (1) repeat once more on a cold env to confirm 10/10 holds (it's one run); (2) chase the lookup 8/10 via
-    `valtable --runs` focused on the submit sensor (p3+) and the maturity counters; (3) durable pieces — LRU draw so
-    goodClones don't themselves burn, auto-harvest to keep refilling the fast-first-post set; (4) deploy once a cold
-    run holds and `sbsd regress` passes.
+  - **runs\vt-ab1031k (50 each, cold): PARITY REACHED. ours `_abck` by p3 50/50, lookups 43/50; bypass 46/50 and
+    41/50.** Ours is at or marginally above bypass on both. The ~85% lookup ceiling hits BOTH arms (bypass 41/50 too),
+    so the remaining misses are environmental/account 403s + 2 network timeouts, not an ours body gap. The
+    mouse-maturity worry (ours mc~21 vs bypass ~60) did NOT cost lookups at scale (ours 43 ≈ bypass 41) — leave it.
+    The 10-31 regression is fully resolved; ours ≈ bypass end to end on a cold environment at n=50.
+  - **Fix committed `ad8a4bf` (goodClones). Deploy-ready:** a cold n=50 run holds ours ≥ bypass. Gate before
+    `deploy-akm.ps1`: `go run . sbsd regress --home akm\data`. (User decides when to deploy.)
+  - **Later (not blocking): durable pieces** so goodClones don't burn in turn — LRU draw (no recording reused until
+    the fast set cycles) and auto-harvest after each flow (keep refilling the fast-first-post set from bypass arms).
 
 # Plan v5 (2026-10-18): new SBSD builds without bypass — static script reading
 

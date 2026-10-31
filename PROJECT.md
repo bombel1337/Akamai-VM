@@ -82,8 +82,10 @@ health panel. API contract: [myflow/gofast/SERVE_API.md](myflow/gofast/SERVE_API
   Resolved 10-31: the regression was the grid pool's first-post TIMING, not the sensor body. Half the 216-pool
   recordings (the older fpc-4533 captures) sent their first sensor post 37–61 ms after the anchor; bypass sends it in
   0–5 ms, and on a cold A/B every ours flow that drew a slow one was refused while the fast ones cleared. Fix:
-  `clonePick` draws only `goodClones` (first post ≤10 ms). Cold run vt-ab1031j: ours `_abck` by p3 **10/10 = parity
-  with bypass** (lookups 8/10 vs 10/10, the next target). `GOFAST_SBSD_ROTATE` stays off. See PLAN.md "10-31". Details and the exact commands: PLAN.md "10-31" → "Run vt-ab1031 done"
+  `clonePick` draws only `goodClones` (first post ≤10 ms). Cold A/B at n=50 (vt-ab1031k): ours `_abck` by p3 **50/50,
+  lookups 43/50 — at/above bypass (46/50, 41/50)**. The ~85% lookup ceiling hits both arms (environmental, not an
+  ours gap). Regression fully resolved; ours ≈ bypass end to end. Fix committed ad8a4bf, deploy-ready (gate:
+  `sbsd regress`). `GOFAST_SBSD_ROTATE` stays off. See PLAN.md "10-31". Details and the exact commands: PLAN.md "10-31" → "Run vt-ab1031 done"
   and "Fixes for leads 1–3".
 - **Plan v6 steps:** N1 done, N3 done, N2 in progress (static `/sensor` for every captured script version), N4 partly
   (setCv leak hidden 10-30; the remaining node-mock answers are the SBSD leads above).
