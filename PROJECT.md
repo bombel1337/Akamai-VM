@@ -1,7 +1,7 @@
 # PROJECT.md — what this repo is for, how it works, and the rules
 
 Read this first in every new session. It is the map; the detail lives in the files it points to.
-State as of **2026-10-31**. When the status below changes, update the "Where we are" section here.
+State as of **2026-11-01**. When the status below changes, update the "Where we are" section here.
 
 ## 1. The goal
 
@@ -67,29 +67,22 @@ health panel. API contract: [myflow/gofast/SERVE_API.md](myflow/gofast/SERVE_API
 
 ## 4. Where we are (update this)
 
-- **Sensor:** at parity with bypass on pass rate. Accounts `_abck` cleared 29/30 by p3 (10-30 night).
-- **SBSD:** fully ours. Static learning is the default (builder v7); www hard challenge **7/7** (10-30, after the
-  winter-time fix and the Chrome-156 bodies).
-- **Lookups:** 28/30 first try; the 2 left are a 403 `halt` on all 3 attempts (not UA-CH, cause open).
-- **Current work (10-31): value parity.** Pass rates hide what still differs, so we list every value our bodies send
-  that bypass's never do: `gofast flow --alternate --alternate-sbsd --save-sensors <dir>` (10 ours + 10 bypass flows),
-  then `gofast valtable --runs <dir> --out <table>` and go through `values.md` lead by lead. First 10 vs 10 (runs\vt-ab1031,
-  pass rates tie) left five leads: SBSD net signal rtt 0 vs -1; one frozen SBSD device on every session; Chrome patch
-  pinned at .48; sensor p0 `mst.delt` 38–56 ms vs 1–5; no key events on the login submit sensor. The first three
-  are fixed in code (11:12: a real bypass device + Chrome patch on every SBSD body, `sbsd/donor.go`; the sensor's
-  patch per session). **The first live run with them regressed (ours 4/10 cleared vs 10/10, runs\vt-ab1031c)**;
-  attributing it with `GOFAST_SBSD_ROTATE=0` is the next step, and ROTATE=0 is the safe setting until then.
-  Resolved 10-31: the regression was the grid pool's first-post TIMING, not the sensor body. Half the 216-pool
-  recordings (the older fpc-4533 captures) sent their first sensor post 37–61 ms after the anchor; bypass sends it in
-  0–5 ms, and on a cold A/B every ours flow that drew a slow one was refused while the fast ones cleared. Fix:
-  `clonePick` draws only `goodClones` (first post ≤10 ms). Cold A/B at n=50 (vt-ab1031k): ours `_abck` by p3 **50/50,
-  lookups 43/50 — at/above bypass (46/50, 41/50)**. The ~85% lookup ceiling hits both arms (environmental, not an
-  ours gap). Regression fully resolved; ours ≈ bypass end to end. Fix committed ad8a4bf and DEPLOYED to
-  akm.kubap.pl (build 67083aa); verified live at 50-each (ours `_abck` 47/47, lookups 40/47 vs bypass 42/50, 37/50).
-  `GOFAST_SBSD_ROTATE` stays off. See PLAN.md "10-31". Details and the exact commands: PLAN.md "10-31" → "Run vt-ab1031 done"
-  and "Fixes for leads 1–3".
+- **Sensor + SBSD are at parity with bypass, end to end, and the build is live on akm.kubap.pl (67083aa).**
+  Verified 11-01 against the hosted server at 50-each: ours `_abck` by p3 **47/47**, lookups **40/47 (85%)** —
+  at or above bypass (42/50, 37/50). Reproduced on two cold local runs the same way (vt-ab1031k/l).
+- **The lookup ceiling (~82–85%) is environmental, not an ours gap** — bypass hits it too on the same IPs/accounts.
+  Grade ours against bypass in the same run, not against 100%.
+- **How we got here (10-31, the current line of work = "value parity"):** `gofast valtable --runs` lists every value
+  ours sends that bypass's never do, over a `flow --alternate --alternate-sbsd --save-sensors` A/B. It found the real
+  gap: the grid-pool recordings' FIRST-POST TIMING. The older captures sent their first sensor post 37–61 ms after the
+  anchor (bypass: 0–5 ms) and were refused; `clonePick` now draws only `goodClones` (first post ≤10 ms). Full trail,
+  including a device-rotation experiment that briefly burned the pool and was reverted, is PLAN.md "10-31".
+- **`GOFAST_SBSD_ROTATE` stays off** (opt-in `=1`): the donor-device SBSD rotation copied bypass's per-session values
+  verbatim and burned sessions; rework it to GENERATE per-session values before re-enabling.
+- **Open, non-blocking:** durable pool freshness — LRU draw (no recording reused until the fast set cycles) and
+  auto-harvest of every bypass arm — so `goodClones` doesn't burn over time the way the old pool did.
 - **Plan v6 steps:** N1 done, N3 done, N2 in progress (static `/sensor` for every captured script version), N4 partly
-  (setCv leak hidden 10-30; the remaining node-mock answers are the SBSD leads above).
+  (setCv leak hidden 10-30).
 
 The authoritative, dated status is the top of [myflow/gofast/PLAN.md](myflow/gofast/PLAN.md) (Plan v6 + "Plan v6
 progress"). If it disagrees with this section, PLAN.md wins — then fix this section.

@@ -50,6 +50,13 @@ day), accounts `_abck` cleared 30/30, username-lookup 27/30. The fix was "static
 their values, and our static templates now speak that encoding. **Work now follows "Plan v6" directly below**; it is
 written as a record of what changed on 10-26/27 and the four next steps.
 
+Status (2026-11-01): **value parity reached and LIVE.** `gofast valtable --runs` (A/B via `flow --alternate
+--alternate-sbsd --save-sensors`) found the gap — the grid pool's first-post timing — and `clonePick` now draws only
+fast-first-post recordings (`goodClones`). Verified on akm.kubap.pl (build 67083aa) at 50-each: ours `_abck` by p3
+47/47, lookups 40/47, at/above bypass (42/50, 37/50); two cold local runs the same (vt-ab1031k/l). The ~82–85% lookup
+ceiling is environmental (bypass too). Open, non-blocking: LRU draw + auto-harvest so `goodClones` stays fresh;
+`GOFAST_SBSD_ROTATE` off until it generates per-session values. Full trail: "10-31" at the end of "Plan v6 progress".
+
 Status (2026-10-31): both APIs pass end to end (10-30 night: www hard challenge 7/7, lookups 28/30). **The work now
 is value parity**: `gofast valtable --runs` over an A/B run (`flow --alternate --alternate-sbsd --save-sensors`)
 lists every value ours sends that bypass's flows never do. Start at "10-31" at the end of "Plan v6 progress" — it
