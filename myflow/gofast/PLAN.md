@@ -587,6 +587,9 @@ Chrome 154.0.8037.x (156.0.8078.48 since 10-28), many canvas and voice hashes; p
     so the remaining misses are environmental/account 403s + 2 network timeouts, not an ours body gap. The
     mouse-maturity worry (ours mc~21 vs bypass ~60) did NOT cost lookups at scale (ours 43 ≈ bypass 41) — leave it.
     The 10-31 regression is fully resolved; ours ≈ bypass end to end on a cold environment at n=50.
+  - **Reproduced 11-01 (runs\vt-ab1031l, 50 each, fresh day/IPs): ours `_abck` by p3 49/49 (1 no-delivery network
+    drop), lookups 40/49; bypass 47/50 and 41/50.** Same picture as vt-ab1031k — ours ≥ bypass on clearance, lookups
+    ~equal at the ~82% shared ceiling. The fix holds across two cold runs on different days and IP sets.
   - **Fix committed `ad8a4bf` (goodClones). Deploy-ready:** a cold n=50 run holds ours ≥ bypass. Gate before
     `deploy-akm.ps1`: `go run . sbsd regress --home akm\data`. (User decides when to deploy.)
   - **Later (not blocking): durable pieces** so goodClones don't burn in turn — LRU draw (no recording reused until
