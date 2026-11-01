@@ -590,6 +590,10 @@ Chrome 154.0.8037.x (156.0.8078.48 since 10-28), many canvas and voice hashes; p
   - **Reproduced 11-01 (runs\vt-ab1031l, 50 each, fresh day/IPs): ours `_abck` by p3 49/49 (1 no-delivery network
     drop), lookups 40/49; bypass 47/50 and 41/50.** Same picture as vt-ab1031k — ours ≥ bypass on clearance, lookups
     ~equal at the ~82% shared ceiling. The fix holds across two cold runs on different days and IP sets.
+  - **DEPLOYED to akm.kubap.pl (build 67083aa) and verified live (runs\vt-ab1031m-srv, 50 each through the hosted
+    service): ours `_abck` by p3 47/47 (3 no-delivery network drops), lookups 40/47 (85%); bypass 42/50 and 37/50
+    (74%).** Ours ≥ bypass on both against the real server — production matches the local cold runs. The goodClones
+    fix is live and confirmed end to end.
   - **Fix committed `ad8a4bf` (goodClones). Deploy-ready:** a cold n=50 run holds ours ≥ bypass. Gate before
     `deploy-akm.ps1`: `go run . sbsd regress --home akm\data`. (User decides when to deploy.)
   - **Later (not blocking): durable pieces** so goodClones don't burn in turn — LRU draw (no recording reused until

@@ -84,8 +84,9 @@ health panel. API contract: [myflow/gofast/SERVE_API.md](myflow/gofast/SERVE_API
   0–5 ms, and on a cold A/B every ours flow that drew a slow one was refused while the fast ones cleared. Fix:
   `clonePick` draws only `goodClones` (first post ≤10 ms). Cold A/B at n=50 (vt-ab1031k): ours `_abck` by p3 **50/50,
   lookups 43/50 — at/above bypass (46/50, 41/50)**. The ~85% lookup ceiling hits both arms (environmental, not an
-  ours gap). Regression fully resolved; ours ≈ bypass end to end. Fix committed ad8a4bf, deploy-ready (gate:
-  `sbsd regress`). `GOFAST_SBSD_ROTATE` stays off. See PLAN.md "10-31". Details and the exact commands: PLAN.md "10-31" → "Run vt-ab1031 done"
+  ours gap). Regression fully resolved; ours ≈ bypass end to end. Fix committed ad8a4bf and DEPLOYED to
+  akm.kubap.pl (build 67083aa); verified live at 50-each (ours `_abck` 47/47, lookups 40/47 vs bypass 42/50, 37/50).
+  `GOFAST_SBSD_ROTATE` stays off. See PLAN.md "10-31". Details and the exact commands: PLAN.md "10-31" → "Run vt-ab1031 done"
   and "Fixes for leads 1–3".
 - **Plan v6 steps:** N1 done, N3 done, N2 in progress (static `/sensor` for every captured script version), N4 partly
   (setCv leak hidden 10-30; the remaining node-mock answers are the SBSD leads above).
