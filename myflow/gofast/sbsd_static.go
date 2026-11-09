@@ -83,7 +83,13 @@ func runJsrun(ctx context.Context, tool string, env []string, args ...string) er
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	cmd.Stdout = nil
+	started := time.Now()
 	if err := cmd.Run(); err != nil {
+		// a tool the deadline killed says so: on Windows the kill is TerminateProcess(…, 1), which reads as a plain
+		// "exit status 1" with nothing on stderr (c330, 11-08: sbsdstatic.js looping in the outer scope)
+		if ctx.Err() != nil {
+			return fmt.Errorf("%s: timed out after %s (%v): %s", tool, time.Since(started).Round(time.Second), ctx.Err(), stderrTail(stderr.String()))
+		}
 		return fmt.Errorf("%s: %w: %s", tool, err, stderrTail(stderr.String()))
 	}
 	return nil

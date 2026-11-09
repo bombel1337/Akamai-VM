@@ -97,6 +97,12 @@ function analyse() {
   };
 
   const isDecoderCallee = c => t.isMemberExpression(c) && c.computed && t.isCallExpression(c.object) && t.isIdentifier(c.object.callee) && c.object.arguments.length === 0 && t.isCallExpression(c.property) && t.isIdentifier(c.property.callee) && c.property.arguments.length === 1;
+  // a decoder `F()[G(k)]` whose F or G is declared in an inner function: every build nests a second program (35-39
+  // sites) with its own decoders under names the outer one also uses. __E sees only the outer scope, so such a site
+  // is never evaluated: in c330 (11-08) the inner `OO` is a getter, the outer `OO` a dispatcher whose
+  // `while(jr!=Qr)` never ends when called with no arguments — the static read hung until serve's 90 s timeout.
+  let nInner = 0;
+  const innerBound = (p, c) => [c.object.callee.name, c.property.callee.name].some(n => { const b = p.scope.getBinding(n); return b && b.scope.block !== outerFn; });
   // 2a. opaque selectors first: `Gq/q7(typeof F()[G(k)], <'undefined' | qk('', [][[]])>) ? a : b`. Their test only
   // reads `typeof` of a decoder method, so evaluating it is safe; evaluating the JUNK arm's decoder call is not — those
   // methods run a trap init that rewrites decoder keys (`AYH.dU = …`) before throwing, which corrupts later decodes.
@@ -113,6 +119,7 @@ function analyse() {
         const undefRight = r => t.isStringLiteral(r, { value: 'undefined' }) || (t.isBinaryExpression(r, { operator: '+' }) && /^\[\]\[\[\]\]$/.test(text(r.right)));
         if (t.isBinaryExpression(test) && ['===', '!==', '==', '!='].includes(test.operator) && t.isUnaryExpression(test.left, { operator: 'typeof' }) && isDecoderCallee(test.left.argument)
           && undefRight(test.right)) {
+          if (innerBound(p, test.left.argument)) return;
           let ty;
           try { ty = E('typeof ' + text(test.left.argument)); } catch (e) { return; }
           const same = ty === 'undefined';
@@ -124,7 +131,7 @@ function analyse() {
         // shape: <helper>(typeof F()[G(k)], <anything without calls but qk('', [][[]])>) — helper names differ per build
         if (!t.isCallExpression(test) || test.arguments.length !== 2 || !t.isIdentifier(test.callee)) return;
         const a0 = test.arguments[0];
-        if (!t.isUnaryExpression(a0, { operator: 'typeof' }) || !isDecoderCallee(a0.argument)) return;
+        if (!t.isUnaryExpression(a0, { operator: 'typeof' }) || !isDecoderCallee(a0.argument) || innerBound(p, a0.argument)) return;
         // the second operand is 'undefined' or `qk(<x>, [][[]])` (= x + undefined, where x is '' or [] or a decoder call
         // that returns ''); it is never evaluated here, since x may be a trap method
         const a1 = test.arguments[1];
@@ -161,6 +168,7 @@ function analyse() {
         // never call a TRAP method: each family has one (index F7 for Dk, QL for qF, …) that re-runs the family's
         // init or rewrites its key (`JcF = []`, `LvH.YF = qYH[VW]`) — the junk arms of opaque selectors call them.
         const member = site.callee.property && t.isIdentifier(site.callee.property) && (site.callee.property.name === 'call' || site.callee.property.name === 'apply') ? site.callee.object : site.callee;
+        if (innerBound(p, member)) { nInner++; return; }
         let fsrc;
         try { fsrc = String(E(text(member))); } catch (e) { fsrc = 'ERR'; }
         // d7b9's traps take no arguments and go through a dispatcher: `function(){return zR.apply(this,[xS,arguments]);}`
@@ -498,7 +506,7 @@ function analyse() {
   }
   const allNames = new Set();
   for (const v of decoded.values()) if (new RegExp('^' + prefix + '\\d{3}$').test(v)) allNames.add(v);
-  return { script: SCRIPT, shapes, otherShapes, nTrap, stack: STK, nOpaque, arrDebug, fails, prefix, decodedSites: nDec, failedSites: nFail, names: [...allNames].sort(), programs, vmDefs, direct, pairs, encoders: valueEncoders(folded) };
+  return { script: SCRIPT, shapes, otherShapes, nTrap, innerSites: nInner, stack: STK, nOpaque, arrDebug, fails, prefix, decodedSites: nDec, failedSites: nFail, names: [...allNames].sort(), programs, vmDefs, direct, pairs, encoders: valueEncoders(folded) };
 }
 
 // The value encoders (10-27, every build since d7b9): the device data a build collects twice, once in the page and
