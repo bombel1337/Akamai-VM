@@ -56,6 +56,7 @@ func init() {
 	def("sensor", "GOFAST_CHROME_LOOKUP", "on", `"0" never asks Google's release history for an unlisted major's build (unlisted majors answer 400)`)
 	def("sensor", "GOFAST_EXP", "default arm", "comma-separated experiment toggles for new sessions (sensor/experiment.go)")
 	def("sensor", "GOFAST_PACE_MS", "0 (off)", "login-flow response pacing base in ms (+0-800 ms)")
+	def("sensor", "GOFAST_SUBMIT_AGE_MS", "10000", `accounts: the first post after _abck is valid is answered no earlier than this many ms (+0-2000) into the session; "0" off`)
 	def("sensor", "GOFAST_TSEED", "from the script", "tests: force the transpose seed")
 	def("sensor", "GOFAST_SEED_CACHE", "sensor/seed_cache.json", "section0 → transpose seed cache file")
 	def("sensor", "GOFAST_SCRIPTDATA_CACHE", "sensor/scriptdata_cache.json", "script → delivery constants cache file")

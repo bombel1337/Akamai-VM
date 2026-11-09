@@ -935,6 +935,16 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 			}
 		}
 	}
+	if d := submitAgeWait(&req, time.Now()); d > 0 {
+		fmt.Fprintf(os.Stderr, "gofast serve: accounts submit post held %s (session age floor)\n", d.Round(time.Millisecond))
+		timer := time.NewTimer(d)
+		select {
+		case <-r.Context().Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
 	if r.Context().Err() != nil {
 		return
 	}
