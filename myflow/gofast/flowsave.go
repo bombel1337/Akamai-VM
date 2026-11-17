@@ -83,7 +83,11 @@ type harEntryOut struct {
 
 // saveSbsd keeps an SBSD POST (and, before the first one of a script, the script itself) in
 // <dir>/flowNN_<arm>/sbsd.har, so `gofast sbsd bodies --out <x> <dir>/*/sbsd.har` decodes ours and bypass's alike.
-func (r *flowRun) saveSbsd(postURL, reqBody string) {
+// scriptURL is the EXACT url the body was made from — `?v=<v>` for a passive post, `?v=<v>&t=<t>` for a www hard
+// challenge. It must be the real one: the cipher seed is derived from it, so pairing a challenge POST (`?t=`) with
+// the plain `?v=` script would make the saved body undecodable, which is why the challenge evidence used to be
+// unreadable (11-12 plan, Part A#3).
+func (r *flowRun) saveSbsd(scriptURL, postURL, reqBody string) {
 	if r.cfg.saveDir == "" {
 		return
 	}
@@ -93,7 +97,6 @@ func (r *flowRun) saveSbsd(postURL, reqBody string) {
 		e.Request.Method, e.Request.URL, e.Request.PostData.Text, e.Response.Content.Text = method, u, post, resp
 		r.sbsdSaved = append(r.sbsdSaved, e)
 	}
-	scriptURL := r.sbsdURL + "?v=" + r.sbsdV
 	lastGet := ""
 	for _, e := range r.sbsdSaved {
 		if e.Request.Method == "GET" {

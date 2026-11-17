@@ -352,7 +352,18 @@ const compact = n => {
 function niceMax(v) {
   if (!(v > 0)) return 1;
   const e = 10 ** Math.floor(Math.log10(v));
-  return [1, 2, 2.5, 5, 10].map(m => m * e).find(m => v <= m);
+  return [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map(m => m * e).find(m => v <= m + 1e-9);
+}
+// linear and log y scales: frac maps a value to 0..1 of the plot height, ticks are [frac, label] grid lines
+const linScale = (max, fmt) => ({ frac: v => v / max, ticks: [0, 0.5, 1].map(f => [f, fmt(max * f)]) });
+function logScale(vals, fmt) { // one grid line per decade; values at or under the floor sit on it
+  const pos = vals.filter(v => v > 0);
+  let lo = 10 ** Math.floor(Math.log10(Math.max(1, Math.min(...pos)))), hi = 10 ** Math.ceil(Math.log10(Math.max(...pos)));
+  if (!pos.length) { lo = 1; hi = 10; }
+  if (hi <= lo) hi = lo * 10;
+  const a = Math.log10(lo), span = Math.log10(hi) - a, ticks = [];
+  for (let e = a; e <= a + span + 1e-9; e++) ticks.push([(e - a) / span, fmt(10 ** e)]);
+  return { frac: v => (Math.log10(Math.max(lo, v)) - a) / span, ticks };
 }
 // bucketLabel names a bucket on the axis (short) or in the tooltip and table (long).
 function bucketLabel(at, sec, long) {
@@ -371,17 +382,24 @@ function plotWidth(el) {
   return Math.max(240, el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
 }
 
-// axes: hairline grid at 0, half and max, compact tick labels, and up to six time labels under the plot
-function axes(W, H, max, fmt, pts, sec) {
+// timeTicks: the buckets to label, at most six and on round clock steps (00:00, 06:00, 12:00 — not 18:00, 23:00)
+function timeTicks(pts, sec) {
+  const steps = sec >= 86400 ? [1, 2, 7, 14] : sec >= 21600 ? [1, 2, 4, 8] : [1, 2, 3, 4, 6, 12, 24, 48];
+  const step = steps.find(s => pts.length / s <= 6) || Math.ceil(pts.length / 6);
+  const slot = at => { const t = new Date(at).getTime(); return Math.floor((t - new Date(t).getTimezoneOffset() * 60000) / (sec * 1000)); };
+  return pts.map((_, i) => i).filter(i => slot(pts[i].at) % step === 0);
+}
+
+// axes: hairline grid at the scale's ticks with their labels, and the time labels under the plot
+function axes(W, H, scale, pts, sec) {
   const ph = H - PAD.t - PAD.b, pw = W - PAD.l - PAD.r;
-  let out = [0, 0.5, 1].map(f => {
+  let out = scale.ticks.map(([f, label]) => {
     const y = PAD.t + ph - ph * f;
-    return `<line class="grid" x1="${PAD.l}" x2="${W - PAD.r}" y1="${y}" y2="${y}"/><text class="tick" x="${PAD.l - 8}" y="${y + 4}" text-anchor="end">${fmt(max * f)}</text>`;
+    return `<line class="grid" x1="${PAD.l}" x2="${W - PAD.r}" y1="${y}" y2="${y}"/><text class="tick" x="${PAD.l - 8}" y="${y + 4}" text-anchor="end">${label}</text>`;
   }).join('');
-  const every = Math.max(1, Math.ceil(pts.length / 6)), band = pw / pts.length;
-  pts.forEach((p, i) => {
-    if (i % every) return;
-    out += `<text class="tick" x="${PAD.l + band * (i + 0.5)}" y="${H - 6}" text-anchor="middle">${esc(bucketLabel(p.at, sec))}</text>`;
+  const band = pw / pts.length;
+  timeTicks(pts, sec).forEach(i => {
+    out += `<text class="tick" x="${PAD.l + band * (i + 0.5)}" y="${H - 6}" text-anchor="middle">${esc(bucketLabel(pts[i].at, sec))}</text>`;
   });
   return out;
 }
@@ -424,44 +442,48 @@ function columnChart(el, pts, sec, series) {
     return `<g class="col" data-col="${i}">${marks}</g>`;
   }).join('');
   el.innerHTML = `<svg height="${H}" role="img" aria-label="${esc(series.map(s => s.name).join(' and '))} per bucket">
-    ${axes(W, H, max, compact, pts, sec)}${cols}${hitLayer(W, H, n)}</svg>` + legend(series.map(s => [s.key, s.name, 'box']));
+    ${axes(W, H, linScale(max, compact), pts, sec)}${cols}${hitLayer(W, H, n)}</svg>` + legend(series.map(s => [s.key, s.name, 'box']));
 }
 
 // lineChart: 2px lines with ringed points; a bucket without data breaks the line instead of inventing a value.
-function lineChart(el, pts, sec, series, max, fmt) {
+function lineChart(el, pts, sec, series, scale) {
   const W = plotWidth(el), H = CHART_H, n = pts.length;
   const ph = H - PAD.t - PAD.b, band = (W - PAD.l - PAD.r) / n;
-  const x = i => PAD.l + band * (i + 0.5), y = v => PAD.t + ph - (ph * v) / max;
+  const x = i => PAD.l + band * (i + 0.5), y = v => PAD.t + ph - ph * scale.frac(v);
   const lines = series.map(s => {
     let d = '', dots = '', open = false;
     const vals = pts.map(s.val);
+    // how many buckets in a row have data, so a short stretch gets markers and doesn't read as a stray dash
+    const run = vals.map(() => 0);
+    vals.forEach((v, i) => { if (v != null) run[i] = (i && vals[i - 1] != null ? run[i - 1] : 0) + 1; });
+    for (let i = n - 2; i >= 0; i--) if (run[i] && run[i + 1]) run[i] = run[i + 1];
     vals.forEach((v, i) => {
       if (v == null) { open = false; return; }
       d += `${open ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
       open = true;
-      // markers only where they don't bury the line: wide buckets, or a lone point that has no line at all
-      const lone = vals[i - 1] == null && vals[i + 1] == null;
-      if (band >= 28 || lone) dots += `<circle class="dot m-${s.key}" cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="4"/>`;
+      // markers only where they don't bury the line: wide buckets, or a stretch of three points or fewer
+      if (band >= 28 || run[i] <= 3) dots += `<circle class="dot m-${s.key}" cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${band >= 28 ? 4 : 3.5}"/>`;
     });
     return `<path class="line l-${s.key}" d="${d}"/>${dots}`;
   }).join('');
   el.innerHTML = `<svg height="${H}" role="img" aria-label="${esc(series.map(s => s.name).join(', '))} over time">
-    ${axes(W, H, max, fmt, pts, sec)}<line class="cross" data-cross x1="0" x2="0" y1="${PAD.t}" y2="${PAD.t + ph}" visibility="hidden"/>
+    ${axes(W, H, scale, pts, sec)}<line class="cross" data-cross x1="0" x2="0" y1="${PAD.t}" y2="${PAD.t + ph}" visibility="hidden"/>
     ${lines}${hitLayer(W, H, n)}</svg>` + (series.length > 1 ? legend(series.map(s => [s.key, s.name, 'line'])) : '');
 }
 
-// hbarChart: failed runs per step, value at the bar's tip; a bar is a link to those runs.
+// hbarChart: failed runs per step, the step's name above its bar (full width, so long reasons stay readable) and
+// the value at the bar's tip; a bar is a link to those runs.
 function hbarChart(el, rows) {
-  const W = plotWidth(el), rowH = 30, labelW = Math.min(170, W * 0.36), valueW = 44;
-  const H = rows.length * rowH, max = Math.max(...rows.map(r => r.count)), bw = W - labelW - valueW;
-  const fit = Math.max(6, Math.floor((labelW - 14) / 7)); // characters that fit the label column (~7px each at 12px)
+  const W = plotWidth(el), rowH = 36, valueW = 48;
+  const H = rows.length * rowH, max = Math.max(...rows.map(r => r.count)), bw = W - valueW;
+  const fit = Math.max(12, Math.floor(W / 6.6)); // characters that fit the row (~6.6px each at 12px)
   el.innerHTML = `<svg height="${H}" role="img" aria-label="Failed runs by step">${rows.map((r, i) => {
-    const y = i * rowH, w = Math.max(2, (bw * r.count) / max);
+    const y = i * rowH, w = Math.max(4, (bw * r.count) / max), t = y + 18, b = y + 28;
     return `<g class="hbar" data-step="${esc(r.step)}" tabindex="0" role="link" aria-label="${esc(r.step)}: ${r.count} failed runs">
       <rect class="hit" x="0" y="${y}" width="${W}" height="${rowH}"/>
-      <text class="label" x="${labelW - 10}" y="${y + rowH / 2 + 4}" text-anchor="end">${esc(short(r.step, fit))}<title>${esc(r.step)}</title></text>
-      <path class="m-runs" d="M${labelW},${y + 7}H${labelW + w - 4}Q${labelW + w},${y + 7} ${labelW + w},${y + 11}V${y + rowH - 11}Q${labelW + w},${y + rowH - 7} ${labelW + w - 4},${y + rowH - 7}H${labelW}Z"/>
-      <text class="value" x="${labelW + w + 6}" y="${y + rowH / 2 + 4}">${num(r.count)}</text></g>`;
+      <text class="label" x="0" y="${y + 13}">${esc(short(r.step, fit))}<title>${esc(r.step)}</title></text>
+      <path class="m-runs" d="M0,${t}H${w - 4}Q${w},${t} ${w},${t + 4}V${b - 4}Q${w},${b} ${w - 4},${b}H0Z"/>
+      <text class="value" x="${w + 6}" y="${b - 1}">${num(r.count)}</text></g>`;
   }).join('')}</svg>`;
 }
 
@@ -496,7 +518,7 @@ const CHARTS = {
       { key: 'runs', name: 'Runs passed', val: p => rate(p.runsPassed, p.runsDecided), n: p => [p.runsPassed, p.runsDecided] },
     ],
     empty: d => d.series.every(p => !p.sensorDecided && !p.challengeDecided && !p.runsDecided),
-    draw(el, d) { lineChart(el, d.series, d.bucketSec, this.series, 1, v => Math.round(v * 100) + '%'); },
+    draw(el, d) { lineChart(el, d.series, d.bucketSec, this.series, linScale(1, v => Math.round(v * 100) + '%')); },
     table(d) {
       return chartTable(['Time', 'Sensor sessions', 'Challenges', 'Runs'],
         d.series.filter(p => p.sensorDecided || p.challengeDecided || p.runsDecided).reverse()
@@ -523,9 +545,9 @@ const CHARTS = {
       { key: 'p95', name: 'Slowest 5% (p95)', val: p => (p.sensor || p.sbsd ? p.p95 : null) },
     ],
     empty: d => d.series.every(p => !p.sensor && !p.sbsd),
-    draw(el, d) {
-      const max = niceMax(Math.max(0, ...d.series.map(p => p.p95)));
-      lineChart(el, d.series, d.bucketSec, this.series, max, v => (v >= 1000 ? (v / 1000).toFixed(v >= 1e4 ? 0 : 1) + ' s' : Math.round(v) + ' ms'));
+    draw(el, d) { // log scale: a 14 ms median and a 2.7 s p95 both need to be readable
+      const vals = d.series.flatMap(p => this.series.map(s => s.val(p))).filter(v => v != null);
+      lineChart(el, d.series, d.bucketSec, this.series, logScale(vals, v => (v >= 1000 ? v / 1000 + ' s' : Math.round(v) + ' ms')));
     },
     table: d => chartTable(['Time', 'p50', 'p95'],
       d.series.filter(p => p.sensor || p.sbsd).reverse().map(p => [bucketLabel(p.at, d.bucketSec, true), Math.round(p.p50) + ' ms', Math.round(p.p95) + ' ms'])),

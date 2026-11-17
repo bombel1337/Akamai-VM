@@ -169,6 +169,51 @@ Confirmed as written in RE_STATE:
 - Open: what drives `edge_error: halt` on username-lookup. Candidates are `_abck` state and session velocity or history. The next
   experiment is level 1 (generated SBSD) with provider sensors (to get `_abck ~0~`), repeated, recording lookup status. If it passes, SBSD no longer needs the provider.
 
+## 2026-11-11 — build `332c8ffa5b9a` template mis-map found & fixed (codex), but it is NOT the lookup fix
+
+A separate agent (codex) analysed the SBSD captures offline and found a **real defect**: gofast's *static* template
+for SBSD build `332c8ffa5b9a` mis-mapped ~50 of 129 signals — values under the wrong keys (`Ie122` held the ver
+string, `Ie920` = "google chrome", `Ie743`/`Ie781` swapped) and wrong list separators (`&`/`$` where Chrome uses
+`%`/`@`). `gofast sbsd check` confirmed it by bm_s length: Chrome's accounts posts = 1132 (accepted), ours = 1124
+on all 6 (rejected). This is the known "www hard-challenge refused 21/21" gap (above), now with a named cause.
+
+Fix applied (pushed live to akm.kubap.pl):
+- `gofast sbsd learn --har` could not read `browserflow.har` directly (the capture strips `?v=` from the script
+  URLs, so bodies won't decrypt). Workaround: a small HAR of Chrome's two **first** posts (www row 11, accounts
+  row 27), each page's `v` taken from its HTML.
+- Learned into a scratch store first (matched Chrome on all 129 signals), then pushed to akm `/sbsd` as `learn`
+  (same request `gofast sbsd reference <build> --push` makes). A Go-style UA avoided a Cloudflare 1010. After the
+  push a normal akm body decodes to **21** differing signals, all legitimately dynamic (timestamps/dates, the
+  per-session checksums, the server's rotating device profile). Wrong-key/wrong-separator errors gone.
+- Client (zalando-solutions) changes alongside it: keep `<`/`>`/`&` unescaped (`akamaiBody`); submit sensor asks
+  gofast for `"trigger":"submit"` (flag 16384); first accounts sensor flag 2048 in field 4; login-page post order
+  sensor×2, SBSD, sensor×2, SBSD, submit, lookup; homepage warmup; SBSD page URL stripped to origin+path
+  (`sbsdPageURL`). **NOTE: zalando-solutions is normally off-limits to edit — these were made by codex at the
+  user's direction. Unconfirmed against Zalando (no live run).**
+
+**My assessment — the template fix is good hygiene but should NOT be expected to lift the lookup 403:**
+- Codex judged success by bm_s length (1132), which **this very doc's pitfall warns against** ("Don't judge SBSD
+  success by bm_sc/bm_s alone. Judge it by username-lookup.").
+- The correction table above already shows **accepted live bypass SBSD still halted** (ap2 S1: accepted → 403 ×3)
+  and **refused gofast SBSD still completed** (awda 3/3). SBSD content verdict does not decide the lookup.
+- **Live A/B 2026-11-11 16:38/16:44 (own IP, no proxy) reproduced exactly that**: `--alternate-sbsd` → bypass SBSD
+  `www-sbsd=accepted`, `_abck` cleared p3, **lookup 403 ×3**; `--alternate` (swap the sensor) → **bypass's own
+  sensor also cleared `_abck` and still 403 ×3**. So neither our SBSD nor our sensor is the gate right now; the
+  lookup refuses a cleared session regardless of who built it. **ROOT CAUSE later found (NOT velocity): a UA↔TLS
+  version mismatch — the app sends Chrome 157 UA but a Chrome_152 tls-client handshake, which Akamai cross-checks at
+  username-lookup. Fix = align the app's tls-client to Chrome_157 (see PLAN.md "2026-11-11").** The A/B couldn't see
+  it: both arms shared the one Chrome_152 client; only sensor/SBSD varied, never the transport.
+- **Confirm the only way that counts**: one live task + HAR, `gofast sbsd check --har` (first accounts post should
+  now read bm_s ≈1132), THEN whether username-lookup returns 200. Expect the bm_s to rise and the lookup to likely
+  still 403 until the wave lifts or the account pool is rotated.
+
+### SBSD tool modes (as used here)
+- `gofast sbsd learn --har <file>` — learn a build's template from real first posts in a HAR (needs `?v=` intact).
+- `gofast sbsd check --har <file>` — per-POST bm_s length readout (accepted ≈1128/1132 vs rejected ≈1120/1124).
+- `gofast sbsd inspect --har <file>` — decode/compare a captured body against the learned template.
+- `gofast sbsd reference <build> [--push]` — solve via bypass.fast (paid) and optionally push to akm as `learn`.
+- sensor `"trigger":"submit"` — gofast builds the pre-lookup submit sensor (flag 16384) Chrome sends.
+
 ## Pitfalls already hit (don't repeat)
 - Don't judge SBSD success by `bm_sc`/`bm_s` alone. Judge it by username-lookup / registrations (see the correction above);
   the marker is a fast readout alongside it (10-13).

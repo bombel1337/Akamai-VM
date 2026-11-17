@@ -8,13 +8,14 @@ import (
 	"math/rand"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"gofast/sbsd"
 	"gofast/akamai/config"
+	"gofast/sbsd"
 )
 
 // `gofast sbsd` — tooling for the strictness ladder (plan step 1): how much of an SBSD body does the edge check?
@@ -81,7 +82,7 @@ func sbsdMakeBody(st *sbsd.Store, b sbsd.Build, scriptURL, pageURL, ua string, l
 }
 
 func runSbsd(args []string) error {
-	usage := errors.New("usage: gofast sbsd learn --har <flow.har> | sbsd check --har <flow.har> | sbsd inspect --har <flow.har> | sbsd ladder --script <file> --url <script url> [--level 0..4|all] | sbsd pull <build> | sbsd doctor <build> | sbsd regress | sbsd bodies --out <dir> <a.har>...")
+	usage := errors.New("usage: gofast sbsd learn --har <flow.har|run dir> | sbsd check --har <flow.har> | sbsd inspect --har <flow.har> | sbsd diffref --har <flow.har> [--all] | sbsd import --from <store> [--builds id,id] [--static-from <dir>] [--store <target>] |sbsd ladder --script <file> --url <script url> [--level 0..4|all] | sbsd pull <build> | sbsd doctor <build> | sbsd regress | sbsd bodies --out <dir> <a.har>... | sbsd wred-pool --out <device_pool.json> [--store <builds.json>] <wred run dir|sbsd.har>... | --from-chrome <capturelive.json>...")
 	if len(args) == 0 {
 		return usage
 	}
@@ -91,7 +92,10 @@ func runSbsd(args []string) error {
 	if args[0] == "bodies" {
 		return runSbsdBodies(args[1:])
 	}
-	var har, script, scriptURL, storePath, level string
+	if args[0] == "diffref" {
+		return runSbsdDiffref(args[1:])
+	}
+	var har, script, scriptURL, storePath, level, from, builds, staticFrom string
 	level = "all"
 	for i := 1; i < len(args); i++ {
 		next := func() (string, error) {
@@ -113,6 +117,12 @@ func runSbsd(args []string) error {
 			level, err = next()
 		case "--store":
 			storePath, err = next()
+		case "--from":
+			from, err = next()
+		case "--builds":
+			builds, err = next()
+		case "--static-from":
+			staticFrom, err = next()
 		default:
 			return usage
 		}
@@ -129,7 +139,7 @@ func runSbsd(args []string) error {
 		if har == "" {
 			return usage
 		}
-		return sbsdLearnHar(st, har)
+		return sbsdLearnPath(st, har)
 	case "check":
 		if har == "" {
 			return usage
@@ -145,8 +155,107 @@ func runSbsd(args []string) error {
 			return usage
 		}
 		return sbsdLadder(st, script, scriptURL, level)
+	case "import":
+		if from != "" && staticFrom == "" {
+			staticFrom = filepath.Join(filepath.Dir(from), "sbsdstatic")
+		}
+		if from == "" {
+			return usage
+		}
+		return sbsdImport(st, from, builds, staticFrom)
 	}
 	return usage
+}
+
+// copyTree copies a directory recursively (files + subdirs), creating dst. Used to carry a donor's static read.
+func copyTree(src, dst string) error {
+	return filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, b, 0o644)
+	})
+}
+
+// sbsdImport merges real-body donors from one store into another (--store, default the main store). It is ADDITIVE:
+// each build is Put, so the target keeps everything it already learned and gains (or has overwritten) only the
+// named builds — the way harvested family donors reach a server whose store the deploy does not replace after the
+// first install (the deploy seeds the store once; later deploys leave data/ alone). --builds <id,id> limits it to
+// those builds; empty imports every real-body build from the source (static-learned builds are skipped — the
+// target re-learns those itself under the current jsrun).
+func sbsdImport(dst *sbsd.Store, from, builds, staticFrom string) error {
+	src, err := sbsd.OpenStore(from)
+	if err != nil {
+		return err
+	}
+	// The donor's STATIC READ must also be present for the server's pick_donor to use it as a same-family donor
+	// when it auto-learns a NEW (un-harvested) build of the family — without it, pick_donor skips the donor and
+	// falls back to an old one, which is what makes a rotated build's static fallback worse (11-13 plan, Part C).
+	// Copy <staticFrom>/learned/<id> -> <sbsdStaticDir()>/learned/<id> for each imported build, additively.
+	staticDst := filepath.Join(sbsdStaticDir(), "learned")
+	copyStaticRead := func(id string) string {
+		if staticFrom == "" {
+			return ""
+		}
+		s := filepath.Join(staticFrom, "learned", id)
+		if fi, err := os.Stat(s); err != nil || !fi.IsDir() {
+			return " (no static read shipped)"
+		}
+		if err := copyTree(s, filepath.Join(staticDst, id)); err != nil {
+			return " (static read copy failed: " + err.Error() + ")"
+		}
+		return " +static-read"
+	}
+	want := map[string]bool{}
+	for _, id := range strings.Split(builds, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			want[id] = true
+		}
+	}
+	all := src.Others("") // every build in the source store
+	sort.Slice(all, func(i, j int) bool { return all[i].ID < all[j].ID })
+	n := 0
+	for _, b := range all {
+		if len(want) > 0 && !want[b.ID] {
+			continue
+		}
+		if strings.HasPrefix(b.From, "static") {
+			fmt.Printf("  skip %s (static-learned; the target re-learns it)\n", b.ID)
+			continue
+		}
+		had, existed := dst.Get(b.ID)
+		if err := dst.Put(b); err != nil {
+			return err
+		}
+		verb := "added"
+		if existed {
+			verb = "overwrote"
+			if strings.HasPrefix(had.From, "static") {
+				verb = "replaced a static"
+			}
+		}
+		hosts := make([]string, 0, len(b.Bases))
+		for h := range b.Bases {
+			hosts = append(hosts, h)
+		}
+		sort.Strings(hosts)
+		fmt.Printf("  %s %s  ver=%s  pages=%v%s\n", verb, b.ID, b.Constants.Ver, hosts, copyStaticRead(b.ID))
+		n++
+	}
+	fmt.Printf("imported %d real-body donor(s) from %s\n", n, from)
+	return nil
 }
 
 // ---- learn -------------------------------------------------------------------------------------------------
@@ -156,6 +265,48 @@ type sbsdBuildSamples struct {
 	samples []sbsd.Sample
 	from    string
 	via     []string // per sample: the solver's host, or "browser"
+}
+
+// sbsdLearnPath learns from one HAR, or — when path is a directory — from every bypass arm under it
+// (`<dir>/*bypass*/sbsd.har`, as `flow --save-sensors` writes). Seeding the store with the real family bodies of
+// a run is how the static learner gets a SAME-FAMILY donor, so a new build of the family carries its device
+// signals re-encoded into the new build's codes (11-12 plan, Part B: works like the providers' harvested pools).
+// Only bypass arms are taken — an `ours` body is this repo's own output, not a real device, so it must never
+// become a donor (pick_donor would then pair a new build onto our own template).
+func sbsdLearnPath(st *sbsd.Store, path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return sbsdLearnHar(st, path)
+	}
+	hars, _ := filepath.Glob(filepath.Join(path, "*bypass*", "sbsd.har"))
+	if len(hars) == 0 { // a single flow's own dir, or a dir of hars
+		hars, _ = filepath.Glob(filepath.Join(path, "sbsd.har"))
+	}
+	if len(hars) == 0 {
+		return fmt.Errorf("%s: no bypass sbsd.har found (looked for */sbsd.har under *bypass* arms)", path)
+	}
+	sort.Strings(hars)
+	var firstErr error
+	learned := 0
+	for _, h := range hars {
+		fmt.Printf("== %s\n", h)
+		if err := sbsdLearnHar(st, h); err != nil {
+			fmt.Printf("  %v\n", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		learned++
+	}
+	fmt.Printf("learned real-body donors from %d of %d bypass arm(s) in %s\n", learned, len(hars), path)
+	if learned == 0 {
+		return firstErr
+	}
+	return nil
 }
 
 func sbsdLearnHar(st *sbsd.Store, path string) error {

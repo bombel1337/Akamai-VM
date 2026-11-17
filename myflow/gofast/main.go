@@ -95,6 +95,8 @@ func main() {
 		err = runHarClear(os.Args[2:])
 	case "flow":
 		err = runFlow(os.Args[2:])
+	case "tlsfp":
+		err = runTLSFP(os.Args[2:])
 	case "decodeposts":
 		err = runDecodePosts(os.Args[2:])
 	case "devicepool":
@@ -109,6 +111,8 @@ func main() {
 		err = runVendor(os.Args[2:])
 	case "bridge":
 		err = runBridge(os.Args[2:])
+	case "canary":
+		err = runCanary(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "gofast: unknown subcommand %q (want: deobfuscate | generate | selftest | serve)\n", cmd)
 		os.Exit(2)

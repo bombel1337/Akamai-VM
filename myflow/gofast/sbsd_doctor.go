@@ -104,6 +104,8 @@ func runSbsdTool(args []string) (bool, error) {
 	switch args[0] {
 	case "devices":
 		return true, runSbsdDevices(args[1:])
+	case "wred-pool":
+		return true, runSbsdWredPool(args[1:])
 	case "pull", "doctor", "regress", "reference":
 	default:
 		return false, nil

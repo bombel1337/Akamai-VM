@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -78,6 +79,11 @@ func findCorpus(t *testing.T) []string {
 			continue
 		}
 		for _, p := range hits {
+			// unsettled_*.json holds a delivery whose ajr format is not pinned yet (serve_sandbox.go
+			// harvestUnsettled) — a half-known case kept for analysis, not a corpus truth.
+			if strings.HasPrefix(filepath.Base(p), "unsettled_") {
+				continue
+			}
 			raw, err := os.ReadFile(p)
 			if err != nil {
 				continue

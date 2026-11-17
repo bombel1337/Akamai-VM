@@ -144,10 +144,22 @@ func primeFromScript(path, bmsz, ua string) error {
 		return fmt.Errorf("still missing %v after running the script: %s", missing, strings.Join(st.Notes, "; "))
 	}
 	if st.Data.Ajr == nil {
-		return fmt.Errorf("the ajr format is not readable from this script; use --page so the sandbox can read it off real payloads")
+		// The same step serve takes before the sandbox: read the format off the sensors the script itself
+		// builds under node (rowless kinds such as delt-divisors are only readable this way).
+		if bmsz == "" {
+			bmsz = "3224898~YAAQxyz~1~ABCDEF"
+		}
+		if ua == "" {
+			ua = sensor.ChromeUA("")
+		}
+		enc, lerr := sensor.ResolveAjrLocally(script, ua, bmsz, st.Data)
+		if lerr != nil {
+			return fmt.Errorf("the ajr format is not readable from this script (node: %v); use --page so the sandbox can read it off real payloads", lerr)
+		}
+		st.Data.Ajr = enc
 	}
-	fmt.Printf("section0 %s\nkey      %d\ndin      %v\ndvc      %s\najr      %s rotation %d\n",
-		st.Data.Ver, st.Data.Key, st.Data.Din, st.Data.Dvc, st.Data.Ajr.Kind, st.Data.Ajr.Rotate)
+	fmt.Printf("section0 %s\nkey      %d\ndin      %v\ndvc      %s\najr      %s\n",
+		st.Data.Ver, st.Data.Key, st.Data.Din, st.Data.Dvc, st.Data.Ajr.Describe())
 	if err := sensor.ImportScriptData(script, st.Data); err != nil {
 		return fmt.Errorf("caching: %w", err)
 	}

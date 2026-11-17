@@ -257,16 +257,25 @@ func sbsdStaticTemplates(ctx context.Context, readDir, ver, host string, allHost
 		return nil, "", err
 	}
 	var res struct {
-		Donor    string            `json:"donor"`
-		Bases    map[string]string `json:"bases"`
-		FromNode []string          `json:"fromNode"`
-		Warnings []string          `json:"warnings"`
+		Donor     string            `json:"donor"`
+		Bases     map[string]string `json:"bases"`
+		FromNode  []string          `json:"fromNode"`
+		NewTests  []string          `json:"newTests"`
+		Overruled []string          `json:"overruled"`
+		Warnings  []string          `json:"warnings"`
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return nil, "", fmt.Errorf("sbsdtemplate.py output: %w", err)
 	}
 	if len(res.Warnings) > 0 {
 		return nil, "", fmt.Errorf("sbsdtemplate.py: %s", strings.Join(res.Warnings, "; "))
+	}
+	// Loud flag that Akamai may have shipped a new build format (11-12 plan, Part A#4): signals the donor pool has
+	// never answered, or weak pairings the template had to rewrite. Both are silent today; a new build family shows
+	// up here first. The triage is `gofast sbsd diffref --har <a bypass arm>` on the next A/B flow.
+	if len(res.NewTests) > 0 || len(res.Overruled) > 0 {
+		fmt.Fprintf(os.Stderr, "gofast serve: sbsd build %s %s: POSSIBLE AKAMAI CHANGE — %d new test(s), %d overruled signal(s) %v; triage with `gofast sbsd diffref --har <bypass arm>`\n",
+			filepath.Base(readDir), host, len(res.NewTests), len(res.Overruled), cut(strings.Join(res.Overruled, ","), 80))
 	}
 	if _, ok := res.Bases[host]; !ok {
 		return nil, "", fmt.Errorf("sbsdtemplate.py made no template for %s", host)
@@ -296,7 +305,19 @@ func sbsdLearnStatic(script []byte, scriptURL string) (sbsd.Build, error) {
 // pairing whose value has another form (cf80's challenge 0/5), and resolves AccentColor / the focus ring as Chrome.
 // v7 (10-30) learns node's answers with the setCv hook hidden from Object.prototype's listings: the test that sends
 // the extra names answered "setCv" where Chrome answers its code (3f25's AP496: "setCv", now "0" as bypass's 56c4).
-const sbsdStaticFormat = "static v7"
+// v8 (11-12) handles the new build family (www LOK5s57…, accounts wbaqP…) that assembles each LIST signal INLINE
+// from this build's own codes joined by a per-signal separator, with no global separator constants — so restyle
+// could not code the cross-build donor's plain value and the signal came out plain (the `encoding` class of
+// `gofast sbsd diffref`). sbsdtemplate.py now prefers node's own answer (which ran THIS build, so it already has
+// the codes + inline separator) for a non-source list signal, and re-joins the donor's items with node's separator
+// when node could read only the separator (Hd851 "fine,fine" -> "fine$fine"). e95 encoding diffs 11 -> 2.
+// v9 (11-13) un-crosses two signals of one Promise.all pair-group that share all features once the per-build VM
+// bytecode is dropped as noise (sbsdcrossval.match): a group-consistency tie-break routes each slot to the donor
+// slot its pair-mates went to, and an index tie-break for items the group lists in v[i] order. Fixes the static
+// fallback's Hd302/Hd412 (google chrome <-> navigator hash) and 7814's sN231/sN775 (GPU descriptor <-> "48") swaps;
+// same-family cross-build class-agreement 94.29% -> 94.35%. Only the fallback is affected (harvested builds serve
+// their real template); the harvested e95/a75c/7814 are untouched.
+const sbsdStaticFormat = "static v9"
 
 // sbsdStaticCurrent reports whether a stored build is up to date: anything not learned statically is, and a static
 // one is when the current builder made it.

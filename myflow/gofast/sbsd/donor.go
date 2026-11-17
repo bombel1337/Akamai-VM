@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -311,10 +312,46 @@ func (p *DonorPool) constSet() map[string]bool {
 	return m
 }
 
-// WithDonor returns a copy of the post with its device replaced by one drawn from the pool: for every role the
-// template has exactly one (non-constant) value of, and the donor has one too, every signal carrying it gets the
-// donor's, under the signal's own shift and separator. The GPU's three values come together or not at all. It
-// reports the donor used (nil: nothing to replace, the post is returned as it was).
+// genHeap keeps the device-class memory limit (heap[0], it tracks deviceMemory) and GENERATES the session's
+// JS-heap figures fresh: a total, a used below it, and the trailing counter as a multiple of 50 — the shape and
+// ranges real Chrome sends (device_pool.json totals ~16-34M, used ~13-28M, n in {0,50,100,…}). Generated, never
+// copied, so no real session's heap snapshot is ever replayed.
+func genHeap(limit string, rng *rand.Rand) []string {
+	total := 15_000_000 + rng.Intn(20_000_000)
+	used := int(float64(total) * (0.60 + rng.Float64()*0.30))
+	return []string{limit, strconv.Itoa(total), strconv.Itoa(used), strconv.Itoa(50 * rng.Intn(7))}
+}
+
+// genList is n fresh 6-digit numbers — the session-unique pipe list bypass sends anew on every body.
+func genList(n int, rng *rand.Rand) []string {
+	if n < 2 {
+		n = 2
+	}
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("%06d", rng.Intn(1_000_000))
+	}
+	return out
+}
+
+// gen64Hex is a fresh 64-char lowercase hex string carrying at least one letter, so it reads back as a hash.
+func gen64Hex(rng *rand.Rand) string {
+	const hexd = "0123456789abcdef"
+	b := make([]byte, 64)
+	for i := range b {
+		b[i] = hexd[rng.Intn(16)]
+	}
+	b[rng.Intn(64)] = "abcdef"[rng.Intn(6)]
+	return string(b)
+}
+
+// WithDonor returns a copy of the post wearing a DIFFERENT real machine: the device-class identity (GPU
+// renderer/vendor, media kinds, OS version, memory limit) is rotated in from a pool donor, while every
+// session-unique value (the JS heap figures, the 6-digit list, the two hashes) is GENERATED fresh. Copying those
+// verbatim — as the first rotation did — replayed identifiers akamai had already seen on other sessions and
+// penalty-boxed the accounts/IPs (serve_sbsd.go); generating them is what makes per-session rotation safe. Every
+// signal carrying a rotated role gets the new value under its own shift and separator; the GPU strings come
+// together or not at all. Reports the donor drawn (nil: nothing to replace, the post is returned as it was).
 func (f *FirstPost) WithDonor(pool *DonorPool, rng *rand.Rand) (*FirstPost, *Device) {
 	if pool == nil || len(pool.Devices) == 0 {
 		return f, nil
@@ -342,10 +379,11 @@ func (f *FirstPost) WithDonor(pool *DonorPool, rng *rand.Rand) (*FirstPost, *Dev
 		}
 		return false
 	}
-	// donors that can replace the template's whole GPU (renderer + vendor, and the hash when it has one)
+	// donors whose GPU differs from the template's (renderer + vendor); the hashes are generated, so a donor
+	// need not carry one
 	var cands []int
 	for i, d := range pool.Devices {
-		if d.Renderer == "" || d.Vendor == "" || has(roleHash) && d.Hash == "" || d.Renderer == tpl.Renderer {
+		if d.Renderer == "" || d.Vendor == "" || d.Renderer == tpl.Renderer {
 			continue
 		}
 		cands = append(cands, i)
@@ -354,9 +392,30 @@ func (f *FirstPost) WithDonor(pool *DonorPool, rng *rand.Rand) (*FirstPost, *Dev
 		return f, nil
 	}
 	d := pool.Devices[cands[rng.Intn(len(cands))]]
-	donorParts := map[role][]string{
-		roleRenderer: {d.Renderer}, roleVendor: {d.Vendor}, roleHash: {d.Hash}, roleHashNN: {d.HashNN},
-		roleHeap: d.Heap, roleList: d.List, roleMedia: d.Media, rolePlatform: {d.Platform},
+	// the memory limit tracks the machine, so take the donor's when it has one (else keep the template's, which
+	// stays coherent with its own deviceMemory signal)
+	limit := ""
+	if len(tpl.Heap) == 4 {
+		limit = tpl.Heap[0]
+	}
+	if len(d.Heap) == 4 {
+		limit = d.Heap[0]
+	}
+	listN := len(tpl.List)
+	if listN == 0 {
+		listN = len(d.List)
+	}
+	nnSuffix := "-0-0"
+	if len(d.HashNN) > 64 {
+		nnSuffix = d.HashNN[64:]
+	} else if len(tpl.HashNN) > 64 {
+		nnSuffix = tpl.HashNN[64:]
+	}
+	// device-class rotated from the donor; session-unique generated fresh
+	newParts := map[role][]string{
+		roleRenderer: {d.Renderer}, roleVendor: {d.Vendor}, roleMedia: d.Media, rolePlatform: {d.Platform},
+		roleHeap: genHeap(limit, rng), roleList: genList(listN, rng),
+		roleHash: {gen64Hex(rng)}, roleHashNN: {gen64Hex(rng) + nnSuffix},
 	}
 	m := f.clone()
 	enc := f.EncodesValues()
@@ -365,7 +424,7 @@ func (f *FirstPost) WithDonor(pool *DonorPool, rng *rand.Rand) (*FirstPost, *Dev
 		if !ok || sh.role == roleNet || !has(sh.role) || constants(consts, sh) {
 			continue
 		}
-		to := donorParts[sh.role]
+		to := newParts[sh.role]
 		if len(to) == 0 || to[0] == "" {
 			continue
 		}

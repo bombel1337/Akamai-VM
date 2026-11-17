@@ -12,11 +12,45 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gofast/sensor"
 	"gofast/akamai/config"
 )
+
+// sandboxAllowed reports whether THIS request may reach for the wred sandbox to settle what static +
+// node could not. /sensor-sandbox (modeSandbox) always may. Plain /sensor (modeStatic) may only when the
+// operator opts in with GOFAST_SENSOR_AUTOSANDBOX=1 — off by default, so /sensor stays pure-Go-plus-node
+// and behaviour is unchanged unless the flag is set. The sandbox is slow and flaky, but it caches its
+// result per version (sandboxSolved + ImportScriptData), so a NEW shape costs one slow first request
+// rather than a permanent 422 across the whole endpoint.
+func sandboxAllowed(mode serveMode) bool {
+	return mode == modeSandbox || config.Get("GOFAST_SENSOR_AUTOSANDBOX") == "1"
+}
+
+// newShapeCount is the process total of deliveries refused because NO path — static read, local node run,
+// or (when allowed) the sandbox — could name their shape: a genuinely new ajr kind or constant encoding
+// the payload parser cannot identify. It is the canary signal B1 exists for: a jump means akamai shipped a
+// shape gofast cannot yet read, and the saved artifact is the only reproduction of it. /healthz exposes the
+// running total in X-Gofast-New-Shapes so a monitor can watch it without parsing logs.
+var newShapeCount atomic.Int64
+
+// alertNewShape emits ONE greppable stderr line and bumps newShapeCount. kind is "constants" or "ajr".
+// Grep target: "gofast serve: NEW-SHAPE". This fires only on a fail-closed refusal — never when a sensor
+// is actually shipped — so an alert always means a request was safely refused, not a wrong sensor served.
+func alertNewShape(kind, section0, saved, detail string) {
+	n := newShapeCount.Add(1)
+	fmt.Fprintf(os.Stderr, "gofast serve: NEW-SHAPE unresolved %s section0=%s saved=%s count=%d detail=%q\n",
+		kind, orDash(section0), orDash(saved), n, detail)
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
 
 // diskSeedFor hot-reads sensor/seed_cache.json (written by `gofast poolbuild`) so a just-captured script version's
 // verified transpose seed is usable WITHOUT rebuilding the binary. Returns ok=false if the file/entry is absent.
@@ -392,6 +426,9 @@ func runServe(args []string) error {
 func handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Gofast-Build", currentBuild().Summary)
 	w.Header().Set("X-Gofast-Experiments", strings.Join(sensor.ExperimentNames(), ","))
+	// Canary: running total of deliveries refused because no path could name their shape (B1). A monitor
+	// polling /healthz sees a new-shape outage as a rising number without parsing logs.
+	w.Header().Set("X-Gofast-New-Shapes", strconv.FormatInt(newShapeCount.Load(), 10))
 	w.Header().Set("content-type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, "ok")
@@ -697,12 +734,33 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 					fmt.Fprintf(os.Stderr, "gofast serve: section0/key from a local node run (no browser): %s key=%d\n", sec0, st.Data.Key)
 				}
 			}
-			// /sensor stops here: it reads what the script states and, for the class above, asks node for
-			// the one value that is not stated. A delivery neither can resolve is a fast 422.
+			// DIN/DVC FROM NODE, AND ONLY LOCALLY. The hard delivery class carries din/dvc neither as a
+			// static-readable table nor via a seed — the integrity checks do not solve, so static refuses.
+			// node's own run of the script DOES build a sensor with the real permutation applied, so read
+			// din/dvc off that posted body (sensor/localver.go ResolveDinLocally), accepted only when it is a
+			// non-identity selection that matches one of the delivery's baked Ht candidate tables. Shares the
+			// cached node run with the section0/key step above; ~2.7s once per version, then cached below.
+			if !st.Confidence.Din || !st.Confidence.Dvc {
+				if merged, ran, derr := sensor.ResolveDinLocally(req.Script, st, ua, req.Bmsz); derr != nil {
+					st.Notes = append(st.Notes, "node din: "+derr.Error())
+					fmt.Fprintf(os.Stderr, "gofast serve: node could not supply din/dvc: %v\n", derr)
+				} else if ran {
+					st, sdSrc = merged, "static+node"
+					if sec0 == "" {
+						sec0 = st.Data.Ver
+					}
+					fmt.Fprintf(os.Stderr, "gofast serve: din/dvc from a local node run (no browser): din=%v\n", st.Data.Din)
+				}
+			}
+			// /sensor stops here: it reads what the script states and, for the classes above, asks node for
+			// what is not stated. A delivery neither can resolve is a fast 422.
 			// /sensor-sandbox has akamai's own script solve the page in the wred sandbox and reads the
 			// missing constants off the payloads it built (serve_sandbox.go). Only missing fields are
 			// filled — Merge never overwrites a confident one.
-			if missing := st.MissingConstants(); len(missing) > 0 && mode == modeSandbox {
+			if missing := st.MissingConstants(); len(missing) > 0 && sandboxAllowed(mode) {
+				if mode != modeSandbox {
+					fmt.Fprintf(os.Stderr, "gofast serve: /sensor AUTOSANDBOX — static+node missing %v, trying the sandbox once (cached per version)\n", missing)
+				}
 				fmt.Fprintf(os.Stderr, "gofast serve: static extraction missing %v — solving the page in the sandbox\n", missing)
 				for _, n := range st.Notes {
 					fmt.Fprintf(os.Stderr, "gofast serve:   static said: %s\n", n)
@@ -737,6 +795,9 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 				if werr := os.WriteFile(dbg, []byte(req.Script), 0644); werr == nil {
 					fmt.Fprintf(os.Stderr, "gofast serve: unresolved delivery saved -> %s (%d bytes)\n", dbg, len(req.Script))
 				}
+				// Canary: no path could name this delivery's constants. Fail THIS request closed (shipping a
+				// guessed din/dvc is worse than refusing) but make the new shape loud and countable.
+				alertNewShape("constants", sec0, dbg, fmt.Sprintf("missing %v: %s", missing, strings.Join(st.Notes, "; ")))
 				httpError(w, http.StatusUnprocessableEntity, fmt.Sprintf(
 					"cannot resolve delivery constants %v from the script alone; call /sensor-sandbox once for "+
 						"this script version (it caches them for /sensor), or supply `scriptData` or `refSensor` "+
@@ -862,13 +923,22 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 				fmt.Fprintf(os.Stderr, "gofast serve: ajr format from a local node run (no browser): %s\n", got.Describe())
 			}
 		}
-		if encoding == nil && mode == modeSandbox {
+		if encoding == nil && sandboxAllowed(mode) {
+			if mode != modeSandbox {
+				fmt.Fprintf(os.Stderr, "gofast serve: /sensor AUTOSANDBOX — static+node could not read the ajr format, trying the sandbox once (cached per version)\n")
+			}
 			solved, serr := sandboxDelivery(req.PageUrl, ua, req.ScriptUrl, req.Script, in.ScriptData.Ver)
 			switch {
 			case serr != nil:
 				httpError(w, http.StatusUnprocessableEntity, "ajr encoding: sandbox: "+serr.Error())
 				return
 			case solved.Data.Ajr == nil:
+				// Keep the script and payloads of a variant we cannot settle (e.g. the btoa-wrapped two-part
+				// head "MA==|R" akamai A/B-serves) so the format can be pinned against real posts, not guessed.
+				harvestUnsettled(solved)
+				// A genuinely new ajr KIND the payload parser cannot name: fail THIS request closed and raise
+				// the canary. harvestUnsettled wrote the script + payloads next to the sandbox fixtures.
+				alertNewShape("ajr", in.ScriptData.Ver, sandboxCapturePathUnsettled(in.ScriptData.Ver), fmt.Sprintf("sandbox payloads do not settle it: %v", solved.AjrErr))
 				httpError(w, http.StatusUnprocessableEntity, fmt.Sprintf("ajr encoding: the sandbox payloads do not settle it: %v", solved.AjrErr))
 				return
 			}
@@ -884,6 +954,9 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 					fmt.Fprintf(os.Stderr, "gofast serve: script with an unreadable ajr format saved -> %s\n", dbg)
 				}
 			}
+			// Canary: static read the constants but no path (static shape-match, node payloads, or the
+			// sandbox when allowed) could name the ajr format. Fail THIS request closed; raise the signal.
+			alertNewShape("ajr", in.ScriptData.Ver, dbg, "no static/node/sandbox reading named the ajr format")
 			httpError(w, http.StatusUnprocessableEntity,
 				"ajr format unknown for this script version (section0="+in.ScriptData.Ver+"); run `gofast prime --page <url>` "+
 					"or call /sensor-sandbox once for this version (either caches the format for /sensor), "+

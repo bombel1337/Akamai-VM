@@ -484,6 +484,46 @@ func TestExperimentGridClone(t *testing.T) {
 	}
 }
 
+// TestCloneF3Open: the opening post's f3 is Chrome's 2048 only when clone_f3_open is on; the default arm keeps
+// the recorded value (the body that cleared 10/10). HALT_INVESTIGATION.md "Fix A".
+func TestCloneF3Open(t *testing.T) {
+	if GridPoolSize() == 0 {
+		t.Skip("grid_pool.json is empty")
+	}
+	t.Setenv("GOFAST_POOL", "0")
+	const (
+		tseed    = 5198923
+		section0 = "XCAMVgflkboitovOz+s1Szg8cle12DyP6C06jUXvLFE="
+		ua       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
+		anchor   = int64(1791613244000)
+	)
+	sd := ScriptData{
+		Din: []int{9, 17, 5, 20, 3, 0, 2, 18, 21, 16, 11, 12, 8, 6, 22, 13, 14, 1, 15, 4, 19, 10, 7},
+		Dvc: "e+f+b+a+j+d+h+k+c+l+i+g+", Key: tseed, Ver: section0, Ajr: &AjrEncoding{Kind: "charsum"},
+	}
+	post0F3 := func(exp string) string {
+		act := &LoginActivity{Exp: exp}
+		wire := GenerateLoginSensor(4342068, tseed, sd, section0, "https://accounts.zalando.com/authenticate",
+			"https://accounts.zalando.com/x/y", ua, "pl-PL,pl;q=0.9", anchor, anchor, 0,
+			rand.New(rand.NewSource(0)), act)
+		return strings.Split(wire, ";")[3]
+	}
+	recorded := post0F3("grid_clone") // the pool recording's own f3, unmodified
+	if recorded == "2048" {
+		t.Fatalf("the drawn recording already carries f3 2048; the test cannot tell the toggle apart")
+	}
+	norm, unknown := NormalizeExperiment(DefaultLoginExperiment)
+	if len(unknown) > 0 {
+		t.Fatalf("unknown toggles in default arm: %v", unknown)
+	}
+	if def := post0F3(norm); def != recorded {
+		t.Errorf("default arm (toggle off) post 0 f3 = %s, want the recorded %s (not Chrome's 2048)", def, recorded)
+	}
+	if on := post0F3("clone_f3_open,grid_clone"); on != "2048" {
+		t.Errorf("clone_f3_open post 0 f3 = %s, want 2048", on)
+	}
+}
+
 // TestExperimentMousePool: mouse_pool posts a recorded path — inside the window, after the idle opening,
 // no later than the claimed age — with mc, mevl, pc and tovl consistent with it.
 func TestExperimentMousePool(t *testing.T) {

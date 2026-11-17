@@ -228,12 +228,16 @@ var chromeUACH = map[string]struct {
 	// 156 — bypass.fast's SBSD bodies of 10-28/30 (userAgentData decoded, uaFullVersion 156.0.8078.48); the brands
 	// are the rule's for 156. Adding a major: read one real body or browser, add the line, change ChromeMajor.
 	"156": {"8078.48", []brandEntry{{"Not:A-Brand", "8"}, {"Chromium", ""}, {"Google Chrome", ""}}},
+	// 157 — real Chrome 157.0.8103.51 in browser12listopadflow.har (11-12): sec-ch-ua and
+	// sec-ch-ua-full-version-list headers; GREASE "Not-A.Brand" v99 first, as the rule predicts.
+	"157": {"8103.51", []brandEntry{{"Not-A.Brand", "99"}, {"Google Chrome", ""}, {"Chromium", ""}}},
 }
 
 // ChromeMajor is the Chrome release our own clients present (gofast flow; the default UA of the tools). bypass.fast
 // answers SBSD on new builds only for a current Chrome: on 10-29 its 154 UA got `sbsd_missing_signals` where 156
-// got bodies. Moving to a new release = add its line above and change this.
-const ChromeMajor = "156"
+// got bodies. Moving to a new release = add its line above and change this. 157 since 11-13: the 11-12 A-B-B-A
+// measured UA 157 over the fork's Chrome_157 TLS at 14/20 lookups vs 156 over the same TLS at 1/20.
+const ChromeMajor = "157"
 
 // ChromeUA is the Windows Chrome user agent of a major ("" = ChromeMajor).
 func ChromeUA(major string) string {

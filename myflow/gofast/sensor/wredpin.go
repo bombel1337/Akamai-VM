@@ -213,7 +213,7 @@ func pinResponse(req *http.Request, status int, h http.Header, body []byte) *htt
 func chromeUpstream() (pinUpstream, error) {
 	c, err := tls_client.NewHttpClient(tls_client.NewNoopLogger(),
 		tls_client.WithTimeoutSeconds(60),
-		tls_client.WithClientProfile(tlsprofiles.Chrome_152),
+		tls_client.WithClientProfile(tlsprofiles.Chrome_157),
 		tls_client.WithRandomTLSExtensionOrder(),
 		tls_client.WithNotFollowRedirects(),
 	)

@@ -152,14 +152,22 @@ On the server, in $dir
     6. copy .env.example .env, fill in AKM_DB_URL (any existing database: akm keeps its tables in schema akm)
        and AKM_ADMIN_TOKEN
     7. cd data\jsrun; npm ci; cd ..\..
-    8. gofast.exe serve                (in its own window)
+    8. start it. In its own window:    gofast.exe serve
+       or under pm2:                   pm2 start $dir\gofast.exe --name akm -- serve
+                                        pm2 save            (so it comes back after a reboot)
+       (gofast loads .env and data\ beside the exe itself, so pm2 needs no env or cwd set.)
 
   every later deploy
-    1. Ctrl+C in the akm window
+    1. STOP the exe so the file can be overwritten:   pm2 stop akm      (or Ctrl+C in the akm window)
     2. unzip over $dir (gofast.exe, wred and data\jsrun\ are replaced; .env and the stores in data\ are not
        touched, seed\ is only a copy you can ignore or delete)
     3. cd data\jsrun; npm ci; cd ..\..   (only when package.json changed)
-    4. gofast.exe serve
+    4. MERGE harvested SBSD donors into the live store (the stores in data\ are NOT replaced on a later deploy, so
+       any real-body donors harvested since the last deploy must be imported — additive, keeps what the server
+       learned; it also copies each donor's static read from seed\sbsdstatic into data\sbsdstatic so the server's
+       pick_donor can use the donor when it auto-learns a NEW same-family build):
+           gofast.exe sbsd import --from seed\sbsd_builds.json --store data\sbsd_builds.json
+    5. start it again:   pm2 restart akm     (or gofast.exe serve in a window);  then: pm2 logs akm --lines 20
 
   check
     the akm window  -> "home ...\akm\data (.env: ...\akm\.env)" and "akm layer ON"

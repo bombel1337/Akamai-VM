@@ -32,6 +32,7 @@ gofast-*.exe
 gofast-*.exe~
 
 proxies.txt
+emails.txt
 
 # akm hosted service: secrets stay on the server; deploy-akm.ps1 output
 .env
@@ -39,3 +40,15 @@ dist-akm/
 # `deploy-akm.ps1 -Local` installs the running service into akm/ next to its source
 akm/gofast.exe
 akm/data/
+
+# build binaries (any name) + large harvested data / runtime artifacts (regenerated, not source)
+*.exe
+captures/donors.zip
+captures/server_pool/
+captures/sandbox/sandbox_*.json
+capture.json
+sbsdstatic/learned/
+
+# external reference repos (nested git clones)
+third_party/akamai-rs/native-payload/
+third_party/akamai-rs/reverseakamai/

@@ -151,6 +151,15 @@ def build_template(new_static, new_vm, ver, hosts, donor_id, donor_static, store
             if n in newtests:
                 return newtests[n]
             if n == roles['ver']:
+                # xv_roles names this (the shortest 4-name VM program's first signal) the ver slot STRUCTURALLY.
+                # Normally it echoes the build's ver, and node's run of the build emits exactly that. On the 11-12
+                # family it computes a device blob instead (the build echoes the ver in no signal), and node has it
+                # (node's value == the reference here). Trust node when it ran the signal and got something other
+                # than the ver; otherwise keep the ver as before.
+                nv = (node or {}).get(n)
+                if node_answered(nv) and isinstance(nv, str) and nv != ver:
+                    out.setdefault('fromNodeVer', []).append(n)
+                    return nv
                 return ver
             d = m[n][0]
             if d not in dsig:
@@ -165,6 +174,24 @@ def build_template(new_static, new_vm, ver, hosts, donor_id, donor_static, store
             elif enc.seen and denc.seen:
                 v = recode(v, denc.features.get(d, []), enc.features.get(n, []), denc.separators, enc.separators)
             nv = (node or {}).get(n)
+            # 11-12 family list signals (see CODED_SEP): node's answer carries this build's own codes and inline
+            # separator, where the donor-derived value came out plain. Prefer node when its answer has a separator
+            # and real content and differs in shape from the donor value. Non-source only (device-encoder signals
+            # returned above via enc.encode, keeping the donor's real value for per-session rotation).
+            if enc.seen and node_answered(nv) and isinstance(nv, str) and CODED_SEP.search(nv) \
+                    and HAS_ALNUM.search(nv) and form(v) != form(nv):
+                out.setdefault('fromNodeList', []).append(n)
+                return nv
+            # node produced ONLY the separator(s) for a list — it ran this build but could not read the list's items
+            # (e.g. mediaDevices permission states), so its answer is a run of one separator char and no payload. The
+            # separator is this build's; keep the donor's items, re-joined with it. (Hd851: donor "fine,fine", node
+            # "$" -> "fine$fine".)
+            if enc.seen and isinstance(nv, str) and nv and not HAS_ALNUM.search(nv) and len(set(nv)) == 1 \
+                    and CODED_SEP.search(nv) and isinstance(v, str):
+                for joiner in (',', ';'):
+                    if joiner in v and len(v.split(joiner)) - 1 == len(nv):
+                        out.setdefault('fromNodeSep', []).append(n)
+                        return nv[0].join(v.split(joiner))
             if m[n][1] < WEAK_MATCH and node_answered(nv) and form(v) != form(nv):
                 # a weak pairing that node contradicts (cf80, 10-29): the build has tests no donor has, and the
                 # assignment hands each of them some leftover donor signal ("000" where node sends a six-code
@@ -174,6 +201,17 @@ def build_template(new_static, new_vm, ver, hosts, donor_id, donor_static, store
                 if isinstance(nv, str) and NAV_HASH.match(nv):
                     return next((x for x in dsig.values() if isinstance(x, str) and NAV_HASH.match(x)), nv)
                 return nv
+            if m[n][1] < WEAK_MATCH and isinstance(v, (list, dict)) and node_errored(nv):
+                # A weak pairing handed this signal a donor ARRAY/OBJECT (the [code, test, navigator-hash] form,
+                # 66e9), and node RAN it but errored ("e"/"n"), so its shape is unconfirmed. An array landing on a
+                # signal the build sends plain is the 1b03/yo437 case, and the edge 503s a mis-shaped body
+                # (check_shapes). A weak, node-unconfirmed complex value is not trusted: fall back to the
+                # navigator hash it carries — the plain form the nav-hash signal takes, the same value a donor
+                # pool without this stray array produces for it. No hash to fall back on: leave it to check_shapes.
+                hashes = [x for x in (v.values() if isinstance(v, dict) else v) if isinstance(x, str) and NAV_HASH.match(x)]
+                if hashes:
+                    out['overruled'].append(n)
+                    return hashes[0]
             return v
         sig = collections.OrderedDict()
         for n in sorted(x for x in names if x != roles['chain2']) + [roles['chain2']]:
@@ -197,6 +235,17 @@ STACK_WORDS = 'puppeteer,playwright,evaluate,anonymous,headless,Script.runInCont
 
 NAV_HASH = re.compile(r'^[0-9a-f]{8}-\d+$')  # the navigator-properties hash: "5fe01643-84" (hash-count)
 
+# The 11-12 build family builds each LIST signal INLINE from this build's own codes joined by a per-signal
+# separator (^ $ ! # % & @ |), instead of defining separators once as global constants — so restyle/recode cannot
+# code a cross-build donor's plain value, and the signal comes out plain (the `encoding` class of `sbsd diffref`).
+# node ran THIS build, so its answer already has the build's codes AND the inline separator: a node answer that
+# carries a separator is preferred over the donor. CODED_SEP matches such an answer; HAS_ALNUM drops a bare
+# separator node produced with no payload (a device list node could not read, e.g. mediaDevices), which stays with
+# the donor rather than becoming empty. Requiring the separator keeps single-value signals (no separator) on the
+# donor/recode path, where node's differently-shaped scalar is not an improvement.
+CODED_SEP = re.compile(r'[\^$!#%&@]')
+HAS_ALNUM = re.compile(r'[0-9A-Za-z]')
+
 # A donor pairing below this similarity is a guess (sbsdcrossval.match pairs every signal, however unalike); on the
 # builds of 10-19..28 every right pairing of a test scored above it, the leftovers of cf80's new tests below it.
 WEAK_MATCH = 0.3
@@ -206,6 +255,13 @@ def node_answered(v):
     """node's run gave a real answer: not an error ("e"), a not-run marker ("n"), empty or missing"""
     # "<hash>-0": node's Object.prototype enumeration, where our own hook leaks (N4) and Chrome answers a code
     return isinstance(v, str) and v not in ('', 'e', 'n', 'NaN', 'undefined') and not re.match(r'^[0-9a-f]{8}-0$', v)
+
+
+def node_errored(v):
+    """node RAN the signal and could not produce a value: the "e"/"n"/NaN/undefined markers, or the Object.proto
+    leak "<hash>-0". Distinct from missing/empty (no run) and from a real answer — so a shape read off it is
+    meaningless, which is why a weak donor pairing is not trusted to give it a complex value (see value())."""
+    return isinstance(v, str) and (v in ('e', 'n', 'NaN', 'undefined') or re.match(r'^[0-9a-f]{8}-0$', v) is not None)
 
 
 def form(v):

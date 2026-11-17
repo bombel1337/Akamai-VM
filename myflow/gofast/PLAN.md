@@ -50,6 +50,51 @@ day), accounts `_abck` cleared 30/30, username-lookup 27/30. The fix was "static
 their values, and our static templates now speak that encoding. **Work now follows "Plan v6" directly below**; it is
 written as a record of what changed on 10-26/27 and the four next steps.
 
+Status (2026-11-16): **four `grid_clone` sensor shape fixes in `sensor/gridclone.go`, from a code audit; no live
+A/B yet.** (1) post 0 now sends f3=2048, not the 0 replayed from the bypass pool (3 independent sources show Chrome
+sends 2048). (2) `adaptSwwOnly` now runs by default on every full clone post, so sww carries Chrome's 28 keys
+without the even keys (we sent 54). (3) `sww.ext` is no longer added on the clone path (`addCurrentGenFields`),
+because Chrome doesn't send it. Confirmed safe: the 11-14/11-15 Chrome HARs have no ext, and the 10-30 "ext back"
+reading was bypass-only. (4) `sww.s024` is 0 → 300, taken from `loginCanonRaw` (the pool had 0). Build and targeted
+tests pass. **Next: a live A/B with `GOFAST_SWW=legacy` (the old sww shape) as the comparison arm.**
+Code-verification pass: `GOFAST_SWW=legacy` only reverts the sww fixes (2-4). **Fix 1 (f3=2048) has no toggle**, so
+it can't be A/B'd without a code change. **The same diff also holds an unbriefed `clone_realtime` change**: a new
+`sendMs` param on `genGridClone`, a `retimeCloneGrid` fallback, a `preserveTime` param on `cloneShiftMouse`, and a
+`clone_age_late` skip. It is tested, but review `git diff HEAD -- sensor/gridclone.go sensor/login.go` before
+committing. **Test gap:** no test covers the new defaults (f3=2048 on post 0, ext absent, s024=300) or the
+`GOFAST_SWW=legacy` path.
+
+Status (2026-11-13): **the 11-12 www-challenge regression is fixed and the 11-12 lookup-403 "STILL OPEN" below is
+superseded.** The lookup wave that day was ONE blocked account (`igawieczorek…`, 0/6 in flow vs 10/10 random; "11-12
+18:25" below). The www challenge refusal was Akamai's new SBSD build family; fixed by static v8/v9 + harvesting the
+family's real bodies as donors (`sbsd diffref`/`sbsd learn`), live 9/9 at 23:15 11-12. 11-13: identity → Chrome 157
+(`ChromeMajor`), a new-delivery sensor 422 unblocked by `parse --harvest`, donor 7814 harvested + static read, matcher
+v9 un-crosses the last static-fallback swap (Hd302/Hd412, sN231). Build packed (`dist-akm\akm-d48934a-dirty.zip`),
+`sbsd regress` clean, not yet deployed (hosted still 67083aa). Everything below this line is the earlier (now partly
+wrong) trail.
+
+Status (2026-11-11): **lookup-403 wave — proven NOT a gofast layer.** A live A/B on own IP (no proxy) showed the
+username-lookup 403s with a cleared `_abck` whether SBSD is ours or bypass (`--alternate-sbsd`: bypass
+`www-sbsd=accepted`, lookup 403 ×3) AND whether the sensor is ours or bypass (`--alternate`: bypass's own sensor
+also 403 ×3). Matches the SBSD_STATUS correction table (accepted bypass SBSD still halted; refused gofast SBSD still
+completed) — SBSD/sensor content does not decide the lookup. Codex separately fixed a real SBSD template mis-map for
+build `332c8ffa5b9a` (learned from Chrome's HAR posts, pushed to akm; see SBSD_STATUS "2026-11-11") and made
+client-side changes in zalando-solutions — good hygiene, but **not the lookup fix**. **11-12: the UA↔TLS theory
+below is DISPROVEN — switching the app to the fork's Chrome_157 broke _abck clearing entirely (live), reverted to
+152; the fork's 157 is not an accurate handshake. Lookup 403 root cause is STILL OPEN. The request bytes are
+byte-identical to real Chrome (HAR diff holds), so the gap is below HTTP (raw TLS/H2 fingerprint or session
+behavior); next diagnostic is a JA3/JA4/H2-hash diff of our client vs real Chrome 157, NOT another TLS guess.**
+Earlier (now-wrong) hypothesis kept for the trail: **ROOT CAUSE (11-11 late): UA↔TLS version mismatch.** The app advertises Chrome 157 (utils/const.go, bumped 17:17) but its tls-client
+handshake is Chrome_152 (utils/init.go:160; stock tls-client v1.16.0 maxes at 152, no fork `replace`). Akamai
+cross-checks the TLS/H2 fingerprint against the UA at username-lookup → "157 over a 152 handshake" = halt. Proven by
+diffing testsbsd.har vs a real-Chrome browserflow.har: the lookup request BYTES are byte-identical (headers/order,
+sec-ch-ua 157, UA 157, SBSD 1132, _abck cleared) — the gap is the TLS/H2 layer a HAR can't show; the user logs in
+100% manually on real Chrome 157, same IP, so it is NOT rate-limiting (the earlier velocity reading was wrong).
+FIX in zalando-solutions: `replace github.com/bogdanfinn/tls-client => C:/Users/przyg/Desktop/GitHub/tls-client`
+(the fork gofast already uses; has Chrome_157; bump utls→v1.8.2-barnius, quic-go-utls→v1.0.13-utls) + init.go
+`profiles.Chrome_152`→`Chrome_157`. Explains 11-10 (UA157/TLS152→403; "revert UA→156" just shrank the gap). Codex's
+332c SBSD fix stays (good parity). Needs live confirm. See memory [[lookup-403-1111-is-sbsd]].
+
 Status (2026-11-01): **value parity reached and LIVE.** `gofast valtable --runs` (A/B via `flow --alternate
 --alternate-sbsd --save-sensors`) found the gap — the grid pool's first-post timing — and `clonePick` now draws only
 fast-first-post recordings (`goodClones`). Verified on akm.kubap.pl (build 67083aa) at 50-each: ours `_abck` by p3
@@ -605,6 +650,302 @@ Chrome 154.0.8037.x (156.0.8078.48 since 10-28), many canvas and voice hashes; p
     `deploy-akm.ps1`: `go run . sbsd regress --home akm\data`. (User decides when to deploy.)
   - **Later (not blocking): durable pieces** so goodClones don't burn in turn — LRU draw (no recording reused until
     the fast set cycles) and auto-harvest after each flow (keep refilling the fast-first-post set from bypass arms).
+
+**11-12 — real-body audit + fresh live API output: payload differences are NOT exhausted.**
+`runs/body-audit-1112.log`; detailed evidence/reproduction in
+`../../artifacts/verification/body-audit-1112/REPORT.md`. Chrome's 11-11 `browserflow.har` (lookup 200) and the app's
+`ourapp.har` (3/3 lookup 403 despite cleared `_abck`) contain the identical 634,876-byte sensor script. Strictly
+decoded 26 captured bodies and 5 fresh bodies from today's akm (`2e0a3af65d3a`, JS `7ff56b0e8e92`, neither stale).
+The fresh bodies were NOT posted to Zalando, so this is a generator comparison, not a new acceptance result.
+- Chrome full body: **76 top-level / 141 flat fields**, app and fresh API: **66 / 131**. Missing ten fields:
+  `s219 s222 s223 s225 s227 s231 s232 s233 s234 s235`. All 88 eligible fast pool recordings lack all ten.
+  Chrome's `sww` has 28 keys; ours retains 54. These are measured shape differences, not proof that each field
+  is universally required/forbidden. Derive their producers/conditions; do not paste device hashes or measurements.
+- **Clone time ignores actual elapsed time:** in the fresh API experiment a deliberate 2-second pause gave
+  2,072 ms between receipts but only **36 ms** of reported age (1681 → 1717). `genGridClone` keeps recorded ages;
+  `quietContinuation` adds random 8–67 ms steps. The captured app likewise claims 2,594 ms over 477 ms on the wire;
+  Chrome's largest relative discrepancy is 25 ms. This is fidelity drift, not proven lookup causality: the old
+  inflated-age behavior was intentional and the captured app still cleared `_abck`.
+- Version, UA, strict JSON/transposition roundtrip and dvc consistency pass; accounts ajr matches this script's
+  divisor-pair rule against each body's own delt (cap 6). No production generator changes or deploy. The existing
+  332c SBSD mis-map is visible in the old HAR; no fresh live SBSD body was tested.
+- Initial local extraction unexpectedly overwrote the helper's `_gettel.js` and `jsrun/_dvc_corpus/progs.json`;
+  their previous uncommitted bytes were not snapshotted. Further audit runs use saved constants. Full limitation
+  in the report. Original HARs/scripts/sensor captures remain intact.
+
+**11-12 — clock correction implemented as `clone_realtime` (NOT deployed / not acceptance-proven).**
+`runs/clock-fix-1112.log`; implementation and reproduction notes in
+`../../artifacts/verification/body-audit-1112/CLOCK_FIX.md`.
+- New first-request arm: `clone_mouse_shift,clone_realtime,grid_clone`. It maps recorded events onto the caller's
+  actual send ages, freezes already published timestamp mappings in context, and updates accumulators, dates,
+  ajr and dvc together. Quiet posts use the current age. Coordinate-only mouse translation preserves tst in this
+  arm. Unsupported recordings/ajr formats refuse through GenerateSession instead of silently changing device.
+- Default arm unchanged as the acceptance control. Offline replay of the fresh API request spacing, same clone:
+  actual ages **1/165/253/2325/2419**, control **1/1065/1681/1717/1735**, corrected arm equals actual ages. Both
+  have consistent dvc on every body (`clock-replay.json`).
+- Tests cover all 88 eligible recordings, stable event history, no future/backdated events, exact ages, current
+  dates, counters/tst, ajr/dvc, context roundtrips, caller-clock rollback, unsupported fallback and default-arm
+  preservation. Focused tests passed (0.309 s); broader clone/experiment/activity/integrity/client-hint checks
+  passed (32.936 s); API clock/pacing/anchor/cancellation and golden checks passed (8.446 s). Built isolated
+  `artifacts/verification/body-audit-1112/gofast-clock-test.exe`; no server started or production binary replaced.
+- The ten missing collector fields remain unresolved. Static tracing found candidate writes for s219/s231/s234,
+  but this script's property-name decodes are still visibly unreliable. An isolated Node run only emits reduced
+  grids and is not a browser-value oracle. Do not insert copied hashes/measurements or guessed zero values.
+  Next: fresh Chrome + failing-app HARs (script response bodies preserved), then controlled target acceptance
+  with a fresh context per arm. Full lookup-403 causality remains open.
+
+**11-12 — deployment ZIP prepared; user installs/restarts the hosted service.**
+`runs/deploy-clock-1112.log`; instructions and verification manifest in
+`../../artifacts/verification/body-audit-fresh-1112/DEPLOY.md` and `DEPLOYMENT.json`.
+- Fresh `browser12listopadflow.har` passes lookup; `solution12listopadflow.har` fails 3/3 with cleared `_abck`.
+  Same sensor script in both (`4b9256b5b4c2…`, 629,861 B); 40 bodies strictly decoded, key 9605579 checked against
+  12 script-owned shuffle pairs. App contexts still use the recorded-clock arm. The 76-vs-66 field gap persists.
+- Built via `deploy-akm.ps1`: `dist-akm/akm-d48934a-dirty-clock-20261112.zip`, expected live exe SHA
+  **b8034539b4cf**, JS **7ff56b0e8e92**. Package archive SHA-256:
+  `03856084393f8e79aa8a6de1088234cb300306d2a64b6f45edde1940b8e36b45`. Verified contents exclude actual `.env`
+  and persistent `data/` stores. Previous local ZIP backed up before the packaging script overwrote its output.
+- Required SBSD regress read 56 builds without execution errors; two legacy stored-read differences match the
+  documented 05ae called-binding and d7b9 trap fixes. Current JS hash matches the last verified live deployment.
+  Packaging AKM/config/database and golden/ServeHome checks passed.
+- User sets `GOFAST_EXP=clone_mouse_shift,clone_realtime,grid_clone` in the actual server configuration and
+  restarts. The fresh HAR confirms no app first-request experiment override, so no app edit is needed. Verify
+  exact exe/JS hashes and a returned context carrying clone_realtime before the next app capture. Start NEW contexts.
+- No remote deployment or restart performed by the agent. Missing collector fields remain unresolved. Fresh
+  SBSD build 3d321e65604a differences are provisional pending independent transpose-seed verification.
+
+**11-12 — user restarted the hosted API; corrected clock mode VERIFIED ACTIVE.**
+`runs/deploy-clock-1112.log`, `../../artifacts/verification/body-audit-fresh-1112/postdeploy-verification.json`.
+Live `/version` matches the prepared ZIP exactly: exe **b8034539b4cf**, JS and expected JS **7ff56b0e8e92**,
+neither stale. One diagnostic `/sensor` call with NO request-level experiment override returned context carrying
+`clone_mouse_shift,clone_realtime,grid_clone`, a stored `cloneClock`, and zero fallback. No body was posted to
+Zalando. Ready for fresh app/browser HARs with new login contexts; lookup acceptance still to be measured.
+
+**11-12 — post-deployment HAR: clock correction works; lookup still 403 in all 3 sessions.**
+`runs/postdeploy-clock-1112.log`; detailed report under
+`../../artifacts/verification/body-audit-postdeploy-1112/REPORT.md`.
+Updated solution12listopadflow.har carries clone_realtime contexts with stored clock mappings and no fallback.
+Accounts maximum elapsed-clock discrepancies are now **49/47/66 ms**, versus **2357/1787/1260 ms** before;
+www now 51/23/20 ms (old worst 13329 ms). All three accounts sessions clear `_abck` by p3 and send `~0~` to
+lookup, but all three still get 403. The correction was therefore not sufficient to resolve these failures.
+40 bodies strictly decoded; both delivery keys checked against 12 script-owned shuffle pairs each. App dvc,
+ajr, UA, JSON/transposition and mouse-sum checks pass; no future/new backdated mouse rows. The 66-vs-76 field
+gap remains relative to Chrome, but the current app script has rotated (953602fac8e4…, key 4037476) while the
+browser reference is still the older delivery (4b9256b5b4c2…, key 9605579). SBSD builds differ too (b94a vs 3d32).
+Need refreshed passing browser12listopadflow.har, script response bodies preserved, before claiming an exact
+current-delivery collector comparison. No additional code/config/deployment changes made for this inspection.
+
+**11-12 17:13 — `gofast flow` A/B 10 vs 10 on hosted akm (exe b8034539b4cf, clone_realtime default): lookups PASS.**
+`runs/ab-1112.log`, sensors in `runs/ab-1112/` (`--www --alternate --alternate-sbsd --submit-sensor on`, proxy list).
+Sensor ver YQ39TNIj for both arms.
+- ours: `_abck` by p3 **10/10**, lookup 200 **9/10** (8 first try; S15 403×2 then 200; S5 403×3).
+- bypass: by p3 9/10, lookup 200 **9/9 reached** (S18 died on a proxy 402 before accounts — infra, not Akamai).
+- **www hard challenge: ours REFUSED 9/9** (challenge POST bm_s=0 bm_sc=3; later SBSD bm_s=1116), bypass accepted
+  10/10 (bm_s 1124/1128/1132). Lookups still pass with the refusal, as before (SBSD verdict does not gate lookup).
+- So in `gofast flow` the lookup 403 wave does not reproduce (ours ≈ bypass); the 3/3 403s are the app's
+  (zalando-solutions) sessions. Next: valtable --runs on this run; the www challenge regression on the current build.
+
+**11-12 — request-sequence diff: `gofast flow` (passes) vs app `solution12listopadflow.har` (3/3 lookup 403 halt)
+vs Chrome `browser12listopadflow.har` (pass).** Headers of the lookup itself are identical (viewport 2560 both).
+- **Consent — the clearest behavioural difference.** The app never POSTs www `/api/consents`; accounts
+  `GET /api/sso/consents` answers **404 "There is no consent for this client_id/device_consent_id"** in all 3 app
+  sessions. Chrome posts it (usercentrics + www `/api/consents` 201) → 200; `gofast flow --www` posts it → 200 in
+  19/19 of ab-1112. NOT proven causal: no-`--www` runs (404) passed ~80% on 11-04/05 (ab-2026-11-05 76/91), before
+  the 11-11 wave. Test: same-day ours/ours `--www` vs no-`--www` arms.
+- Entry: app + Chrome `/myaccount/` → `/login` → `/authorize`; flow `POST /sso/login` → `/authorize`.
+- www: flow GETs `/nike/` (hard challenge there); app and Chrome stay on the homepage.
+- Accounts order: app sensor×2, SBSD, sensor×2, SBSD, sensor, lookup; flow SBSD×2, sensor×4 (submit last);
+  Chrome sensor, consents, sensor×2, SBSD, sensor×2, lookup. authenticate→lookup: Chrome 1.6 s, app 5.6 s, flow ~17 s.
+
+**11-12 17:30 — localhost rounds (user ran; serve with GOFAST_EXP=clone_realtime, delivery wb8Fai0w).**
+- `runs/ab-local-1112.log` A/B: ours by p3 10/10, lookup **8/10**; bypass lookup **10/10**; www challenge ours
+  **0/10** vs bypass 10/10 (ours still bm_sc=3 on every challenge POST).
+- `runs/noconsent-1112.log` (no `--www`, sso/consents 404 ×10): lookup **9/10**.
+- `runs/consent-1112.log` (`--www`, sso/consents 200 ×10): lookup **8/10**.
+- **Consent is NOT the lookup gate** — disproven same day. Remaining app-vs-flow difference that matters: the
+  identity. Flow = UA/Sec-CH-UA **156** (`sensor.ChromeMajor`) over the fork's **Chrome_157** TLS → passes.
+  App in solution12listopadflow.har = UA/Sec-CH-UA **157** over **Chrome_152** TLS → 3/3 halt. zalando-solutions
+  utils/const.go has since been set back to 156 (uncommitted) — matches memory app-ua-must-match-chromemajor.
+  Next: one app run on the current 156 config with a HAR.
+
+**11-12 — Chrome 157 measured + `flow --chrome`.** `sensor/poolinject.go chromeUACH["157"]` = build 8103.51, brands
+`"Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157"` — read from real Chrome's sec-ch-ua /
+sec-ch-ua-full-version-list in browser12listopadflow.har; `SecChUaFor(ChromeUA("157"))` reproduces the header
+byte for byte. Before this 157 was unlisted (only LearnChromeUA's guess) — a likely reason the app's 157 try broke
+_abck. `gofast flow --chrome 157` presents 157 (UA, Sec-CH-UA, sensor UA-CH) over the fork's Chrome_157 TLS.
+NOT deployed to akm (hosted still lacks the line). ChromeMajor stays 156. Also found: the app's 156 SecChUa
+(utils/const.go) carries 157's GREASE (`"Not-A.Brand";v="99"`, wrong order) — real 156 is
+`"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"`.
+- `runs/chrome157-1112.log` (17:46, local serve exe 49070f7d8683 fresh, delivery JY5uoF4N, no --www): Chrome 157
+  over fork Chrome_157 → `_abck` by p3 **10/10**, lookup **7/10** (S4/S6/S9 halt ×3). Same-day 156: 8/10, 9/10,
+  8/10. 157 is viable (the "fork 157 breaks _abck" claim does not hold with a measured 157 profile); 7 vs 8–9 of
+  10 is within noise — needs an interleaved 156/157 pair, then flipped, before calling it equal or worse.
+- **156 vs 157, A-B-B-A, run concurrently (starts 17:48:46/49/54/58, same delivery JY5uoF4N, same serve):**
+  `runs/c156-a.log` **1/10**, `c157-a` **7/10**, `c157-b` **7/10**, `c156-b` **0/10** lookups. All 40 cleared
+  `_abck` by p3; every failure is lookup halt ×3. **157 = 14/20 vs 156 = 1/20.** The consistent identity (UA 157
+  over Chrome_157 TLS) holds; 156-over-157-TLS collapsed under the same load (it was 8–9/10 at 17:30 at a quarter of
+  the concurrency). Decision: the app goes to Chrome 157 + fork Chrome_157. Follow-ups: ChromeMajor → 157 and
+  deploy the 157 profile to akm.
+
+**11-12 — flow.go header audit vs real Chrome 157 (browser12listopadflow.har), names + order + key values.**
+Same: homepage, sensor/SBSD/pixel script GETs, sensor + SBSD POSTs, www /api/consents, /sso/authenticate,
+/authenticate, /api/sso/consents, username-lookup. Fixed: the sensor-script GET sent `priority: u=1, i`; Chrome
+sends `u=2` (www) / `u=1` (accounts) — flow.go getScript now does (the app already did). Not verifiable from this
+HAR: `POST /sso/login` and the first `/authorize` hop — Chrome never takes that path (it goes `/myaccount/` →
+`/login` 307 → `/authorize`, where the hop is a redirect and puts `upgrade-insecure-requests` first; flow's
+JS-initiated hop puts `sec-ch-ua` first). Not in flow at all: Chrome's pixel POST (`/akam/13/pixel_*`), the
+telemetry calls (otlp, /api/t/*, graphql). HAR can't show H2 SETTINGS/priority frames or TLS.
+
+**11-12 18:11 — app after the identity + sequence prompt (`myflow.har`, powhttp, local serve): lookup 403 ×3.**
+Identity now right everywhere: UA 157 in headers, /sensor and /sbsd; sensor context carries the 157 UA-CH
+(`b`/`bf`); utils/init.go `profiles.Chrome_157`. Accounts part now matches flow (SBSD×2 → sensors until valid →
+1 s → submit → lookup; lookup headers = flow's). `_abck` ~0~ by the 3rd post. **New difference: the www part.**
+With the www warm-up removed (prompt B1) the app's `GET /myaccount/` was answered 200 with the **SBSD hard
+challenge** (bm_sc=1); the app solved it through our /sbsd and got **bm_sc=3 = refused** (our www challenge is
+0/29 today), then /myaccount/ → 302 on. Chrome's /myaccount/ was a plain 302 (it had posted www sensors + SBSD
+first); flow never navigates /myaccount/ (`POST /sso/login` XHR) and logs `www-sbsd=no-challenge`. The previous
+app HAR (with www warm-up, no challenge) also 403'd, so the refused challenge is not the whole story. n=1 here.
+
+**11-12 18:25–18:32 — the app's lookup 403s were ONE blocked account.** Every app HAR today looked up
+`igawieczorek39772964@pacz.to`. Flow with that email: `runs/acct-iga.log` 0/3, `runs/acct-iga2.log` 0/3 (halt ×3
+each); in the same window `runs/ab-1112w.log` (random emails, Chrome 157, A/B): **ours 10/10, bypass 9/9**
+(delivery WMVcxjr6 → a8rNUWlS mid-run). An 18:25 dip (`acct-random.log` 1/3) was a short wave on both.
+
+**11-12 18:51 — next gate: passcode.** `myflow.har` (app mode changeemail, fresh account): lookup 200
+`{"next":"login"}` → `POST /api/sso/authentications/passcode` **403 halt ×3** (0.8 s apart) → app restarts →
+lookup 403 ×3. Real Chrome `browserflow.har`: lookup 200 → passcode 201 → complete 204. Differences between lookup
+and passcode: app re-posts two SBSD **first posts** on the same page (Chrome sends two *later* posts, 9860 B);
+app's pre-passcode sensor has no `trigger:"submit"` and no new events (9524 B vs Chrome 10340 B); app never posts
+the pixel; immediate retries; www challenge refused earlier. Lookup taking ~10 s is normal (Chrome 9.3 s).
+bypass in their.har (10-31) passed passcode with lookup → 1 sensor → passcode, no SBSD in between. Plan: app
+prompt (skip SBSD re-post, submit sensor, stop on halt), then `clone_rich`, then SBSD later posts / missing
+collector fields. Full plan: `C:\Users\przyg\.claude\plans\fizzy-drifting-rocket.md` (Part 2 = hard challenge).
+
+**11-12 night — ROOT CAUSE of the www-challenge refusal: Akamai shipped a new SBSD build format; our static
+learner mis-encodes it. New triage tool `gofast sbsd diffref`.** Plan file rewritten (same path) around this.
+- **A new build family appeared 11-12 ~17:30** (www `LOK5s57…`, accounts `wbaqP…`). Every build learned since
+  carries new collector signals (text metrics `w:…|h:…`, a colour pair, a `<hash>-NN`, a base64 blob) and a
+  **non-empty `overruled`** list in `template.json`; every build before (incl. f0bb on 11-10, which was 22/22
+  accepted) has neither. Affected: 1ed6, 7de8, fc29, a75c, b9cc, 3ddf, 043b, 7767.
+- **Our template is wrong on ~30 of 129 signals** (runs\ab-1112w, accounts build a75c, 10 ours vs 10 bypass;
+  bypass matches real Chrome `mainbrowserflow.har`/`browserflow.har`, ours differs). Classes, from the new tool:
+  **13 encoding** (the build now encodes numbers/booleans as 2-char codes and joins lists with `^`/`#`/`%`; we
+  still emit plain decimal and `,`/`;`), **9 placeholder** (we emit `true`/`e`/`n`/the build `ver` where a coded
+  value belongs — a decoder that did not resolve under the new format), **3 swap** (mis-paired slots, incl. the
+  `s1:-90|s2:discrete…` ⇄ renderer pair, from the 11-11 weak-match overrule). The 41 "device" diffs are expected.
+  encoding + the `true`/`e`/`n` placeholders share ONE root: the static learner does not understand the new value
+  encoder, so it falls back to node's raw/boolean/errored output.
+- Confirms the regression is in **static learning of the new build format**, not the Go body builder: `gofast152.exe`
+  (11-10) was 22/22 accepted; only `jsrun/sbsdtemplate.py` changed since (11-11 overrule). The overrule touches
+  only the swaps here, NOT the dominant encoding gap.
+- **New offline tooling (Part A of the plan), all committed, `go test` green:**
+  - `gofast sbsd diffref --har <bypass arm> [--all]` — decodes the reference (accepted) body from a flow HAR and
+    diffs it against our learned template signal by signal, labelling each diff encoding/swap/placeholder/device.
+    Read-only, no node. Reproduces the a75c picture above. (`sbsd_diffref.go`, `sbsd_diffref_test.go`.)
+  - `flowsave.go saveSbsd` now saves a www-challenge `?t=` POST under its OWN `?v=&t=` script URL + body, so the
+    challenge evidence is decodable (it was mis-grouped under the plain `?v=` script, hence undecodable before).
+  - The static learner now prints a loud `POSSIBLE AKAMAI CHANGE` line (new tests / overruled signals) so the next
+    format drift is flagged on the first flow, not found by hand.
+- **Source-level root cause (confirmed by folding e95 www + a75c accounts).** The 11-12 family restructured value
+  encoding. OLD coded builds: a signal's plain value is re-encoded and the list joiners `,`/`;`/`|` are swapped for
+  three per-build separator CONSTANTS defined once after a `CustomErrorAfterFunctionCall` marker (read by
+  `sbsdstatic.js:546`). NEW builds: that marker is GONE; each list signal is assembled INLINE from coded
+  sub-expressions joined by a literal separator, e.g. `"Hd102", ""["concat"](DJ(false))["concat"]("!")["concat"]
+  (Tt(c7(c7(0)),3,81))…`. So `sbsdstatic.js` returns `separators: absent` → `sbsdtemplate.py` uses the wrong
+  `NEW_SEP` fallback, and the inline-coded signals get a donor's PLAIN value or node's errored output. Separator
+  per build: e95 = `,`→`$`,`;`→`!`; a75c = `,`→`^`,`;`→`#`. (`gofast152.exe` 11-10, which was 22/22, predates
+  this family entirely — f0bb has NO encoders, i.e. a plain build.)
+- **Part B STARTED (static v8, sbsdtemplate.py) — the inline-list signals now come from node.** For a non-source
+  LIST signal whose node answer carries this build's separator (`^$!#%&@`), `value()` prefers node's answer (node
+  ran THIS build, so it already has the codes + inline separator) over the plain cross-build donor value; and when
+  node read only the separator (no list items, e.g. mediaDevices), it re-joins the donor's items with node's
+  separator (Hd851 `fine,fine`→`fine$fine`). Guarded by `form(v)!=form(nv)` so pre-11-12 coded builds (recode
+  already matches node) are untouched — `TestSbsdLearnStatic3ee9` still passes. Measured by `sbsd diffref` on the
+  e95 bypass body (runs/hc-ab1): **encoding diffs 11→2, ok 72→75** on www (same on accounts); 11 signals fixed, no
+  regression. `sbsdStaticFormat` bumped v7→v8 so serve re-learns the family.
+- **Part B more (static v8, sbsdtemplate.py): Hd455 ver mis-detection + Hd851 separator fixed.** `value()` now,
+  for the structural `roles['ver']` signal, trusts node when node ran it and got something other than the ver
+  (this family's shortest 4-name VM program computes a device blob there and echoes the ver in no signal; node's
+  value == the reference). e95 www now: encoding 2, placeholder 4, swap 3, **ok 76** (from 72). 3ee9 still green.
+- **Part B WALL (variance-checked over 48 bypass e95 bodies, runs/hc-ab1).** The remaining wrong signals split:
+  - device-VARYING (edge tolerates, not blockers): Hd039 (5 distinct audio hash), Hd412 (16, a per-session hash).
+  - device-INDEPENDENT constants we still get wrong (MUST match, but node ERRORS on every one): Hd144 `0`, Hd784
+    `s1:-90|s2:discrete|s3:0,1,1,0|s4:explicit|s5:2048,1024` (a swap — ours has the descriptor in Hd144, `google
+    chrome` in Hd784), Hd684 `d8ed7f9b` (audio hash), Hd727 `80`, Hd932 `0M` (canvas font-metric code), Hd581
+    `48`/`49`, Hd303 `,0` (node gives `undefined,0`).
+  - These are canvas / audio / GPU / runtime-aggregate values a HEADLESS runner cannot compute (node returns
+    `e`/`n`), and a cross-build donor carries different codes — the fundamental limit of static learning for this
+    family. No `sbsdtemplate.py` tweak reaches them. Options for the user: (a) seed ONE same-family donor learned
+    from a real body (`gofast sbsd learn --har <a bypass arm>`), whose device-independent constants then donate to
+    the whole family; (b) add canvas/audio/WebGL shims to `jsrun/sbsdrun.js` so node computes them (still a fixed
+    headless device → a tell on the varying ones); (c) keep the bypass-learned template (the S5 control arm) for
+    this family until (a)/(b). The format fix above is necessary groundwork for all three. A paid `--www` round
+    will still refuse until the device-independent constants match, so grade with `sbsd diffref` first.
+- **Part B RESOLVED the provider way (harvest + carry), proven offline.** Path (a): a same-family REAL-body donor
+  carries every device-independent constant into a new build, re-encoded into its codes — no browser, no canvas
+  math. Measured: `sbsd learn --har runs/ab-1112w` (learns a75c from its real body), then static-learn e95 →
+  `pick_donor` AUTO-picks a75c and the accounts template goes **66→85 ok, 0 encoding, 0 placeholder**. Only ONE
+  cross-build matcher swap remains (Hd302 `google chrome` ⇄ Hd412 per-session hash — `xv.match` crossed them). The
+  v8 format fix is what makes the harvested bodies decode so the carry works.
+- **Operational workflow (= how the providers run):**
+  1. HARVEST (offline, after flows): `gofast sbsd learn --har <run dir>` ingests every `*bypass*/sbsd.har` as a
+     real-body donor into the store (NEW: a dir arg harvests all bypass arms at once; `ours` arms are never taken,
+     they are not real devices). Covers both pages when the run did.
+  2. SERVE a build you have harvested from its REAL template + per-session device rotation (`BuildBodyRotated`,
+     default on; cfi recomputes the session-bound checksums) — the provider model. Production makes NO external
+     call; harvesting is offline, matching the no-external rule. A harvested e95 (from `runs/hc-ab1`, both hosts)
+     is served this way and should pass like bypass.
+  3. BRAND-NEW build not yet harvested: static v8 + the same-family donor carries its constants (the 85/129
+     fallback) until the next flow harvests it.
+  - Remaining (minor): the `xv.match` cross-build swap (Hd302/Hd412 renderer⇄hash) affects the static FALLBACK
+    only; a harvested build has it right. Device-varying signals rotate from the pool. Grade every change with
+    `sbsd diffref` before a paid `--www` round.
+- **11-13 — Part 0 (sensor 422) FIXED via harvest; new `gofast parse --harvest <run dir>`.** The live1 422 was a
+  new SENSOR delivery (`izLQiT5Q`) where static couldn't read `din`/`dvc` ("no ordering lands on an Aq-region
+  value") AND wred "built no payloads" — static has always been best-effort on din/dvc; the regression was wred
+  (the fallback) breaking, and both are what Part B's Rust codec replaces, so no deep Go/wred fix now. Instead:
+  `parse --harvest` pools every `*bypass*` arm's posts by delivery (section0), recovers `din/dvc/key/ver` via
+  `DeliveryFromPayloads` and (best-effort) the ajr head via `AjrEncodingFromPayloads`, and caches by section0
+  (`ImportScriptData`). Verified offline on the saved `_unresolved_script.js`: `ExtractStatic` gets `ver`, then
+  `ScriptDataForSection0` supplies din/dvc → **MISSING=[]**, so `/sensor` serves it with NO wred, NO per-request
+  node. ajr stayed unsettled even at 9 pooled posts ("divisors cap one of [5 6]" + static loop unnamed on this
+  shape) → the accounts path falls to serve's existing one-time `ResolveAjrLocally` node read (cached), which Part
+  B fixes natively. Ops: run `parse --harvest <copied run dir>` on the server against `data\sensor\scriptdata_cache.json`
+  (reads saved bodies only, no external call); `ScriptDataForSection0` re-reads the file per request, so no restart.
+  `parse.go` only; build clean.
+- **11-13 — deploy prep for the 11-12 fix (steps 1–4 of the post-11-12 plan).**
+  - **Chrome 157 is now `ChromeMajor`** (`sensor/poolinject.go`): the 11-12 A-B-B-A measured UA 157 over fork
+    Chrome_157 TLS at 14/20 lookups vs 156 at 1/20. Only our own clients (flow, tool defaults) use `ChromeMajor`;
+    serve follows the caller's UA, and the 157 profile (`chromeUACH["157"]` = build 8103.51) was already present.
+  - **Harvested the latest runs** (`hc-ab2`, `live1`, `liveN`, `liveM`): `parse --harvest` cached 6 sensor
+    deliveries (incl. the `izLQiT5Q`/`xxi81e7j` ones that 422'd); `sbsd learn --har` added SBSD donor
+    `7814e519ec60` to the store. Its static read was produced with `sbsd doctor` (script pulled from the HAR) so
+    `pick_donor` can use it as a family donor. `sbsd regress`: akm store 2 changed (the documented d7b9 legacy
+    read), repo store 0 — clean.
+  - **Matcher v9** (`jsrun/sbsdcrossval.py`, `sbsdStaticFormat` v8→v9): two signals of one Promise.all pair-group
+    with identical features (the per-build VM bytecode is dropped as noise) were crossed by the Hungarian
+    assignment — Hd302 `google chrome` ⇄ Hd412 nav-hash, and 7814's sN231 `48` ⇄ sN775 GPU descriptor. Added a
+    group-consistency tie-break (route each slot to where its pair-mates went) + an index tie-break (groups list
+    items in `v[i]` order). `sbsd diffref` on the static fallback: e95 86→87 ok / 1→0 swap; 7814 79→83 (accounts),
+    81→85 (www) ok / 1→0 swap. Confirmed a net win where it matters: same-family cross-build class-agreement
+    94.29%→94.35%; the full-corpus number dips 68.62%→68.45% but only on unrelated-family pairs, which `pick_donor`
+    never produces. Fallback-only (harvested builds serve their real template); harvested e95/a75c/7814 untouched.
+    Tests green: `TestSbsdLearnStatic3ee9`, `TestDiffrefClassify`, golden.
+  - **Packed** `dist-akm\akm-d48934a-dirty.zip` (53.7 MB; Chrome 157 + static-v9 jsrun + 7814 in the seed store).
+    NOT deployed (user runs the server steps). Later-deploy note already does `sbsd import` for the SBSD donor; the
+    harvested sensor deliveries need `parse --harvest <copied run dir>` on the server (Part 0 ops), as those
+    `data\sensor\` entries are not overwritten by a later unzip.
+- **11-12 23:15 LIVE WIN — www hard challenge FIXED at bypass parity.** After harvesting e95 (both hosts) + a75c
+  into the store (`sbsd learn --har runs\hc-ab1`, `runs\ab-1112w`) and `sbsd regress` (clean except the documented
+  05ae/d7b9 legacy read diffs), the user's `--www` round: **ours www challenge `sbsd ok` 9/9 accepted** (was 0/10
+  refused at 21:42), lookups **10/10**, `_abck` by p3 **10/10** — equal to bypass (10/10 sbsd ok, 10/10 lookup).
+  The server served the harvested e95 real template + per-session device rotation (clone_realtime arm). So the
+  11-12 SBSD regression is resolved end to end: diagnose with `sbsd diffref`, fix the format (static v8), harvest
+  the family's real bodies as donors, serve with rotation. NEXT: deploy the store + v8 jsrun to akm (with the
+  Chrome 157 profile), `sbsd regress` first; keep harvesting new builds each flow. The static-fallback matcher swap
+  (Hd302/Hd412) is the only cosmetic remainder, and only for a build seen before its first harvest.
+- **11-12 ~21:42 run `runs/hc-ab1` (user, --www --chrome 157 --alternate-sbsd, new binary):** ours www challenge
+  0/10, bypass 8/8 accepted; lookups ours 8/10 bypass 10/10. Confirms the challenge regression live, and the
+  new `saveSbsd` makes the bypass www-challenge body decodable (build e95dac36c835), which drove the diagnosis.
 
 # Plan v5 (2026-10-18): new SBSD builds without bypass — static script reading
 

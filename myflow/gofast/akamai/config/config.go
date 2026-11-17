@@ -81,9 +81,11 @@ func init() {
 	def("sandbox", "GOFAST_WRED_PROFILE", "built-in", "sandbox profile id to mount")
 	def("sandbox", "GOFAST_WRED_FINGERPRINT", "profile's", "fingerprint override passed to wred")
 	def("sandbox", "GOFAST_NO_WRED", "off", `"1" never starts wred (tests)`)
+	def("sandbox", "GOFAST_SENSOR_AUTOSANDBOX", "off", `"1" lets plain /sensor fall back to the sandbox once (cached per version) when static+node cannot resolve a new shape, instead of a hard 422`)
 	def("sandbox", "GOFAST_SANDBOX_PIN", "on", `"0" lets the sandbox fetch the script itself instead of the caller's bytes`)
 	def("sandbox", "GOFAST_SANDBOX_TRIES", "3", "sandbox solves per request when the pin is missed")
 	def("sandbox", "GOFAST_HARVEST_DIR", "captures/sandbox", "where sandbox solves are saved")
+	def("sandbox", "GOFAST_GRIDPOOL_WRED_MAC_OK", "off", `"1" lets `+"`gofast gridpool --from-wred`"+` harvest Mac grids without a Windows profile (A/B or Mac callers only)`)
 
 	// sbsd: /sbsd
 	def("sbsd", "GOFAST_SBSD_BUILDS", "sbsd_builds.json", "the SBSD build store")
@@ -97,6 +99,7 @@ func init() {
 	def("sbsd", "BYPASS_API_KEY", "none", "bypass.fast key for autolearn when the request carries no x-api-key")
 	def("sbsd", "GOFAST_BYPASS_URL", "https://api.bypass.fast/v1/solve/akamai", "bypass.fast endpoint")
 	def("sbsd", "GOFAST_SBSD_CFI", "on", `"0" sends the template's checksum pair uncorrected (A/B control only)`)
+	def("sbsd", "GOFAST_NODE_WORKER", "off", `"1" runs the SBSD oracle (jsrun/sbsdrun.js) in one warm, persistent node worker instead of spawning node per request; falls back to a per-request spawn if the worker fails`)
 	def("sbsd", "GOFAST_SBSD_CFI_CHECK", "off", `"1" checks every request's checksums against a provider body (one provider call each)`)
 	def("sbsd", "GOFAST_SBSD_DELAY_MS", "500-900", `response pacing "min-max" in ms; "0" turns it off`)
 	def("sbsd", "GOFAST_SBSD_ROTATE", "off", `"1" gives every level-1 body a donor device + drawn Chrome patch + rtt fix (research; off by default, see serve_sbsd.go)`)

@@ -13,7 +13,7 @@
    SVG presentation attributes cannot take var(), so the colours ride on classes. */
 :root {
   --c-sensor: #78A12A; --c-sbsd: #2C8FCB; --c-runs: #CF4F7F;
-  --c-p50: #B4B4BD; --c-p95: #6E6E78;
+  --c-p50: #D4D4DC; --c-p95: #9A9AA6;
   --c-surface: hsl(var(--card));
 }
 .viz .card-head { align-items: flex-start; flex-wrap: nowrap; }
@@ -33,13 +33,14 @@
 .chart .m-p50 { fill: var(--c-p50); } .chart .l-p50 { stroke: var(--c-p50); }
 .chart .m-p95 { fill: var(--c-p95); } .chart .l-p95 { stroke: var(--c-p95); }
 .chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .l-p95 { stroke-dasharray: 5 4; } /* two greys alone are too close; the dash carries the difference */
 .chart .dot { stroke: var(--c-surface); stroke-width: 2; }
 .chart .cross { stroke: hsl(var(--muted-foreground) / 0.6); stroke-width: 1; shape-rendering: crispEdges; }
 .chart .hit { fill: transparent; cursor: default; outline: none; }
 .chart .hit:focus-visible { fill: hsl(var(--foreground) / 0.06); }
 .chart .col:hover .seg-mark, .chart .col.on .seg-mark { filter: brightness(1.15); }
 .chart .hbar { cursor: pointer; }
-.chart .hbar:hover rect.m-runs, .chart .hbar:focus-visible rect.m-runs { filter: brightness(1.15); }
+.chart .hbar:hover .m-runs, .chart .hbar:focus-visible .m-runs { filter: brightness(1.15); }
 .chart .hbar:focus-visible { outline: none; }
 .chart .hbar:focus-visible .label { text-decoration: underline; }
 .chart-empty { padding: 32px 0; text-align: center; font-size: 14px; color: hsl(var(--muted-foreground)); }
@@ -48,7 +49,8 @@
 .legend .key-box { width: 10px; height: 10px; border-radius: 2px; }
 .legend .key-line { width: 14px; height: 2px; border-radius: 1px; }
 .k-sensor { background: var(--c-sensor); } .k-sbsd { background: var(--c-sbsd); } .k-runs { background: var(--c-runs); }
-.k-p50 { background: var(--c-p50); } .k-p95 { background: var(--c-p95); }
+.k-p50 { background: var(--c-p50); }
+.k-p95 { background: repeating-linear-gradient(90deg, var(--c-p95) 0 5px, transparent 5px 8px); }
 .chart .table th, .chart .table td { padding-left: 10px; padding-right: 10px; }
 .chart .table-wrap { max-height: 320px; overflow-y: auto; }
 

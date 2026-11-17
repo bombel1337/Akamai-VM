@@ -181,6 +181,13 @@ global.URL = URL; global.URLSearchParams = URLSearchParams; global.Blob = functi
 global.Image = function () { const e = el(); setTimeout(() => { e.onload && e.onload(); }, 0); return e }; global.Event = function (t) { this.type = t }; global.CustomEvent = function (t) { this.type = t }; global.MouseEvent = global.CustomEvent; global.KeyboardEvent = global.CustomEvent; global.TouchEvent = global.CustomEvent; global.PointerEvent = global.CustomEvent;
 global.WebGLRenderingContext = function () {}; global.WebGL2RenderingContext = function () {}; global.OffscreenCanvas = function () { return el() }; global.TextEncoder = require('util').TextEncoder; global.TextDecoder = require('util').TextDecoder;
 global.CSS = { supports: () => false }; global.DOMParser = function () { this.parseFromString = () => el() };
+// Capital-letter DOM interface constructors. The 2026-11-17 www delivery (BIk21lWD…) reads `Document` as a value;
+// without it (0,eval) threw `ReferenceError: Document is not defined` BEFORE bmak initialised, so node built 0
+// sensors and the ajr/din/ver resolvers had nothing to read. Real Chrome defines all of these as globals, so the
+// stubs make the mock more faithful, not less.
+global.EventTarget = function EventTarget() {}; global.Node = function Node() {}; global.Element = function Element() {};
+global.HTMLElement = function HTMLElement() {}; global.Document = function Document() {}; global.HTMLDocument = function HTMLDocument() {};
+global.Window = function Window() {}; global.Navigator = function Navigator() {}; global.Location = function Location() {};
 
 // trap bmak assignment on window/self/global
 global.__bmakSet = 0; global.__bmakInfo = []; // bmak capture now handled by the universal Object.prototype resolver below

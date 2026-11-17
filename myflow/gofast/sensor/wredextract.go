@@ -146,7 +146,7 @@ func deliveryFromSandboxPayloads(out WredDelivery) (WredDelivery, error) {
 	if err != nil {
 		return WredDelivery{}, fmt.Errorf("wred delivery: %w", err)
 	}
-	sd.Ajr, out.AjrErr = AjrEncodingFromPayloads(out.Payloads, sd.Key, sd.Ver)
+	sd.Ajr, out.AjrErr = AjrEncodingFromPayloads(out.Payloads, sd.Key, sd.Ver, divisorLoopHint(out.Script))
 	out.Data = sd
 	return out, nil
 }

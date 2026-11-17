@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
+	"strings"
 
-	"gofast/sensor"
 	"gofast/akamai/config"
+	"gofast/sensor"
 )
 
 // runParse fetches a delivery's ScriptData (din order, dvc permutation, transpose key, section0)
@@ -27,13 +30,20 @@ import (
 func runParse(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: gofast parse <script-file> [--refresh] [--compare <capture.json>]\n" +
-			"       gofast parse --import <capture.json>")
+			"       gofast parse --import <capture.json>\n" +
+			"       gofast parse --harvest <flow --save-sensors dir>   (cache din/dvc/key/ver from bypass arms)")
 	}
 	if args[0] == "--import" {
 		if len(args) < 2 {
 			return fmt.Errorf("--import needs a capture file")
 		}
 		return runParseImport(args[1])
+	}
+	if args[0] == "--harvest" {
+		if len(args) < 2 {
+			return fmt.Errorf("--harvest needs a flow save dir (from `flow --save-sensors`)")
+		}
+		return runParseHarvest(args[1])
 	}
 	scriptPath := args[0]
 	compare := ""
@@ -191,6 +201,106 @@ func runParseImport(capturePath string) error {
 	fmt.Fprintf(os.Stderr, "parse: imported scriptData for ver=%s key=%d from %s\n",
 		cap.ScriptData.Ver, cap.ScriptData.Key, capturePath)
 	return emitScriptData(cap.ScriptData, "")
+}
+
+// runParseHarvest recovers the delivery constants (din/dvc/key/ver) for every sensor delivery in a
+// `flow --save-sensors` dir and caches them, so `/sensor` can serve a delivery the static extractor could
+// not resolve (din/dvc "no ordering lands on an Aq-region value") WITHOUT the wred sandbox. It reads only
+// *bypass* arms: those carry a provider's real, accepted sensor, which `DeliveryFromPayloads` decodes to the
+// delivery's din/dvc exactly (an `ours` body is our own output, not an oracle for the constants). This is the
+// sensor analogue of `sbsd learn --har <dir>` — harvest offline, serve from the cache (11-12 plan, Part 0).
+func runParseHarvest(dir string) error {
+	flows, _ := filepath.Glob(filepath.Join(dir, "*bypass*"))
+	if len(flows) == 0 { // a single flow dir, or dir passed directly
+		if _, err := os.Stat(filepath.Join(dir, "script.js")); err == nil {
+			flows = []string{dir}
+		}
+	}
+	if len(flows) == 0 {
+		return fmt.Errorf("%s: no *bypass* arm with a saved sensor found (flow --save-sensors writes flowNN_bypass/)", dir)
+	}
+	sort.Strings(flows)
+	// POOL all bypass posts by delivery (the saved `ver` = section0) across every arm, so one delivery is
+	// recovered from ALL its posts at once: more posts means more `delt` spread, which is what settles the
+	// ajr divisors cap (3 posts alone leave it ambiguous — "cap is one of [5 6]"). One script of the ver is
+	// kept as the cache key; ScriptDataForSection0 matches by ver, so any script of the delivery serves.
+	type pool struct {
+		payloads []string
+		script   string
+	}
+	byVer := map[string]*pool{}
+	for _, fd := range flows {
+		script, _ := os.ReadFile(filepath.Join(fd, "script.js"))
+		posts, _ := filepath.Glob(filepath.Join(fd, "p*.json"))
+		for _, p := range posts {
+			if strings.HasSuffix(p, ".grid.json") {
+				continue
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			var sp struct {
+				Wire string `json:"wire"`
+				Ver  string `json:"ver"`
+			}
+			if json.Unmarshal(b, &sp) != nil || sp.Wire == "" || sp.Ver == "" {
+				continue
+			}
+			pl := byVer[sp.Ver]
+			if pl == nil {
+				pl = &pool{}
+				byVer[sp.Ver] = pl
+			}
+			pl.payloads = append(pl.payloads, sp.Wire)
+			if pl.script == "" && len(script) > 0 {
+				pl.script = string(script)
+			}
+		}
+	}
+	vers := make([]string, 0, len(byVer))
+	for v := range byVer {
+		vers = append(vers, v)
+	}
+	sort.Strings(vers)
+	cached, failed := 0, 0
+	for _, ver := range vers {
+		pl := byVer[ver]
+		if pl.script == "" {
+			continue
+		}
+		sd, _, err := sensor.DeliveryFromPayloads(pl.payloads)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "parse --harvest: %s: %v\n", ver[:8], err)
+			failed++
+			continue
+		}
+		// The ajr HEAD FORMAT from the same pooled payloads: the LOGIN (accounts) sensor needs it and static
+		// can't read it on this family. Best-effort — the www sensor does not need it, so a pool that cannot
+		// settle ajr still caches din/dvc (serve falls back to one local node read, cached thereafter).
+		ajrNote := "unsettled (serve resolves once via node)"
+		if sd.Ajr == nil {
+			if enc, aerr := sensor.AjrEncodingFromPayloads(pl.payloads, sd.Key, sd.Ver); aerr == nil && enc != nil {
+				sd.Ajr = enc
+			}
+		}
+		if sd.Ajr != nil {
+			ajrNote = sd.Ajr.Describe()
+		}
+		if err := sensor.ImportScriptData(pl.script, sd); err != nil {
+			fmt.Fprintf(os.Stderr, "parse --harvest: %s: cache: %v\n", ver[:8], err)
+			failed++
+			continue
+		}
+		fmt.Printf("cached ver=%s key=%d din=%d dvc=%q posts=%d ajr=%s\n", sd.Ver, sd.Key, len(sd.Din), sd.Dvc, len(pl.payloads), ajrNote)
+		cached++
+	}
+	fmt.Printf("harvested %d sensor deliver%s into the scriptData cache (%d failed)\n",
+		cached, map[bool]string{true: "y", false: "ies"}[cached == 1], failed)
+	if cached == 0 {
+		return fmt.Errorf("no delivery harvested from %s", dir)
+	}
+	return nil
 }
 
 func emitScriptData(sd sensor.ScriptData, comparePath string) error {

@@ -1,5 +1,12 @@
 # Sensor (`_abck`) status: what stands between us and a working API (2026-10-04)
 
+> **11-16: four shape fixes in `sensor/gridclone.go`, not yet measured live (no A/B).** Build and targeted tests pass.
+> (1) Opening-post `f3` flag 0 → **2048** (Chrome's value, confirmed by 3 sources). (2) `sww` 54 → **28 keys**: the 25
+> legacy even keys are stripped; `clone_sww_odd` is now the default, `GOFAST_SWW=legacy` restores the old set for A/B.
+> (3) `sww.ext` is no longer sent on the clone path (Chrome does not send it). Concern: bypass was measured sending
+> `ext` again on 10-30. (4) `sww.s024` 0 → **300** (Chrome's value, set from `loginCanonRaw`). Next: a live A/B of
+> the new default against `GOFAST_SWW=legacy`.
+
 > **Current (10-28): the sensor is at parity with bypass and runs with no provider; work follows [PLAN.md](PLAN.md)
 > "Plan v6".** All-ours rounds: accounts `_abck` cleared by p3 **30/30** (runs\v2-1027b.log, runs\v4-1028.log), 20/20
 > vs bypass 18/20 in the 10-27 A/B (runs\ab-1027c.log). The default login sensor is `grid_clone,clone_mouse_shift`.
@@ -85,7 +92,8 @@ see SERVE_API.md. The app already speaks both shapes.
    it also drives most lookup 403s. Not yet known: whether it is new deliveries, a stale binary on :8080, or the
    flow's timing (the time between the script GET and the first POST; SERVE_API says a POST 8.5 s late did not clear).
    Known unproven differences vs hyper (RE_STATE 09-18): `ffs`/`inf` (we send a baked frame list; hyper and the script send empty),
-   `sww` (`ext:"53|0,0,0"`, `s024:0`), `mst.fct` (ours 1, hyper 146).
+   `sww` (`ext:"53|0,0,0"`, `s024:0`), `mst.fct` (ours 1, hyper 146). *(11-16: the clone path no longer sends
+   `sww.ext`, sends `s024:300`, and has 28 `sww` keys instead of 54; see the note at the top.)*
 2. **Cold script versions.** `/sensor` answers 422 on some deliveries (`ver`/`key` partial string-table crack; some 9-/10-check
    `din`/`dvc` classes) and needs one `/sensor-sandbox` call (~25 s, wred) per script version. Builds rotate within hours,
    so production needs the 422 → sandbox → retry path in the client, or a warm-up when a new version is seen.

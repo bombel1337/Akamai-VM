@@ -4,10 +4,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"gofast/akamai/config"
 	"math/rand"
 	"strconv"
 	"time"
-	"gofast/akamai/config"
 )
 
 // Context is the opaque session-continuation state (mirrors the hyper-style `context`). The
@@ -60,6 +60,9 @@ type LoginActivity struct {
 	// are reported, not used: PLAN.md Plan v3 S0/S1 needs them per session.
 	Clone    int `json:"clone,omitempty"`
 	Fallback int `json:"fb,omitempty"`
+	// CloneClock fixes the recording-to-caller time mapping once each snapshot
+	// is published. Later posts must keep previously published event times.
+	CloneClock []cloneClockPoint `json:"cloneClock,omitempty"`
 }
 
 func encodeContext(c Context) string {
@@ -217,6 +220,9 @@ func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, e
 			}
 		}
 		sd := GenerateLoginSensor(c.Seed, tseed, in.ScriptData, in.Section0, in.PageUrl, in.ScriptUrl, in.UserAgent, in.AcceptLanguage, sendMs, c.AnchorMs, c.Seq, rng, c.Activity)
+		if expOn([]*LoginActivity{c.Activity}, "clone_realtime") && c.Activity.Fallback != 0 {
+			return "", "", fmt.Errorf("clone_realtime cannot retime this recording or ajr format; start a fresh control session")
+		}
 		// The opening sensor carries a REDUCED sww (`{"s024":-1}`, matching the vendor), so it has no
 		// userAgentData brands for SecChUaHeaders to read — yet the caller must send Sec-CH-UA on that very
 		// first request, and it must not change later in the session. Generate the seq-1 sensor once, purely

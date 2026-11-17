@@ -1,10 +1,10 @@
 package sensor
 
 import (
+	"gofast/akamai/config"
 	"math/rand"
 	"sort"
 	"strings"
-	"gofast/akamai/config"
 )
 
 // perfDrawEventDurs is the perf_draw dme/doe pair: dme 32..191, doe equal to it or up to 16 above, from
@@ -106,6 +106,8 @@ func clickAt(idx, t int, where *mouseRow, first mouseRow) mouseRow {
 //	grid_clone  a cleared provider session's whole grids, our identity substituted (gridclone.go)
 //	clone_sww_odd / clone_meta_ours / clone_device_ours   with grid_clone: put our sww key set / our meta+f3 /
 //	            our canonical machine back into the clone (bisection)
+//	clone_f3_open  with grid_clone: Chrome's f3=2048 on the opening post instead of the recorded value
+//	            (default off; clone_meta_ours sets f3=2048 on post 0 regardless)
 //	clone_mouse_ours / clone_misc_ours   with grid_clone: our generated mouse stream / our small constant fields
 //	mouse_pool  the default generator with a recorded mouse path from a cleared session (mousepool.go)
 //	mouse_pool_c  the same, kept at its place relative to the centred page instead of translated
@@ -114,8 +116,13 @@ func clickAt(idx, t int, where *mouseRow, first mouseRow) mouseRow {
 //	clone_age_late  with grid_clone: claim the clone's ages 1.5-2.5 s after its last event (the reverse probe)
 //	clone_device_pool  with grid_clone: a different pool machine per session (when the recorded path fits)
 //	mouse60     mouse rows at ~60 Hz and no zero-distance moves (bypass: 16-17 ms, 0-3 repeats; ours 8-10 ms, 7-28)
+//	type_counters  fill te/pte/tcd/if from the keystrokes (te = sum of tcd counts), as bypass does on the
+//	            current delivery. A/B-NEGATIVE (runs\ab-type, 2026-11-05): default 42/48 lookup vs this 37/50 —
+//	            filling them HURTS. Kept off as a documented dead end. See keyboard.go / login.go.
 //	clone_rich  with grid_clone: draw only recordings whose last post has mc >= 60 (richClones), so the
 //	            passcode submit (a quiet continuation of that post) carries a mature session (bypass: mc 95)
+//	clone_realtime  with grid_clone: retime recorded events onto the caller's send clock, preserve published
+//	            event history, and refresh counters, dates, ajr and dvc; opt-in for controlled acceptance tests
 //	clone_pin_<n>  grid_clone (implied) replaying pool session n in every session instead of one drawn per
 //	            session (Plan v3 S1, replay durability); n must be inside this build's pool. Add
 //	            clone_mouse_shift to match the default arm.
@@ -124,9 +131,11 @@ var experimentNames = map[string]bool{
 	"device_pool": true, "pool_screen": true, "pool_gpu": true, "pool_hw": true, "pool_perf": true,
 	"s017_0": true, "s171_0": true, "short_age": true, "ajt_p2_1": true, "bypass_shape": true,
 	"mouse60": true, "grid_clone": true, "clone_sww_odd": true, "clone_meta_ours": true, "clone_device_ours": true,
+	"clone_f3_open": true,
 	"clone_mouse_ours": true, "clone_misc_ours": true, "mouse_pool": true,
 	"mouse_pool_c": true, "clone_mouse_shift": true, "age_at_event": true, "clone_age_late": true,
-	"clone_device_pool": true, "clone_rich": true,
+	"clone_device_pool": true, "clone_rich": true, "type_counters": true,
+	"clone_realtime": true,
 }
 
 // bypassShape is what bypass_shape switches on: every difference between our posts and bypass's on the same
@@ -200,7 +209,7 @@ func expOn(activity []*LoginActivity, name string) bool {
 		return false
 	}
 	for _, f := range strings.Split(activity[0].Exp, ",") {
-		if f == name || f == "bypass_shape" && bypassShape[name] || name == "grid_clone" && strings.HasPrefix(f, "clone_pin_") {
+		if f == name || f == "bypass_shape" && bypassShape[name] || name == "grid_clone" && (strings.HasPrefix(f, "clone_pin_") || f == "clone_realtime") {
 			return true
 		}
 	}

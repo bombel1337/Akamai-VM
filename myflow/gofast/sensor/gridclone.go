@@ -3,6 +3,7 @@ package sensor
 import (
 	_ "embed"
 	"encoding/json"
+	"gofast/akamai/config"
 	"math/rand"
 	"strconv"
 	"strings"
@@ -116,7 +117,7 @@ func clonePinIndex(toggle string) (int, bool) {
 // when the pool is empty, the session has no post postIdx, or the delivery's ajr is row-based (only the
 // rowless heads — charsum, digitops — are rebuilt here) — the caller then falls back to the default generator.
 func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageURL, scriptURL, ua, acceptLanguage string,
-	anchorMs int64, postIdx int, rng *rand.Rand, activity ...*LoginActivity) (string, bool) {
+	sendMs, anchorMs int64, postIdx int, rng *rand.Rand, activity ...*LoginActivity) (string, bool) {
 	if len(gridPool) == 0 || !sd.Ajr.Rowless() {
 		return "", false
 	}
@@ -198,12 +199,19 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 			g = ng
 		}
 	}
+	if expOn(activity, "clone_realtime") {
+		var ok bool
+		g, ok = retimeCloneGrid(g, gridInt(b.Canon, "ssts"), sendMs, anchorMs, activity[0])
+		if !ok {
+			return "", false
+		}
+	}
 	if expOn(activity, "clone_mouse_shift") {
-		g = cloneShiftMouse(g, anchorMs)
+		g = cloneShiftMouse(g, anchorMs, expOn(activity, "clone_realtime"))
 	}
 	// clone_age_late: the clone's active posts claim to have been sent 1.5-2.5 s after their last event
 	// (the provider's go out 3-280 ms after it). Same late-by per session, so the ages stay ordered.
-	if expOn(activity, "clone_age_late") && postIdx > 0 {
+	if expOn(activity, "clone_age_late") && !expOn(activity, "clone_realtime") && postIdx > 0 {
 		late := 1500 + int(anchorMs%1001)
 		g = SetGridField(g, "delt", strconv.Itoa(gridInt(g, "delt")+late))
 		g = SetGridField(g, "ssts", strconv.Itoa(gridInt(g, "ssts")+late))
@@ -236,8 +244,21 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 	// Bisection toggles (grid_clone cleared 10/10 on 10-12): put one of OUR blocks back into the clone.
 	//   clone_sww_odd    the clone's sww without the even keys, as our generator and the real browser send it
 	//   clone_meta_ours  our plaintext meta pattern and f3 instead of the provider post's
-	if expOn(activity, "clone_sww_odd") && postIdx > 0 {
+	// The even keys are dropped on EVERY clone since 2026-11-16, toggle or not: real Chrome sends 28 sww keys
+	// (s024 swrt wrt + the odd s025..s073), the recordings carry 53-54. clone_sww_odd is kept as a name so old
+	// arms still parse. GOFAST_SWW=legacy replays the recording's sww as it was (the pre-11-16 default), for A/B.
+	swwAsChrome := config.Get("GOFAST_SWW") != "legacy"
+	if (swwAsChrome || expOn(activity, "clone_sww_odd")) && postIdx > 0 {
 		g = adaptSwwOnly(g)
+	}
+	// sww.s024: the recordings say 0, Chrome and our canonical say 300 (the full posts only; the opening post's
+	// reduced sww keeps its -1). sww_s024_0 keeps the recording's 0.
+	if swwAsChrome && postIdx > 0 && !expOn(activity, "sww_s024_0") {
+		if sww, ok := GetGridField(g, "sww"); ok && strings.Contains(sww, `"swrt":`) && strings.Count(g, `"s024":`) == 1 {
+			if v, ok := GetGridField(loginCanonRaw, "s024"); ok {
+				g = SetGridField(g, "s024", v)
+			}
+		}
 	}
 	//   clone_device_ours  our canonical machine's values for every device-pool key (screen, GPU, ssh, memory,
 	//                      perf, dme/doe, wsl) in place of the provider's — the mirror image of device_pool
@@ -249,6 +270,13 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 		}
 	}
 	meta, f3 := b.Meta, b.Field3
+	// Chrome's opening post carries 2048 here and 0 on every later one (vendor fixture, Windows harvest,
+	// RE_STATE.md "2048"); every recording in the pool has 0 on all posts. clone_f3_open puts Chrome's 2048
+	// back on the opening post for A/B (default off: the recorded value, the body that cleared 10/10).
+	// clone_meta_ours (below) sets it too, as part of swapping in our whole meta pattern.
+	if postIdx == 0 && expOn(activity, "clone_f3_open") {
+		f3 = 2048
+	}
 	if extra > 0 {
 		meta = quietMeta(b.Meta)
 	}
@@ -260,7 +288,15 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 		}
 	}
 
-	g = addCurrentGenFields(g)
+	g = addCurrentGenFields(g) // oed, rext — and sww.ext, which Chrome does not send:
+	if swwAsChrome {
+		// dropped here rather than skipped, because 101 of the 216 recordings carry `ext` themselves
+		if sww, ok := GetGridField(g, "sww"); ok {
+			if nw := deleteObjectKey(sww, "ext"); nw != sww {
+				g = SetGridField(g, "sww", nw)
+			}
+		}
+	}
 	transposed := transpose(g, ":", transposeSeed)
 	return "3;0;1;" + strconv.Itoa(f3) + ";" + strconv.Itoa(cipherSeed) + ";" +
 		encodeV3(section0, meta, cipherSeed, transposed), true
@@ -447,7 +483,7 @@ func cloneMouseFits(g string, anchorMs int64, prog Progression) bool {
 
 // cloneShiftMouse translates every mev row of the clone (see clone_mouse_shift), keeping the counters
 // consistent. The offset is chosen so the whole path stays inside the window.
-func cloneShiftMouse(g string, anchorMs int64) string {
+func cloneShiftMouse(g string, anchorMs int64, preserveTime bool) string {
 	raw, ok := GetGridField(g, "mev")
 	if !ok {
 		return g
@@ -490,7 +526,7 @@ func cloneShiftMouse(g string, anchorMs int64) string {
 	oldMevl, newMevl := gridInt(g, "mevl"), mevlOf(rows)
 	tovl := gridInt(g, "tovl") - oldMevl + newMevl
 	tst := gridInt(g, "tst")
-	if old := gridInt(g, "tovl"); old > 0 {
+	if old := gridInt(g, "tovl"); old > 0 && !preserveTime {
 		tst = int(int64(tst) * int64(tovl) / int64(old))
 	}
 	g = SetGridField(g, "mev", strconv.Quote(formatMev(rows)))

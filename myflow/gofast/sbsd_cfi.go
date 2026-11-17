@@ -143,7 +143,14 @@ func sbsdFixChecksums(script []byte, scriptURL, pageURL, ua, bmSo, body string, 
 	return sbsd.Encode(fp.Marshal(), cs, transposeSeed), info, nil
 }
 
+// sbsdOracleTimeout is the budget for one sbsdrun.js run, on both the spawn and the warm-worker path.
+const sbsdOracleTimeout = 30 * time.Second
+
 // runSbsdOracle runs jsrun/sbsdrun.js on the script with the given SBSD_* environment and returns its SBSD= JSON.
+//
+// With GOFAST_NODE_WORKER=1 the run goes to the warm, persistent node host (sbsd_worker.go), which runs the same
+// sbsdrun.js in a fresh worker thread — byte-identical output, no per-request node startup. When the flag is off, or
+// the worker is unavailable/dies/hangs, it spawns `node sbsdrun.js` per request exactly as before.
 func runSbsdOracle(script []byte, ua string, env ...string) ([]byte, error) {
 	dir, err := os.MkdirTemp("", "gofast-sbsdrun-")
 	if err != nil {
@@ -152,10 +159,6 @@ func runSbsdOracle(script []byte, ua string, env ...string) ([]byte, error) {
 	defer os.RemoveAll(dir)
 	scriptFile := filepath.Join(dir, "sbsd.js")
 	if err := os.WriteFile(scriptFile, script, 0o600); err != nil {
-		return nil, err
-	}
-	oracle, err := filepath.Abs(filepath.Join(jsrunDirServe(), "sbsdrun.js"))
-	if err != nil {
 		return nil, err
 	}
 	if ua == "" {
@@ -169,7 +172,27 @@ func runSbsdOracle(script []byte, ua string, env ...string) ([]byte, error) {
 			env = append(env, "SBSD_BRANDS="+brands, "SBSD_FULL_VERSION_LIST="+full, "SBSD_UA_FULL_VERSION="+ver)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+
+	if nodeWorkerEnabled() {
+		stdout, stderr, retry, werr := sbsdOracleWorker.run(scriptFile, ua, env, sbsdOracleTimeout)
+		if !retry {
+			if werr != nil {
+				return nil, fmt.Errorf("oracle (worker): %w: %s", werr, stderrTail(stderr))
+			}
+			return scanSbsdOracleOut([]byte(stdout), stderr)
+		}
+		// retry: the worker was unhealthy for this request — fall through to a per-request spawn.
+	}
+	return runSbsdOracleSpawn(scriptFile, ua, dir, env)
+}
+
+// runSbsdOracleSpawn is the original per-request path: spawn `node sbsdrun.js` and read its SBSD= line.
+func runSbsdOracleSpawn(scriptFile, ua, dir string, env []string) ([]byte, error) {
+	oracle, err := filepath.Abs(filepath.Join(jsrunDirServe(), "sbsdrun.js"))
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sbsdOracleTimeout)
 	defer cancel()
 	cmd := proc.Hidden(exec.CommandContext(ctx, "node", oracle, scriptFile, ua))
 	cmd.Dir = dir
@@ -180,6 +203,11 @@ func runSbsdOracle(script []byte, ua string, env ...string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oracle: %w: %s", err, stderrTail(stderr.String()))
 	}
+	return scanSbsdOracleOut(out, stderr.String())
+}
+
+// scanSbsdOracleOut returns the JSON after the last SBSD= line in the oracle's stdout.
+func scanSbsdOracleOut(out []byte, stderr string) ([]byte, error) {
 	var line string
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
@@ -189,7 +217,7 @@ func runSbsdOracle(script []byte, ua string, env ...string) ([]byte, error) {
 		}
 	}
 	if line == "" {
-		return nil, fmt.Errorf("oracle printed no SBSD= line: %.300s", stderr.String())
+		return nil, fmt.Errorf("oracle printed no SBSD= line: %.300s", stderr)
 	}
 	return []byte(line), nil
 }

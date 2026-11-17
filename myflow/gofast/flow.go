@@ -33,7 +33,7 @@ import (
 
 // flow.go — `gofast flow`: the app's Zalando login flow (zalando-solutions, zalando/new_login.go
 // ssoFlow), request for request, so the sensor and SBSD layers can be debugged end to end without the
-// app. Same TLS client and profile (tls-client, Chrome_152), same headers and header order, same page
+// app. Same TLS client and profile (tls-client, Chrome_157), same headers and header order, same page
 // sequence, same solver calls:
 //
 //	ipify -> GET www / -> [--www: pixel/sbsd/sensor scripts -> POST /api/consents -> GET /nike/ -> sbsd/sensor
@@ -61,6 +61,7 @@ import (
 //	gofast flow ... --sbsd-lso                   # write bm_lso before the first SBSD post, as the real script does
 //	gofast flow --flows 10 --sbsd ours --sbsd-cfi alt  # our SBSD bodies with / without recomputed checksums (sbsd_cfi.go)
 //	gofast flow --flows 20 --sbsd ours --sbsd-template alt  # SBSD from a static template / the stored one (Plan v5 S5)
+//	gofast flow --flows 50 --emails emails.txt --otp --www   # real accounts: after lookup, request the e-mail OTP
 //	gofast flow ... --save-sensors runs/x  then  gofast decodeposts runs/x   # keep + decode every accounts post
 //	gofast flow ... --log runs/x.log             # the whole printout (FLOW FAILED causes, SBSD bm_sc) to a file too
 //	gofast flow --flows 20 --alternate --exp clone_mouse_shift,clone_pin_7   # replay pool session 7 every time
@@ -142,6 +143,19 @@ type flowConfig struct {
 	// default since 10-30: the flow GETs only the homepage (for the frsx xsrf cookie) and goes straight to POST
 	// /sso/login, so the www SBSD and sensors are no longer on the path to username-lookup.
 	www bool
+	// otp: after a username-lookup that answers "login" (a real account), request the e-mail one-time code by
+	// POSTing /api/sso/authentications/passcode, and report whether Akamai sent it or halted it. The flow's own
+	// (passing) session is the test: the app halts here (edge_error halt) with a thin/retried session, so this
+	// asks whether a clean flow session gets the code where the app does not. Needs real accounts (--emails).
+	otp bool
+	// emails: real accounts drawn one per flow (round robin) instead of the random "registration" address, so the
+	// lookup answers "login" and the otp step has something to request. Loaded from --emails <file>.
+	emails []string
+	// gtmSensor: before the lookup, also feed the SECOND Akamai sensor that real Chrome runs inside Google's GTM
+	// service-worker iframe (flow_gtm.go). Under a wave every headless path 403s the lookup while real Chrome passes;
+	// this is the one signal we don't send. "on" = every flow feeds it; "alt" = odd flows feed, even flows don't, so
+	// ONE run during a wave is a clean A/B (the totals split "/gtm" vs "/no-gtm"); "" = off.
+	gtmSensor string
 }
 
 func runFlow(args []string) error {
@@ -198,6 +212,9 @@ func runFlow(args []string) error {
 		case "--www":
 			cfg.www = true
 			continue
+		case "--otp":
+			cfg.otp = true
+			continue
 		case "-v", "--verbose":
 			cfg.verbose = true
 			continue
@@ -251,10 +268,40 @@ func runFlow(args []string) error {
 			if cfg.submitSensor = v; v != "on" && v != "off" && v != "alt" {
 				err = fmt.Errorf("want on, off or alt")
 			}
+		case "--gtm-sensor":
+			// "on" = every flow feeds the GTM-iframe 2nd sensor; "alt" = odd flows feed (one run = a clean A/B)
+			if cfg.gtmSensor = v; v == "off" {
+				cfg.gtmSensor = ""
+			} else if v != "on" && v != "alt" {
+				err = fmt.Errorf("want on, alt or off")
+			}
+		case "--chrome":
+			// the Chrome major the flow presents (UA, Sec-CH-UA, the sensors' UA-CH); default sensor.ChromeMajor
+			ua := sensor.ChromeUA(v)
+			if !sensor.KnownChromeUACH(ua) {
+				err = fmt.Errorf("no UA-CH profile for Chrome %s (sensor/poolinject.go chromeUACH)", v)
+			} else {
+				flowUA = ua
+				flowSecChUa, _ = sensor.SecChUaFor(ua)
+			}
 		case "--proxy":
 			cfg.proxy = v
 		case "--email":
 			cfg.email = v
+		case "--emails":
+			// a file of real accounts (one e-mail per line), drawn one per flow for the otp step
+			raw, rerr := os.ReadFile(v)
+			if rerr != nil {
+				return fmt.Errorf("--emails %s: %w", v, rerr)
+			}
+			for _, ln := range strings.Split(string(raw), "\n") {
+				if ln = strings.TrimSpace(ln); ln != "" && !strings.HasPrefix(ln, "#") {
+					cfg.emails = append(cfg.emails, ln)
+				}
+			}
+			if len(cfg.emails) == 0 {
+				return fmt.Errorf("--emails %s: no addresses", v)
+			}
 		case "--country":
 			cfg.country = v
 		case "--exp":
@@ -683,6 +730,8 @@ type flowRun struct {
 	gap       time.Duration
 	sbsdWho   map[string]int
 	lookups   []int
+	otp       []int // --otp: status of each /api/sso/authentications/passcode (OTP request); 200/201 = sent
+	fedGtm    bool  // this flow fed the GTM-iframe second sensor (see --gtm-sensor); labels the arm under "alt"
 }
 
 // proxyLineURL accepts a proxy as a URL (http://user:pass@host:port) or in the providers' export format
@@ -701,7 +750,7 @@ func newFlowRun(cfg *flowConfig, n int, sensorProv, proxy string, out io.Writer)
 	jar, _ := cookiejar.New(nil)
 	opts := []tls_client.HttpClientOption{
 		tls_client.WithTimeoutSeconds(30),
-		tls_client.WithClientProfile(profiles.Chrome_152),
+		tls_client.WithClientProfile(profiles.Chrome_157),
 		tls_client.WithCookieJar(jar),
 		tls_client.WithRandomTLSExtensionOrder(),
 		tls_client.WithNotFollowRedirects(),
@@ -723,7 +772,9 @@ func newFlowRun(cfg *flowConfig, n int, sensorProv, proxy string, out io.Writer)
 		}
 	}
 	email := cfg.email
-	if email == "" {
+	if len(cfg.emails) > 0 {
+		email = cfg.emails[(n-1)%len(cfg.emails)] // real accounts, one per flow (round robin), for --otp
+	} else if email == "" {
 		email = fmt.Sprintf("%s%d@pisz.to", flowRandName(), 1000000+rand.Intn(8999999))
 	}
 	return &flowRun{
@@ -766,6 +817,9 @@ func (r *flowRun) session() *clearSession {
 			arm += "(asked:" + r.exp + ")" // the server did not build the arm the flow asked for
 		}
 	}
+	if r.cfg.gtmSensor == "alt" {
+		arm += map[bool]string{true: "/gtm", false: "/no-gtm"}[r.fedGtm]
+	}
 	if r.cfg.altSbsd {
 		arm += "/sbsd-" + r.sbsdProv
 	}
@@ -776,7 +830,7 @@ func (r *flowRun) session() *clearSession {
 		arm += "/tmpl-" + r.sbsdTmpl
 	}
 	s := &clearSession{har: "flow", idx: r.n, start: r.start, posts: r.abck, origins: map[string]int{arm: 1 + len(r.abck)},
-		ver: r.ver, timeline: r.timeline, gap: r.gap, sbsd: r.sbsdWho, lookups: r.lookups,
+		ver: r.ver, timeline: r.timeline, gap: r.gap, sbsd: r.sbsdWho, lookups: r.lookups, otp: r.otp,
 		clone: r.clone, fallback: r.fallback, sbsdWWW: r.sbsdWWW, flow: true}
 	if r.sensorProv == "ours" {
 		s.anchor = map[bool]string{true: "sent", false: "none"}[r.anchor]
@@ -854,12 +908,33 @@ func (r *flowRun) run() error {
 				return err
 			}
 		}
+		// The second Akamai sensor real Chrome runs in the GTM service-worker iframe (flow_gtm.go). Fed once, after
+		// the main sensors cleared _abck and right before the protected lookup, as real Chrome does. "alt" feeds
+		// only odd-numbered flows so one run is an A/B (the totals split "/gtm" vs "/no-gtm"). Non-fatal.
+		if i == 1 && (r.cfg.gtmSensor == "on" || (r.cfg.gtmSensor == "alt" && r.n%2 == 1)) {
+			r.fedGtm = true
+			if r.cfg.www {
+				r.feedGtmSensor(r.origin)
+			}
+			r.feedGtmSensor(flowAccounts)
+		}
 		next, status, err := r.usernameLookup()
 		r.lookups = append(r.lookups, status)
 		sent := flowAbckState(r.cookieOr(flowAccounts, "_abck"))
 		r.timeline = append(r.timeline, fmt.Sprintf("L%d@%s", status, sent))
 		if err == nil {
 			r.logf("username-lookup %d next=%q  (attempt %d)", status, next, i)
+			if r.cfg.otp {
+				if next != "login" {
+					r.logf("otp skipped: lookup next=%q (need a real account; use --emails)", next)
+				} else if st, oerr := r.requestOTP(); oerr != nil {
+					r.otp = append(r.otp, st)
+					r.logf("otp request failed: %v", oerr)
+				} else {
+					r.otp = append(r.otp, st)
+					r.logf("otp SENT (passcode %d) email=%s", st, r.email)
+				}
+			}
 			return nil
 		}
 		r.logf("username-lookup attempt %d/%d: %v", i, r.cfg.retries, err)
@@ -972,7 +1047,13 @@ func (r *flowRun) getScript(u string, priority bool) (string, error) {
 		"sec-fetch-mode", "no-cors", "sec-fetch-dest", "script", "referer", r.pageURL,
 		"accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage, "cookie", ""}
 	if priority {
-		kv = append(kv, "priority", "u=1, i")
+		// the sensor script: real Chrome 157 (browser12listopadflow.har) sends u=2 on www and u=1 on accounts,
+		// not the "u=1, i" of fetch/XHR
+		p := "u=2"
+		if strings.HasPrefix(u, flowAccounts) {
+			p = "u=1"
+		}
+		kv = append(kv, "priority", p)
 	}
 	req, _ := http.NewRequest(http.MethodGet, u, nil)
 	req.Header = flowHeaders(kv...)
@@ -1142,6 +1223,70 @@ func (r *flowRun) usernameLookup() (next string, status int, err error) {
 	return out.Next, resp.StatusCode, nil
 }
 
+// flowAuthRequest is the authentication_request block the passcode (OTP) call carries. Its fields are read
+// off the /authenticate page URL (r.pageURL), the OAuth params Zalando put there; response_type/view are the
+// constants Chrome sends. A struct (not a map) so json.Marshal keeps Chrome's field order.
+type flowAuthRequest struct {
+	RedirectURI     string `json:"redirect_uri"`
+	ClientID        string `json:"client_id"`
+	ResponseType    string `json:"response_type"`
+	RequestID       string `json:"request_id"`
+	Nonce           string `json:"nonce"`
+	State           string `json:"state"`
+	Premise         string `json:"premise"`
+	Scope           string `json:"scope"`
+	UILocales       string `json:"ui_locales"`
+	ZalandoClientID string `json:"zalando_client_id"`
+	TC              string `json:"tc"`
+	Appearance      string `json:"appearance"`
+	SalesChannel    string `json:"sales_channel"`
+	ClientCountry   string `json:"client_country"`
+	ClientCategory  string `json:"client_category"`
+	View            string `json:"view"`
+}
+
+// requestOTP asks Zalando to send the e-mail one-time code for r.email, by POSTing
+// /api/sso/authentications/passcode exactly as the app does (the "passcode" IS the e-mail OTP; the halt the app
+// hits returns feedback.email=true). Returns the HTTP status: 200/201 = the code was sent, 403 = Akamai halted
+// it (edge_error halt), the same gate the app fails. The authentication_request is reconstructed from the
+// /authenticate page URL; the headers match usernameLookup's (Chrome's order and csrf/flow-id/tracer set).
+func (r *flowRun) requestOTP() (int, error) {
+	q := func(k string) string { v, _ := flowGetQuery(r.pageURL, k); return v }
+	ar := flowAuthRequest{
+		RedirectURI: q("redirect_uri"), ClientID: q("client_id"), ResponseType: "code",
+		RequestID: q("request_id"), Nonce: q("nonce"), State: q("state"), Premise: q("premise"),
+		Scope: q("scope"), UILocales: q("ui_locales"), ZalandoClientID: q("zalando_client_id"),
+		TC: q("tc"), Appearance: q("appearance"), SalesChannel: q("sales_channel"),
+		ClientCountry: q("client_country"), ClientCategory: q("client_category"), View: "login",
+	}
+	if ar.RequestID == "" || ar.ClientID == "" {
+		return 0, fmt.Errorf("no authentication_request params on the authenticate page URL")
+	}
+	body, _ := json.Marshal(map[string]any{
+		"selected_language": "pl-PL", "authentication_request": ar, "email": r.email,
+	})
+	req, _ := http.NewRequest(http.MethodPost, flowAccounts+"/api/sso/authentications/passcode", bytes.NewReader(body))
+	req.Header = flowHeaders(
+		"content-length", "", "ot-tracer-spanid", fmt.Sprintf("%016x", rand.Uint64()), "sec-ch-ua-platform", `"Windows"`,
+		"x-csrf-token", r.csrf,
+		"x-flow-id", fmt.Sprintf("rendering-engine-%08x-%04x-%04x-%04x-%012x", rand.Uint32(), rand.Uint32()&0xffff,
+			rand.Uint32()&0xffff, rand.Uint32()&0xffff, rand.Uint64()&0xffffffffffff),
+		"x-xsrf-token", "", "sec-ch-ua", flowSecChUa, "sec-ch-ua-mobile", "?0", "ot-tracer-sampled", "true",
+		"ot-tracer-traceid", fmt.Sprintf("%016x", rand.Uint64()), "viewport-width", flowViewport, "dpr", "1",
+		"user-agent", flowUA, "content-type", "application/json", "accept", "*/*", "origin", flowAccounts,
+		"sec-fetch-site", "same-origin", "sec-fetch-mode", "cors", "sec-fetch-dest", "empty",
+		"referer", flowEncodeReferer(r.pageURL)+"&view=verify-email",
+		"accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage, "cookie", "", "priority", "u=1, i")
+	resp, raw, err := r.do(req)
+	if err != nil {
+		return 0, err
+	}
+	if resp.StatusCode != 200 && resp.StatusCode != 201 {
+		return resp.StatusCode, fmt.Errorf("HTTP %d: %.140s", resp.StatusCode, raw)
+	}
+	return resp.StatusCode, nil
+}
+
 // ---- akamai: SBSD x2 then sensors until _abck validates (zalando/akamai.go solveAkamai) ------------------
 
 func (r *flowRun) solveAkamai() error {
@@ -1169,7 +1314,7 @@ func (r *flowRun) solveSbsdPassive() error {
 			return err
 		}
 		took := time.Since(t0)
-		if err := r.postSbsd(r.sbsdURL, body, fmt.Sprintf("sbsd#%d %s %dms", i+1, r.sbsdProv, took.Milliseconds())); err != nil {
+		if err := r.postSbsd(r.sbsdURL+"?v="+r.sbsdV, r.sbsdURL, body, fmt.Sprintf("sbsd#%d %s %dms", i+1, r.sbsdProv, took.Milliseconds())); err != nil {
 			return err
 		}
 	}
@@ -1196,7 +1341,7 @@ func (r *flowRun) solveSbsdChallenge(ch flowChallenge) error {
 	if err != nil {
 		return err
 	}
-	return r.postSbsd(fmt.Sprintf("%s%s?t=%s", r.domain, ch.path, ch.t), payload, "sbsd challenge "+r.sbsdProv)
+	return r.postSbsd(scriptURL, fmt.Sprintf("%s%s?t=%s", r.domain, ch.path, ch.t), payload, "sbsd challenge "+r.sbsdProv)
 }
 
 // sbsdPayload asks the configured SBSD provider for one body, with the input bypass.fast takes.
@@ -1245,12 +1390,12 @@ func (r *flowRun) sbsdPayload(scriptURL, sbsdO string) (string, error) {
 	return out.Body, nil
 }
 
-func (r *flowRun) postSbsd(postURL, payload, label string) error {
+func (r *flowRun) postSbsd(scriptURL, postURL, payload, label string) error {
 	if r.cfg.sbsdLso {
 		r.ensureBmLso()
 	}
 	b, _ := json.Marshal(map[string]string{"body": payload})
-	r.saveSbsd(postURL, string(b))
+	r.saveSbsd(scriptURL, postURL, string(b))
 	req, _ := http.NewRequest(http.MethodPost, postURL, bytes.NewReader(b))
 	req.Header = r.akamaiPostHeaders("application/json")
 	resp, _, err := r.do(req)

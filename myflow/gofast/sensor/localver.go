@@ -3,7 +3,9 @@ package sensor
 import (
 	"fmt"
 	"sync"
+
 	"gofast/akamai/config"
+	"gofast/pipeline"
 )
 
 // localver.go completes a static extraction from ONE local node run of the delivery's own code, for the
@@ -152,7 +154,81 @@ func ResolveAjrLocally(script, ua, bmsz string, delivery ScriptData, hint ...*Aj
 	if len(run.sensors) == 0 {
 		return nil, fmt.Errorf("node ran the script but it built no sensors")
 	}
-	return AjrEncodingFromPayloads(run.sensors, delivery.Key, delivery.Ver, hint...)
+	return AjrEncodingFromPayloads(run.sensors, delivery.Key, delivery.Ver, append(hint, divisorLoopHint(script))...)
+}
+
+// ResolveDinLocally fills a static extraction's missing din (and dvc) by decoding them from the sensors the
+// delivery's OWN script builds under node. The script selects one of five baked Ht permutation tables by an
+// integrity-accumulator value and applies it when it builds the body, so node's POSTED sensor carries the real
+// permutation (DeliveryFromPayloads reads it exactly as the harvest path reads a bypass post). The long-standing
+// "din — NEVER (identity)" note above was reading the PRE-transpose canonical grid, not the posted sensor; the
+// posted sensor's din is the script's genuine selection.
+//
+// It is accepted only when it is safe to, because a wrong din permutes the grid so akamai cannot invert it —
+// the session is then burned silently (the invariant corpus_test protects):
+//
+//   - non-identity: under a mock that does not reproduce the deciding checks the script falls back to the base
+//     order [0,1,…,22]; that is the refusal signal, never a real delivery's din (measured: the already-resolved
+//     sandbox captures all come out identity under node, the live hard deliveries come out permuted);
+//   - a legal selection: node's din must equal one of the delivery's own baked Ht candidate tables, read
+//     statically (pipeline.ProgramTables). This proves it is a table the script could select, not garbage.
+//
+// node runs the script once and ver/key/ajr/din all read off the same run (localRunOnce), so a delivery missing
+// several costs one spawn. GOFAST_AKRUN=0 disables it.
+func ResolveDinLocally(script string, st ExtractedScriptData, ua, bmsz string) (ExtractedScriptData, bool, error) {
+	if (st.Confidence.Din && st.Confidence.Dvc) || !localNodeEnabled() {
+		return st, false, nil
+	}
+	run, err := localRunOnce(script, ua, bmsz)
+	if err != nil {
+		return st, false, err
+	}
+	if len(run.sensors) == 0 {
+		return st, false, fmt.Errorf("node ran the script but it built no sensors to read din from")
+	}
+	sd, _, derr := DeliveryFromPayloads(run.sensors)
+	if derr != nil {
+		return st, false, fmt.Errorf("node din: %w", derr)
+	}
+	if len(sd.Din) != dinFieldCount {
+		return st, false, fmt.Errorf("node din: got %d entries, want %d", len(sd.Din), dinFieldCount)
+	}
+	if isIdentityPerm(sd.Din) {
+		return st, false, fmt.Errorf("node din is the base order (identity) — the mock did not reproduce the script's selection")
+	}
+	if !dinIsBakedCandidate(script, sd.Din) {
+		return st, false, fmt.Errorf("node din is not one of the delivery's baked Ht candidate tables")
+	}
+	return st.Merge(ScriptData{Din: sd.Din, Dvc: sd.Dvc}), true, nil
+}
+
+// dinIsBakedCandidate reports whether din is one of the five Ht permutation tables the delivery's script bakes,
+// read statically (the same tables pipeline.(*CheckSolve).Din() selects among). This is the legality proof for a
+// din recovered from node: the script can only ever emit one of these, so a match means node reported a real
+// selection rather than a corrupted body. When the checks do not parse, there is nothing to verify against and
+// the din is refused.
+func dinIsBakedCandidate(script string, din []int) bool {
+	s, err := pipeline.SolveChecks(script)
+	if err != nil || s == nil {
+		return false
+	}
+	for _, pt := range s.ProgramTables() {
+		for _, c := range pt.Cands {
+			if len(c) == len(din) {
+				same := true
+				for i := range c {
+					if c[i] != din[i] {
+						same = false
+						break
+					}
+				}
+				if same {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // ForgetLocalVerMemory drops the per-script run memo, for tests.

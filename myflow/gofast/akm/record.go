@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -355,6 +356,9 @@ func (s *Service) client(endpoint string, h http.HandlerFunc) http.HandlerFunc {
 			fillSbsd(a, req, body)
 		} else {
 			inf = fillSensor(a, req, body)
+			if a.HTTPStatus == http.StatusOK {
+				s.saveSensorCapture(a, req, body)
+			}
 		}
 		if a.HTTPStatus != http.StatusOK {
 			a.Outcome = "error"
@@ -410,6 +414,14 @@ func str(m map[string]json.RawMessage, k string) string {
 		_ = json.Unmarshal(v, &s)
 	}
 	return s
+}
+
+func num(m map[string]json.RawMessage, k string) int64 {
+	var n int64
+	if v, ok := m[k]; ok {
+		_ = json.Unmarshal(v, &n)
+	}
+	return n
 }
 
 func trim(s string, n int) string {
@@ -541,6 +553,106 @@ func (s *Service) saveFailure(a *Attempt, req map[string]json.RawMessage) string
 		return ""
 	}
 	return "failures/" + name
+}
+
+// sensorCaptureHost is the page whose FIRST sensor post is retained for after-the-fact diagnosis.
+// "bad body on post sensor" — the caller's app rejecting a posted sensor (Akamai answered the POST 201 with a
+// body other than {"success": true}, i.e. it did not accept the sensor) — concentrates on the first
+// accounts.zalando.com post right after an SBSD /myaccount/ challenge. The caller errors before it saves that
+// sensor, and akm never hears the verdict (it is the app's, not a gofast status), so gofast's serve dump
+// (keyed by post index, overwritten every call) has long since lost it. We retain the risky post proactively
+// and correlate it to the run once that run fails.
+const sensorCaptureHost = "accounts.zalando.com"
+
+// maxSensorCaptures bounds the retained set. The service is busy, so this is a ring by attempt id.
+const maxSensorCaptures = 500
+
+func (s *Service) sensorDir() string { return filepath.Join(s.opt.DataDir, "sensors") }
+
+// saveSensorCapture retains the sensor gofast just emitted for a session's first post on sensorCaptureHost,
+// keyed by attempt id, so a later bad-body run's post can be decoded and scored with `gofast validate`. The
+// delivery script is deduped beside it exactly as saveFailure does. Best-effort and a no-op for any other
+// post: a capture that cannot be written never affects the response.
+func (s *Service) saveSensorCapture(a *Attempt, req map[string]json.RawMessage, resp []byte) {
+	if a.Host != sensorCaptureHost || str(req, "context") != "" {
+		return
+	}
+	var out struct {
+		SensorData string `json:"sensorData"`
+		Context    string `json:"context"`
+	}
+	if json.Unmarshal(resp, &out); out.SensorData == "" {
+		return
+	}
+	dir := s.sensorDir()
+	if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o755); err != nil {
+		return
+	}
+	scriptRef := ""
+	if script := str(req, "script"); script != "" {
+		sum := sha256.Sum256([]byte(script))
+		name := hex.EncodeToString(sum[:12]) + ".js"
+		p := filepath.Join(dir, "scripts", name)
+		if _, err := os.Stat(p); os.IsNotExist(err) {
+			_ = os.WriteFile(p, []byte(script), 0o644)
+		}
+		scriptRef = "scripts/" + name
+	}
+	rec, _ := json.MarshalIndent(map[string]any{
+		"attemptId": a.ID, "at": a.At, "sessionKey": a.SessionKey, "host": a.Host, "pageUrl": a.PageURL,
+		"scriptUrl": str(req, "scriptUrl"), "build": a.Build, "seq": a.Seq, "abck": str(req, "abck"),
+		"bmsz": str(req, "bmsz"), "anchorMs": num(req, "anchorMs"), "via": a.Via, "script": scriptRef,
+		"sensorData": out.SensorData, "context": out.Context,
+	}, "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", a.ID)), rec, 0o644); err != nil {
+		return
+	}
+	s.pruneSensorCaptures(dir)
+}
+
+// pruneSensorCaptures keeps the most recent maxSensorCaptures by attempt id and drops any deduped script no
+// surviving capture still names, so the ring cannot grow without bound on the hosted service.
+func (s *Service) pruneSensorCaptures(dir string) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	var ids []int64
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		if id, err := strconv.ParseInt(strings.TrimSuffix(e.Name(), ".json"), 10, 64); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) <= maxSensorCaptures {
+		return
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	survivors := ids[len(ids)-maxSensorCaptures:]
+	for _, id := range ids[:len(ids)-maxSensorCaptures] {
+		_ = os.Remove(filepath.Join(dir, fmt.Sprintf("%d.json", id)))
+	}
+	keep := map[string]bool{}
+	for _, id := range survivors {
+		b, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("%d.json", id)))
+		if err != nil {
+			continue
+		}
+		var c struct {
+			Script string `json:"script"`
+		}
+		if json.Unmarshal(b, &c); c.Script != "" {
+			keep[filepath.Base(c.Script)] = true
+		}
+	}
+	scripts, _ := os.ReadDir(filepath.Join(dir, "scripts"))
+	for _, e := range scripts {
+		if !e.IsDir() && !keep[e.Name()] {
+			_ = os.Remove(filepath.Join(dir, "scripts", e.Name()))
+		}
+	}
 }
 
 // handleReport takes the app's verdict on a call or on a whole run.

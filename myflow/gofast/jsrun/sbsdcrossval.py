@@ -27,6 +27,24 @@ def load(p):
             for f in g.get('ctx', []): c['C:' + f] += 1
     return d, F, VMS
 
+GROUP_TIE = 0.01  # a tie-breaker only: below any real similarity gap between two different signals
+
+
+def mates(d):
+    """name -> the other names of its pair group (a Promise.all(...).then(v => assign {A: v[0], B: v[1]}) site)"""
+    out = {}
+    for g in d['pairs']:
+        ns = [i['name'] for i in g['items']]
+        for n in ns:
+            out[n] = set(ns) - {n}
+    return out
+
+
+def slots(d):
+    """name -> (group length, index in the group): items are listed in v[i] order"""
+    return {i['name']: (len(g['items']), k) for g in d['pairs'] for k, i in enumerate(g['items'])}
+
+
 def match(A, B):
     da, Fa, Va = A; db, Fb, Vb = B
     ta = set(k for c in Fa.values() for k in c); tb = set(k for c in Fb.values() for k in c)
@@ -46,6 +64,32 @@ def match(A, B):
     na = sorted(Fa); nb = sorted(Fb)
     S = np.array([[sim(Fa[x], Fb[y]) for y in nb] for x in na])
     r, c = linear_sum_assignment(-S)
+    # Group consistency, as a tie-breaker. Two signals of the same pair-group shape can have identical features (the
+    # per-build VM bytecode token is dropped as noise): 11-12 family Hd302 ('google chrome') and Hd412 (a per-session
+    # hash) both scored 1.0 against both donor slots, and the assignment crossed them. Their pair-mates are distinct
+    # (Hd302's mate is the memory triple, Hd412's the permission list) and map right, so prefer the donor slot whose
+    # pair-mates are where x's pair-mates went in the first pass. Two signals of ONE group with identical features
+    # (7814: sN775 the GPU descriptor 's1:-90|s2:discrete|…' and sN231 '48', items 0 and 1 of a 14-item group) are
+    # told apart by their index, half as strong: the donor group lists them in the same v[i] order (3d6f ak285, ak697).
+    ma, mb = mates(da), mates(db)
+    if ma and mb:
+        first = {na[i]: nb[j] for i, j in zip(r, c)}
+        ib = {y: j for j, y in enumerate(nb)}
+        sa, sb = slots(da), slots(db)
+        T = np.zeros_like(S)
+        for i, x in enumerate(na):
+            hit = set()
+            for xm in ma.get(x, ()):
+                y = first.get(xm)
+                for ym in mb.get(y, ()):
+                    if ym in ib:
+                        T[i, ib[ym]] += 1.0 / len(ma[x])
+                        hit.add(ym)
+            for ym in hit:
+                if sa.get(x) == sb.get(ym):
+                    T[i, ib[ym]] += 0.5
+        if T.any():
+            r, c = linear_sum_assignment(-(S + GROUP_TIE * T))
     out = {}
     for i, j in zip(r, c):
         a, b = na[i], nb[j]

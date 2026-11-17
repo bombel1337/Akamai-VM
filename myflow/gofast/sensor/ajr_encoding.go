@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -22,6 +24,8 @@ import (
 //	digitops    no row, one number: digit ops on delt % Mod, see DigitOpsAjr  2026-10-13 (accounts, LvaRmD7U…)
 //	charsum-bare no row, one number: charsum without R, see CharsumBareAjr  2026-10-19 (accounts, Vk87+6as…)
 //	sqrt        no row: "<floor(sqrt(delt*R))>|<R>", see SqrtAjr     2026-10-26 (accounts, 7aTeKmpj…)
+//	delt-divisors no row: the divisor pairs of delt itself, capped at N, see DeltDivisorsAjr  2026-11-10 (accounts, XmQ9Y2Q7…)
+//	sha256-delt no row, raw hex: hex(sha256(str(delt))), no btoa, no R, see Sha256DeltAjr  2026-11-17 (www, BIk21lWD…)
 //
 // None is a global default for a newly fetched script.
 //
@@ -115,13 +119,19 @@ func (a AjrEncoding) Valid() error {
 		}
 		return fmt.Errorf("unsupported ajr divisors encoding (reduce %q, limit %d)", a.Reduce, a.Limit)
 	}
+	if a.Kind == "delt-divisors" {
+		if a.Limit >= 2 && a.Limit <= 16 && a.Reduce == "" && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Mod == 0 && a.Offset == 0 {
+			return nil
+		}
+		return fmt.Errorf("unsupported ajr delt-divisors encoding (limit %d)", a.Limit)
+	}
 	if a.Kind == "digitops" {
 		if a.Mod > 0 && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Reduce == "" && a.Limit == 0 {
 			return nil
 		}
 		return fmt.Errorf("unsupported ajr digitops encoding (mod %d, offset %d)", a.Mod, a.Offset)
 	}
-	if (a.Kind == "sha256-sum" || a.Kind == "product" || a.Kind == "sum" || a.Kind == "charsum" || a.Kind == "charsum-bare" || a.Kind == "sqrt") && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Mod == 0 && a.Offset == 0 {
+	if (a.Kind == "sha256-sum" || a.Kind == "product" || a.Kind == "sum" || a.Kind == "charsum" || a.Kind == "charsum-bare" || a.Kind == "sqrt" || a.Kind == "ratemul" || a.Kind == "sha256-delt") && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Mod == 0 && a.Offset == 0 {
 		return nil
 	}
 	if a.Kind == "rotate-tail" && a.Start >= 0 && a.Start < ajrCols && a.Rotate >= 0 && a.Start+a.Rotate <= ajrCols {
@@ -283,6 +293,9 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 	twoPart := map[string]map[string]bool{} // kind (charsum, sqrt) -> its distinct two-number samples
 	digitops := map[string]int{}            // single-number sample -> its grid's delt
 	bare, notBare := 0, 0        // single-number samples that do / do not equal charsum-bare of their own grid
+	deltDiv := map[string]bool{} // distinct comma-list samples that are delt's own divisor pairs
+	var deltDivLimits map[int]bool // the caps every one of them allows (intersection)
+	shaDelt := map[string]bool{}   // distinct 64-hex samples that are hex(sha256(str(delt))) of their own grid
 	for _, wire := range payloads {
 		d := DecodeV3(wire)
 		if !d.OK || d.Section0 != version {
@@ -308,6 +321,31 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 			twoPart[kind][sample] = true
 			continue
 		}
+		if isCommaInts(sample) {
+			// No "|" at all, only a comma list: the divisor pairs of delt itself (delt-divisors). Checked
+			// exactly against this grid's delt; the caps that reproduce it are intersected over all samples.
+			deltRaw, ok := GetGridField(grid, "delt")
+			delt, err := strconv.Atoi(deltRaw)
+			if !ok || err != nil {
+				return nil, fmt.Errorf("comma-list ajr %q: grid has no readable delt to check it against", sample)
+			}
+			limits := deltDivisorLimits(sample, delt)
+			if len(limits) == 0 {
+				return nil, fmt.Errorf("comma-list ajr %q is not the divisor pairs of delt %d (that would be %s)",
+					sample, delt, DeltDivisorsAjr(16, delt))
+			}
+			if deltDivLimits == nil {
+				deltDivLimits = limits
+			} else {
+				for l := range deltDivLimits {
+					if !limits[l] {
+						delete(deltDivLimits, l)
+					}
+				}
+			}
+			deltDiv[sample] = true
+			continue
+		}
 		if _, err := strconv.Atoi(sample); err == nil {
 			deltRaw, ok := GetGridField(grid, "delt")
 			delt, err := strconv.Atoi(deltRaw)
@@ -326,7 +364,36 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 			digitops[sample+"@"+deltRaw] = delt
 			continue
 		}
+		if isHex64(sample) {
+			// A bare 64-char hex token: hex(sha256(str(delt))), no "|", no comma, no btoa (sha256-delt).
+			// Checked exactly against this grid's own delt so a hex row head could never be mistaken for it.
+			deltRaw, ok := GetGridField(grid, "delt")
+			delt, err := strconv.Atoi(deltRaw)
+			if !ok || err != nil {
+				return nil, fmt.Errorf("hex ajr %q: grid has no readable delt to check it against", sample)
+			}
+			if sample != Sha256DeltAjr(delt) {
+				return nil, fmt.Errorf("hex ajr %q is not sha256(delt %d)", sample, delt)
+			}
+			shaDelt[sample] = true
+			continue
+		}
 		samples = append(samples, sample)
+	}
+	if len(shaDelt) > 0 {
+		if len(samples) > 0 || len(twoPart) > 0 || len(digitops) > 0 || len(deltDiv) > 0 {
+			return nil, fmt.Errorf("ajr encoding unresolved: sha256-delt samples beside other forms")
+		}
+		if len(shaDelt) < 2 {
+			return nil, fmt.Errorf("ajr encoding unresolved: %d sha256-delt sample(s), need 2", len(shaDelt))
+		}
+		return &AjrEncoding{Kind: "sha256-delt"}, nil
+	}
+	if len(deltDiv) > 0 {
+		if len(samples) > 0 || len(twoPart) > 0 || len(digitops) > 0 {
+			return nil, fmt.Errorf("ajr encoding unresolved: delt-divisors samples beside other forms")
+		}
+		return deltDivisorsFromSamples(deltDiv, deltDivLimits, hint...)
 	}
 	if len(digitops) > 0 {
 		if len(samples) > 0 || len(twoPart) > 0 {
@@ -349,7 +416,12 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 		// Every sample was checked exactly against its own grid's delt (and UA), so the hint (a row-based
 		// static reading) cannot outvote the script's own output. One kind for all of them, two samples at least.
 		if len(twoPart) > 1 {
-			return nil, fmt.Errorf("ajr encoding unresolved: two-number samples of different kinds (%d charsum, %d sqrt)", len(twoPart["charsum"]), len(twoPart["sqrt"]))
+			counts := make([]string, 0, len(twoPart))
+			for kind, seen := range twoPart {
+				counts = append(counts, fmt.Sprintf("%d %s", len(seen), kind))
+			}
+			sort.Strings(counts)
+			return nil, fmt.Errorf("ajr encoding unresolved: two-part samples of different kinds (%s)", strings.Join(counts, ", "))
 		}
 		for kind, seen := range twoPart {
 			if len(samples) > 0 || len(seen) < 2 {
@@ -363,7 +435,7 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 
 // Rowless reports whether the encoding commits to the post's delt (and UA) instead of a mouse row.
 func (a *AjrEncoding) Rowless() bool {
-	return a != nil && (a.Kind == "charsum" || a.Kind == "digitops" || a.Kind == "charsum-bare" || a.Kind == "sqrt")
+	return a != nil && (a.Kind == "charsum" || a.Kind == "digitops" || a.Kind == "charsum-bare" || a.Kind == "sqrt" || a.Kind == "ratemul" || a.Kind == "delt-divisors" || a.Kind == "sha256-delt")
 }
 
 // RowlessAjr is the ajr value of an encoding that commits to the post's delt (and UA) instead of a mouse row;
@@ -381,8 +453,173 @@ func RowlessAjr(enc *AjrEncoding, rng interface{ Intn(int) int }, delt int, ua s
 		return CharsumBareAjr(delt, ua), true
 	case "sqrt":
 		return SqrtAjr(10000+rng.Intn(100000), delt), true
+	case "ratemul":
+		return RateMulAjr(10000+rng.Intn(100000), delt), true
+	case "delt-divisors":
+		return DeltDivisorsAjr(enc.Limit, delt), true
+	case "sha256-delt":
+		return Sha256DeltAjr(delt), true
 	}
 	return "", false
+}
+
+// Sha256DeltAjr is the whole ajr value of the 2026-11-17 www delivery (BIk21lWD…): the lowercase-hex SHA-256
+// of the decimal delt string, with no mev row, no btoa and no R — delt is now - bmak.startTs, as every rowless
+// kind uses. Confirmed 4/4 against akamai's own wred posts (captures/sandbox/unsettled_BIk21lWD…): delt 25 ->
+// b7a5…3569, 3244 -> 3157…8b2d, 67523 -> 54d9…8480, 67910 -> f561…4bd2. It does not read the UA.
+func Sha256DeltAjr(delt int) string {
+	h := sha256.Sum256([]byte(strconv.Itoa(delt)))
+	return hex.EncodeToString(h[:])
+}
+
+// isHex64 reports whether s is a 64-character lowercase-hex token (a raw SHA-256 digest), the shape of the
+// sha256-delt ajr. Such a token never parses as an int (it has a–f) and carries no "|" or comma, so it reaches
+// the generic bucket in AjrEncodingFromPayloads; this tells it apart from a hex-looking row head before it is
+// checked against the grid's own delt.
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// DeltDivisorsAjr is the whole ajr value of the 2026-11-10 accounts delivery (XmQ9Y2Q7…), which carries no mev
+// row: the script's divisor-pair helper (the one the 2026-09-29 divisors head runs on a row's max) applied to
+// delt = now - bmak.startTs itself, the Array stringified with commas —
+//
+//	var Mr = function (n) {
+//	  var i = 1; var out = []; var s = Math["sqrt"](n);
+//	  while (i <= s && out["length"] < LIMIT) {           // LIMIT 6 in that delivery: DivisorLoopLimit reads it
+//	    if (n % i === 0) { if (n / i === i) out["push"](i); else out["push"](i, n / i); }
+//	    i = i + 1;
+//	  }
+//	  return out;
+//	};
+//
+// Read off akamai's own posts in the wred sandbox (captures/sandbox/sandbox_XmQ9Y2Q7….json): every one equals
+// this against its own mst.delt — 26 -> "1,26,2,13", 3209 -> "1,3209", 67919 -> "1,67919,23,2953", 68284 ->
+// "1,68284,2,34142,4,17071". Pinned in ajrdeltdivisors_test.go.
+func DeltDivisorsAjr(limit, delt int) string {
+	return strings.Join(divisorPairs(delt, limit), ",")
+}
+
+// divisorPairs is the script's divisor-pair loop: for i = 1 .. sqrt(n), while fewer than limit entries, each
+// divisor i adds (i, n/i), or i once when n/i == i. Empty for n <= 0, as the loop never runs.
+func divisorPairs(n, limit int) []string {
+	var out []string
+	if n <= 0 {
+		return out
+	}
+	for i := 1; float64(i) <= math.Sqrt(float64(n)) && len(out) < limit; i++ {
+		if n%i != 0 {
+			continue
+		}
+		if n/i == i {
+			out = append(out, strconv.Itoa(i))
+		} else {
+			out = append(out, strconv.Itoa(i), strconv.Itoa(n/i))
+		}
+	}
+	return out
+}
+
+// isCommaInts reports a sample made only of comma-separated integers with at least one comma (no "|" part).
+func isCommaInts(s string) bool {
+	if !strings.Contains(s, ",") || strings.Contains(s, "|") {
+		return false
+	}
+	for _, p := range strings.Split(s, ",") {
+		if _, err := strconv.Atoi(p); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// deltDivisorLimits is every cap in 2..16 under which the divisor pairs of delt are exactly this sample.
+func deltDivisorLimits(sample string, delt int) map[int]bool {
+	out := map[int]bool{}
+	for l := 2; l <= 16; l++ {
+		if DeltDivisorsAjr(l, delt) == sample {
+			out[l] = true
+		}
+	}
+	return out
+}
+
+// deltDivisorsFromSamples settles the cap of a delt-divisors delivery. Two distinct samples at least, as for the
+// other rowless kinds. A sample shorter than delt's full pair list proves the cap outright; otherwise several caps
+// reproduce every sample, and the one the script's own loop names (DivisorLoopLimit, passed as a hint) decides —
+// never a guess, because a wrong cap changes the value only on delts with many divisors, i.e. silently.
+func deltDivisorsFromSamples(seen map[string]bool, limits map[int]bool, hint ...*AjrEncoding) (*AjrEncoding, error) {
+	if len(seen) < 2 {
+		return nil, fmt.Errorf("ajr encoding unresolved: %d delt-divisors sample(s), need 2", len(seen))
+	}
+	if len(limits) == 0 {
+		return nil, fmt.Errorf("ajr encoding unresolved: the delt-divisors samples agree on no single cap")
+	}
+	if len(limits) == 1 {
+		for l := range limits {
+			return &AjrEncoding{Kind: "delt-divisors", Limit: l}, nil
+		}
+	}
+	for _, h := range hint {
+		if h != nil && (h.Kind == "delt-divisors" || h.Kind == "divisors") && limits[h.Limit] {
+			return &AjrEncoding{Kind: "delt-divisors", Limit: h.Limit}, nil
+		}
+	}
+	allowed := make([]int, 0, len(limits))
+	for l := range limits {
+		allowed = append(allowed, l)
+	}
+	sort.Ints(allowed)
+	return nil, fmt.Errorf("ajr encoding unresolved: delt-divisors cap is one of %v and the script's loop did not name it", allowed)
+}
+
+// divisorLoopRe is the divisor-pair loop as the delivered (minified or formatted) script writes it:
+//
+//	while(I<=S&&OUT["length"]<LIMIT){if(N%I===0){if(N/I===I){OUT["push"](I);}else{OUT["push"](I,N/I);}}
+var divisorLoopRe = regexp.MustCompile(`while\s*\(\s*([\w$]+)\s*<=\s*([\w$]+)\s*&&\s*([\w$]+)\["length"\]\s*<\s*(\d+)\s*\)\s*\{\s*` +
+	`if\s*\(\s*([\w$]+)\s*%\s*([\w$]+)\s*===\s*0\s*\)\s*\{\s*if\s*\(\s*([\w$]+)\s*/\s*([\w$]+)\s*===\s*([\w$]+)\s*\)\s*\{\s*` +
+	`([\w$]+)\["push"\]\(\s*([\w$]+)\s*\);?\s*\}\s*else\s*\{\s*([\w$]+)\["push"\]\(\s*([\w$]+)\s*,\s*([\w$]+)\s*/\s*([\w$]+)\s*\)`)
+
+// DivisorLoopLimit reads LIMIT off the script's divisor-pair loop (see DeltDivisorsAjr). ok is false when the
+// script has no such loop, or has several that disagree on the cap.
+func DivisorLoopLimit(script string) (int, bool) {
+	limit := 0
+	for _, m := range divisorLoopRe.FindAllStringSubmatch(script, -1) {
+		i, s, out := m[1], m[2], m[3]
+		n := m[5]
+		consistent := m[6] == i && m[7] == n && m[8] == i && m[9] == i && m[10] == out && m[11] == i &&
+			m[12] == out && m[13] == i && m[14] == n && m[15] == i && s != i
+		if !consistent {
+			continue
+		}
+		l, err := strconv.Atoi(m[4])
+		if err != nil || l < 2 || l > 16 {
+			continue
+		}
+		if limit != 0 && l != limit {
+			return 0, false
+		}
+		limit = l
+	}
+	return limit, limit != 0
+}
+
+// divisorLoopHint is the cap the script's own divisor loop names, as an AjrEncodingFromPayloads hint; nil when the
+// script has none.
+func divisorLoopHint(script string) *AjrEncoding {
+	if l, ok := DivisorLoopLimit(script); ok {
+		return &AjrEncoding{Kind: "delt-divisors", Limit: l}
+	}
+	return nil
 }
 
 // SqrtAjr is the whole ajr value of the 2026-10-26 accounts delivery (7aTeKmpj…), which carries no mev row and no
@@ -408,6 +645,31 @@ func sqrtHead(r, delt int) int {
 		return 0
 	}
 	return int(math.Sqrt(float64(delt) * float64(r)))
+}
+
+// rateMulDiv is the divisor of the ratemul head (see RateMulAjr). Baked in like sqrt's operation: it is a
+// constant of this delivery variant, read off its posts, not a per-session value.
+const rateMulDiv = 60
+
+// RateMulAjr is the whole ajr value of the 2026-11-02 accounts delivery (hZGdO0731…), a two-part head like
+// sqrt but with the head base64-wrapped and a different operation:
+//
+//	[btoa(r * parseInt(o[k] / 60, 10)), r].join('|')      // o[k] = delt = now - bmak.startTs
+//
+// so the head is btoa of R times the truncated quotient delt/60 — NOT a plain number, which is why the
+// earlier two-part reader (sqrt, charsum) refused it ("MA==|R" is btoa("0") when delt < 60). Read off akamai's
+// own six posts in the wred sandbox (captures/sandbox/unsettled_hZGdO0731…json): every one matches against its
+// own mst.delt, e.g. delt 3208, R 44646 -> btoa(44646*53) = "MjM2NjIzOA==|44646", and delt 26 -> "MA==|51077".
+// It does not read the UA. Pinned against those posts in ajrratemul_test.go.
+func RateMulAjr(r, delt int) string {
+	return base64.StdEncoding.EncodeToString([]byte(strconv.Itoa(rateMulHead(r, delt)))) + "|" + strconv.Itoa(r)
+}
+
+func rateMulHead(r, delt int) int {
+	if delt <= 0 {
+		return 0
+	}
+	return r * (delt / rateMulDiv)
 }
 
 // CharsumBareAjr is the whole ajr value of the 2026-10-19 accounts delivery (Vk87+6as…): CharsumAjr's head
@@ -520,36 +782,60 @@ func charCodeSum(s string) int {
 	return n
 }
 
-// twoPartKind holds a "<head>|<R>" sample to the two-number rules (charsum, sqrt) against the delt and UA of the
-// grid it came from, and names the one it follows. Anything else two-numbered is refused rather than guessed.
+// twoPartKind holds a "<head>|<R>" sample to the two-number rules against the delt (and, for charsum, the UA)
+// of the grid it came from, and names the one it follows. The head is a plain number (sqrt, charsum) or a
+// base64-wrapped one (ratemul: akamai serves it alongside sqrt on the same endpoint). Anything else two-part is
+// refused rather than guessed.
 func twoPartKind(sample, grid string) (string, error) {
 	parts := strings.Split(sample, "|")
-	head, err1 := strconv.Atoi(parts[0])
-	r, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil {
+	if len(parts) != 2 {
+		return "", fmt.Errorf("two-part ajr %q is not head|R", sample)
+	}
+	r, errR := strconv.Atoi(parts[1])
+	if errR != nil {
 		return "", fmt.Errorf("two-part ajr %q is not two numbers", sample)
 	}
 	if r < 10000 || r >= 110000 {
 		return "", fmt.Errorf("two-part ajr %q: R is outside floor(random*100000+10000)", sample)
 	}
 	deltRaw, ok1 := GetGridField(grid, "delt")
-	uaRaw, ok2 := GetGridField(grid, "ua")
-	delt, err := strconv.Atoi(deltRaw)
+	delt, errD := strconv.Atoi(deltRaw)
+	if !ok1 || errD != nil {
+		return "", fmt.Errorf("two-part ajr %q: grid has no readable delt to check it against", sample)
+	}
+	uaRaw, okUA := GetGridField(grid, "ua")
 	var ua string
-	if !ok1 || !ok2 || err != nil || json.Unmarshal([]byte(uaRaw), &ua) != nil {
-		return "", fmt.Errorf("two-part ajr %q: grid has no readable delt/ua to check it against", sample)
+	uaReadable := okUA && json.Unmarshal([]byte(uaRaw), &ua) == nil
+
+	// Plain-number head: sqrt (no UA) or charsum (needs UA).
+	if head, err := strconv.Atoi(parts[0]); err == nil {
+		if !uaReadable {
+			return "", fmt.Errorf("two-part ajr %q: grid has no readable ua to check it against", sample)
+		}
+		charsum, sqrt := head == charsumHead(r, delt, ua), head == sqrtHead(r, delt)
+		switch {
+		case charsum && !sqrt:
+			return "charsum", nil
+		case sqrt && !charsum:
+			return "sqrt", nil
+		case sqrt && charsum:
+			return "", fmt.Errorf("two-part ajr %q fits both charsum and sqrt for delt %d", sample, delt)
+		}
+		return "", fmt.Errorf("two-part ajr %q matches no known rule (charsum would be %d, sqrt %d for delt %d)",
+			sample, charsumHead(r, delt, ua), sqrtHead(r, delt), delt)
 	}
-	charsum, sqrt := head == charsumHead(r, delt, ua), head == sqrtHead(r, delt)
-	switch {
-	case charsum && !sqrt:
-		return "charsum", nil
-	case sqrt && !charsum:
-		return "sqrt", nil
-	case sqrt && charsum:
-		return "", fmt.Errorf("two-part ajr %q fits both charsum and sqrt for delt %d", sample, delt)
+
+	// Base64-wrapped head: ratemul (btoa(R * floor(delt/60))), does not read the UA.
+	if dec, err := base64.StdEncoding.DecodeString(parts[0]); err == nil {
+		if head, err := strconv.Atoi(string(dec)); err == nil {
+			if head == rateMulHead(r, delt) {
+				return "ratemul", nil
+			}
+			return "", fmt.Errorf("two-part ajr %q: base64 head %d matches no known rule (ratemul would be %d for delt %d, R %d)",
+				sample, head, rateMulHead(r, delt), delt, r)
+		}
 	}
-	return "", fmt.Errorf("two-part ajr %q matches no known rule (charsum would be %d, sqrt %d for delt %d)",
-		sample, charsumHead(r, delt, ua), sqrtHead(r, delt), delt)
+	return "", fmt.Errorf("two-part ajr %q is not two numbers", sample)
 }
 
 // ResolveAjrEncoding runs the exact supplied script locally once per session.
@@ -563,7 +849,7 @@ func ResolveAjrEncoding(script, bmsz, ua, abck string, delivery ScriptData) (*Aj
 	if err != nil {
 		return nil, err
 	}
-	return AjrEncodingFromPayloads(run.Sensors, delivery.Key, delivery.Ver)
+	return AjrEncodingFromPayloads(run.Sensors, delivery.Key, delivery.Ver, divisorLoopHint(script))
 }
 
 // divisorsHead is the 2026-09-29 head, read off the delivery and confirmed against a real Chrome 154
@@ -598,18 +884,7 @@ func (a AjrEncoding) divisorsHead(tail []int) string {
 	if m <= 0 {
 		return "0"
 	}
-	var out []string
-	for i := 1; float64(i) <= math.Sqrt(float64(m)) && len(out) < a.Limit; i++ {
-		if m%i != 0 {
-			continue
-		}
-		if m/i == i {
-			out = append(out, strconv.Itoa(i))
-		} else {
-			out = append(out, strconv.Itoa(i), strconv.Itoa(m/i))
-		}
-	}
-	return strings.Join(out, ",")
+	return strings.Join(divisorPairs(m, a.Limit), ",")
 }
 
 // HeadFor renders the ajr head an encoding produces for a row, for callers outside the package (tests,
@@ -629,6 +904,14 @@ func (a AjrEncoding) Describe() string {
 		return fmt.Sprintf("digit ops on delt %% %d, minus %d", a.Mod, a.Offset)
 	case "charsum-bare":
 		return "charsum of btoa(delt) and btoa(ua), no R"
+	case "sqrt":
+		return "floor(sqrt(delt*R)), two-part"
+	case "ratemul":
+		return fmt.Sprintf("btoa(R * floor(delt/%d)), two-part", rateMulDiv)
+	case "delt-divisors":
+		return fmt.Sprintf("divisor pairs of delt, limit %d", a.Limit)
+	case "sha256-delt":
+		return "hex(sha256(delt)), rowless"
 	}
 	return a.Kind
 }

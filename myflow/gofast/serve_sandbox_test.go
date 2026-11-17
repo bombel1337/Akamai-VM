@@ -219,6 +219,76 @@ func TestSandboxRetriesForItsVersion(t *testing.T) {
 	}
 }
 
+// bogusDelivery is a first-post /sensor request whose `script` can never resolve statically (it is not an
+// akamai delivery at all), so it exercises the fallback gate deterministically — independent of whether any
+// capture fixture still refuses. A valid Chrome UA and bmsz are required before the resolve stage is reached.
+func bogusDelivery() map[string]any {
+	return map[string]any{
+		"script":    "/* not an akamai delivery */ var x = 1; function f(){ return x; }",
+		"scriptUrl": "https://accounts.zalando.com/akam/13/abc123",
+		"pageUrl":   "https://accounts.zalando.com/authenticate",
+		"bmsz":      "3224898~YAAQxyz~1~ABCDEF", "userAgent": win153UA,
+	}
+}
+
+// TestSensorAutosandboxGate covers the B1 self-heal gate on plain /sensor (modeStatic):
+//   - default (flag off): an unresolvable shape is refused WITHOUT touching the sandbox, and the refusal
+//     bumps the new-shape canary counter;
+//   - GOFAST_SENSOR_AUTOSANDBOX=1: the same request now ATTEMPTS the sandbox (mocked) before refusing.
+func TestSensorAutosandboxGate(t *testing.T) {
+	t.Run("off: refuses without the sandbox and counts the new shape", func(t *testing.T) {
+		isolateServe(t)
+		calls := stubSandbox(t, func(string, string) (sensor.WredDelivery, error) {
+			t.Error("/sensor reached the sandbox with the flag off")
+			return sensor.WredDelivery{}, nil
+		})
+		before := newShapeCount.Load()
+		w := postSensor(t, handleSensor, bogusDelivery())
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("POST /sensor = %d, want 422: %s", w.Code, w.Body.String())
+		}
+		if *calls != 0 {
+			t.Errorf("sandbox calls = %d, want 0", *calls)
+		}
+		if got := newShapeCount.Load() - before; got != 1 {
+			t.Errorf("newShapeCount rose by %d, want 1", got)
+		}
+	})
+
+	t.Run("on: attempts the sandbox before refusing", func(t *testing.T) {
+		isolateServe(t)
+		t.Setenv("GOFAST_SENSOR_AUTOSANDBOX", "1")
+		t.Setenv("GOFAST_SANDBOX_TRIES", "1") // one mocked solve, deterministic
+		calls := stubSandbox(t, func(string, string) (sensor.WredDelivery, error) {
+			return sensor.WredDelivery{}, fmt.Errorf("stub: no browser in the test")
+		})
+		w := postSensor(t, handleSensor, bogusDelivery())
+		// The stub cannot solve, so the request still refuses — but it must have TRIED the sandbox, which
+		// is the whole point of the flag (a new shape gets one slow attempt, not an instant 422).
+		if *calls != 1 {
+			t.Fatalf("sandbox calls = %d, want 1 (the flag should route modeStatic through the sandbox)", *calls)
+		}
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("POST /sensor = %d, want 422 (stub cannot solve): %s", w.Code, w.Body.String())
+		}
+	})
+}
+
+// TestSandboxAllowed is the pure gate: /sensor-sandbox always may; plain /sensor may only with the flag on.
+func TestSandboxAllowed(t *testing.T) {
+	t.Setenv("GOFAST_SENSOR_AUTOSANDBOX", "")
+	if sandboxAllowed(modeStatic) {
+		t.Error("modeStatic should not reach the sandbox by default")
+	}
+	if !sandboxAllowed(modeSandbox) {
+		t.Error("modeSandbox must always reach the sandbox")
+	}
+	t.Setenv("GOFAST_SENSOR_AUTOSANDBOX", "1")
+	if !sandboxAllowed(modeStatic) {
+		t.Error("GOFAST_SENSOR_AUTOSANDBOX=1 must let modeStatic reach the sandbox")
+	}
+}
+
 // A sandbox that ran a different script version must not lend its constants.
 func TestSensorSandboxRejectsRotatedScript(t *testing.T) {
 	script, scriptURL, payloads := refusingCapture(t)

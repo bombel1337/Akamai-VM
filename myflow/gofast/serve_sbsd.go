@@ -398,16 +398,22 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 			fmt.Fprintf(os.Stderr, "gofast serve: sbsd live_retimed %s: epoch moved %+d ms (%s)\n", sbsd.HostOf(req.ScriptURL), moved, mode)
 		}
 	case sbsd.LevelFresh:
-		// GOFAST_SBSD_ROTATE=1 (opt-in, research): every body a donor device + a drawn Chrome patch + Chrome's rtt
-		// (sbsd/donor.go). OFF by default since 10-31: the first version copied bypass's per-session values verbatim
-		// (heap, the 6-digit list, hashes), so ours replayed identifiers already seen on other sessions and the
-		// accounts/IPs went into a penalty box (runs\vt-ab1031c..f). Rework it to GENERATE per-session values and
-		// rotate screen/cores/dpr with the GPU before turning it on again.
-		if config.Get("GOFAST_SBSD_ROTATE") == "1" {
+		// A fresh real device per session, its session-unique values GENERATED (sbsd/donor.go): a donor GPU +
+		// media + OS + memory limit, with heap/6-digit-list/hashes generated so nothing is replayed. DEFAULT since
+		// 2026-11-04: a 50/50 A/B had all 50 ours bodies on ONE device (RTX 5060 Ti) while bypass drew a new one
+		// each session — a cluster signal at the protected call (runs\ab-2026-11-04 valtable: GY122/596/272 "ours
+		// fixed ×50"). The 10-31 rotation was off because it copied donors' per-session values verbatim and
+		// replayed seen identifiers; generating them is what makes it safe. GOFAST_SBSD_ROTATE=0 reverts to the
+		// stored template's one device.
+		if config.Get("GOFAST_SBSD_ROTATE") == "0" {
+			body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
+		} else {
 			now := sbsdNow(req.NowMs) // seeds the draws as sbsdMakeBody does, so a pinned nowMs pins the body
 			body, err = sbsd.BuildBodyRotated(b, req.ScriptURL, req.URL, ua, now, rand.New(rand.NewSource(now.UnixNano())), sbsd.EmbeddedDonors())
-		} else {
-			body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
+			if err != nil { // a build whose device the rotator cannot read: keep serving with the stored template
+				fmt.Fprintf(os.Stderr, "gofast serve: sbsd rotate fell back to the stored template: %v\n", err)
+				body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
+			}
 		}
 	default:
 		body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))

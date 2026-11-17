@@ -238,6 +238,7 @@ type clearSession struct {
 	sbsd      map[string]int
 	www       []string
 	lookups   []int
+	otp       []int // gofast flow --otp: status of the e-mail OTP request (passcode); 200/201 = sent, 403 = halted
 	regs      []int
 	// gofast flow only (a HAR does not carry them): 1 + the grid_pool session replayed, posts that fell back
 	// from grid_clone to the generator, and the www challenge verdict ("2" accepted, "3" refused, "-" none).
@@ -531,6 +532,7 @@ func fprintSessions(w io.Writer, path string, ss []*clearSession, showWWW bool) 
 type clearTally struct {
 	sessions, byP3, atAll, lookup200, lookupFirst200, reg204 int
 	sbsdOK, sbsdSeen, fallback                               int
+	otpSent, otpSeen                                         int // --otp: OTP requests sent (200/201) / attempted
 }
 
 func (t *clearTally) add(s *clearSession) {
@@ -565,6 +567,12 @@ func (t *clearTally) add(s *clearSession) {
 			break
 		}
 	}
+	for _, st := range s.otp {
+		t.otpSeen++
+		if st == 200 || st == 201 {
+			t.otpSent++
+		}
+	}
 }
 
 func printClearTotals(all []*clearSession) {
@@ -585,6 +593,13 @@ func printClearTotals(all []*clearSession) {
 	// gofast flow runs add two columns: www SBSD challenge accepted/judged, and sessions where grid_clone
 	// fell back to the generator on at least one post (PLAN.md Plan v3 S0).
 	flowCols := len(all) > 0 && all[0].flow
+	otpCols := false
+	for _, s := range all {
+		if len(s.otp) > 0 {
+			otpCols = true
+			break
+		}
+	}
 	show := func(title string, m map[string]*clearTally) {
 		keys := make([]string, 0, len(m))
 		for k := range m {
@@ -595,12 +610,18 @@ func printClearTotals(all []*clearSession) {
 		if flowCols {
 			fmt.Printf(" %8s %8s", "sbsd ok", "fallback")
 		}
+		if otpCols {
+			fmt.Printf(" %8s", "otp sent")
+		}
 		fmt.Println()
 		for _, k := range keys {
 			t := m[k]
 			fmt.Printf("%-18s %8d %8d %8d %10d %12d %8d", k, t.sessions, t.byP3, t.atAll, t.lookup200, t.lookupFirst200, t.reg204)
 			if flowCols {
 				fmt.Printf(" %8s %8d", fmt.Sprintf("%d/%d", t.sbsdOK, t.sbsdSeen), t.fallback)
+			}
+			if otpCols {
+				fmt.Printf(" %8s", fmt.Sprintf("%d/%d", t.otpSent, t.otpSeen))
 			}
 			fmt.Println()
 		}

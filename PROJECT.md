@@ -1,7 +1,7 @@
 # PROJECT.md — what this repo is for, how it works, and the rules
 
 Read this first in every new session. It is the map; the detail lives in the files it points to.
-State as of **2026-11-01**. When the status below changes, update the "Where we are" section here.
+State as of **2026-11-16**. When the status below changes, update the "Where we are" section here.
 
 ## 1. The goal
 
@@ -67,22 +67,46 @@ health panel. API contract: [myflow/gofast/SERVE_API.md](myflow/gofast/SERVE_API
 
 ## 4. Where we are (update this)
 
-- **Sensor + SBSD are at parity with bypass, end to end, and the build is live on akm.kubap.pl (67083aa).**
-  Verified 11-01 against the hosted server at 50-each: ours `_abck` by p3 **47/47**, lookups **40/47 (85%)** —
-  at or above bypass (42/50, 37/50). Reproduced on two cold local runs the same way (vt-ab1031k/l).
-- **The lookup ceiling (~82–85%) is environmental, not an ours gap** — bypass hits it too on the same IPs/accounts.
-  Grade ours against bypass in the same run, not against 100%.
-- **How we got here (10-31, the current line of work = "value parity"):** `gofast valtable --runs` lists every value
-  ours sends that bypass's never do, over a `flow --alternate --alternate-sbsd --save-sensors` A/B. It found the real
-  gap: the grid-pool recordings' FIRST-POST TIMING. The older captures sent their first sensor post 37–61 ms after the
-  anchor (bypass: 0–5 ms) and were refused; `clonePick` now draws only `goodClones` (first post ≤10 ms). Full trail,
-  including a device-rotation experiment that briefly burned the pool and was reverted, is PLAN.md "10-31".
-- **`GOFAST_SBSD_ROTATE` stays off** (opt-in `=1`): the donor-device SBSD rotation copied bypass's per-session values
-  verbatim and burned sessions; rework it to GENERATE per-session values before re-enabling.
-- **Open, non-blocking:** durable pool freshness — LRU draw (no recording reused until the fast set cycles) and
-  auto-harvest of every bypass arm — so `goodClones` doesn't burn over time the way the old pool did.
-- **Plan v6 steps:** N1 done, N3 done, N2 in progress (static `/sensor` for every captured script version), N4 partly
-  (setCv leak hidden 10-30).
+State as of **2026-11-16**. (Earlier dated status lines in PLAN.md's 11-11/11-12 block say the lookup-403 cause is
+"STILL OPEN" — the 11-12 wave was ONE blocked account, see below. A separate, current lookup-halt investigation is
+tracked in [myflow/gofast/HALT_INVESTIGATION.md](myflow/gofast/HALT_INVESTIGATION.md).)
+
+- **Four sensor shape fixes in `sensor/gridclone.go` (11-16, NOT yet live-tested).** Opening-post f3 0 → **2048**
+  (Chrome, confirmed by 3 sources); `sww` keys 54 → 28 (the 25 legacy even keys s026–s074 stripped); `sww.ext`
+  removed on the clone path (the Chrome HARs of 11-14/11-15 do not send it; caveat: bypass was measured sending
+  `ext` on 10-30); `sww.s024` 0 → **300** (from `loginCanonRaw`). Build and targeted tests pass. A/B switch:
+  `GOFAST_SWW=legacy` restores the as-recorded `sww`. Live A/B against legacy is required before any deploy.
+- **Username-lookup still halts (403) after the clone-clock fix** (drift ≤ 66 ms, `_abck ~0~` by p3, lookup 403 in
+  3/3 sessions) — tracked in `HALT_INVESTIGATION.md`. **Ruled out:** submit flag 16384 (a cleared real Chrome on
+  macOS uses it too) and the s219–s235 fields (bypass lacks them as well and passes lookup).
+
+- **Sensor + SBSD are at parity with bypass, end to end.** Latest measured A/B (11-13 `runs/liveM`, Chrome 157,
+  `--www --alternate --alternate-sbsd`): ours `_abck` by p3 and www hard challenge **accepted**, equal to bypass.
+  The 11-12 www-challenge regression is resolved (see next point).
+- **The 11-12 SBSD regression is fixed.** Akamai shipped a new SBSD build family (encodes values as 2-char codes,
+  joins lists INLINE with per-signal separators `^$!#%`, no global separator constants). Fix: static v8/v9 in
+  `jsrun/sbsdtemplate.py` + harvesting the family's real bypass bodies as donors (`gofast sbsd learn --har <run
+  dir>`) and serving the real template with per-session device rotation. Live 11-12 23:15: www challenge 9/9, equal
+  to bypass. Diagnose any future drift with `gofast sbsd diffref`.
+- **The 11-12 app lookup-403 wave was one blocked account** (`igawieczorek…`): 0/6 in `gofast flow` with that email
+  vs 10/10 random. Test an account with `flow --email` before blaming the generator.
+- **Identity moved to Chrome 157** (`sensor.ChromeMajor`, `chromeUACH["157"]`): 11-12 A-B-B-A measured UA 157 over
+  the fork's Chrome_157 TLS at 14/20 lookups vs 156 at 1/20. The app uses the same fork Chrome_157 handshake.
+- **A new sensor delivery that static+wred cannot read is unblocked by harvest** (`gofast parse --harvest <run
+  dir>`, 11-13): it pools the bypass arms' posts and caches `din/dvc/key/ver` per delivery (by section0), so
+  `/sensor` serves it with no wred. ajr still falls to serve's one-time node read.
+- **Matcher v9 (11-13):** the static-learning signal matcher (`jsrun/sbsdcrossval.py`) un-crosses two signals of one
+  Promise.all group that share all features (Hd302/Hd412, 7814's sN231/sN775) via a group-consistency + index
+  tie-break. Fallback-only; same-family class-agreement 94.29%→94.35%.
+- **`GOFAST_SBSD_ROTATE` stays off** (opt-in `=1`) until it GENERATES per-session values instead of copying bypass's.
+- **Open, non-blocking:** the harvest treadmill — keep running `sbsd learn --har` / `parse --harvest` after flows so
+  brand-new builds and deliveries are already learned before customers hit them.
+- **Plan v6 steps:** N1 done, N3 done, N2 largely covered by harvest (static+harvest resolves current deliveries), N4
+  partly (setCv leak hidden 10-30).
+- **Not yet deployed:** the 11-13 build (Chrome 157 + static v9 + harvested 7814) is packed
+  (`dist-akm\akm-d48934a-dirty.zip`, passed `sbsd regress`) but not yet on akm.kubap.pl; the hosted build is still
+  67083aa (11-01). The 11-16 shape fixes sit on top of that build in the working tree, are NOT in the packed zip,
+  and must not be packed until their live A/B is in.
 
 The authoritative, dated status is the top of [myflow/gofast/PLAN.md](myflow/gofast/PLAN.md) (Plan v6 + "Plan v6
 progress"). If it disagrees with this section, PLAN.md wins — then fix this section.
@@ -93,6 +117,8 @@ progress"). If it disagrees with this section, PLAN.md wins — then fix this se
 2. [myflow/gofast/PLAN.md](myflow/gofast/PLAN.md) — status lines at the top, then the current plan (v6) and its
    progress. Older plans below are history.
 3. [myflow/gofast/SERVE_API.md](myflow/gofast/SERVE_API.md) — API, env vars, hosted service, build debugging.
+   - [myflow/gofast/HALT_INVESTIGATION.md](myflow/gofast/HALT_INVESTIGATION.md) — the open username-lookup 403
+     (`edge_error: halt`) investigation: fixes applied, what is ruled out, the pending A/B.
 4. Only when needed: [myflow/gofast/RE_STATE.md](myflow/gofast/RE_STATE.md) (12k-line research log — search it,
    never read it whole; its last entries are from 10-19, everything since 10-26 is only in PLAN.md "Plan v6"),
    `SBSD_STATUS.md`, `SENSOR_STATUS.md` (each opens with a "Current" summary, then history).
@@ -105,6 +131,8 @@ progress"). If it disagrees with this section, PLAN.md wins — then fix this se
 **Never break the running service or the user's setup**
 - **Never start servers or long-running processes** (`gofast serve`, `bridge`, canary schedules). Print the exact
   command with its working directory; the user runs it.
+- **Never run live flows yourself either** (`gofast flow`, A/B rounds, `--canary` — they hit Zalando and paid
+  bypass.fast). Hand the user the exact commands with `--log runs\<name>.log`; then read the log. (User rule 11-12.)
 - **Never commit, push or deploy unless asked.** Deploys go through `deploy-akm.ps1`; the whole zip (exe **and**
   `data\jsrun\`) is extracted on the server. Run `go run . sbsd regress --home akm\data` before every deploy.
 - **Secrets stay out of git:** `.env`, `akm/.env`, API keys, `AKM_ADMIN_TOKEN`, `proxies.txt` are gitignored. Never

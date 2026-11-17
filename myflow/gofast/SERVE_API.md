@@ -1,5 +1,8 @@
 # `gofast serve` — /sensor, /sensor-sandbox and /sbsd
 
+> This doc is the HTTP API only. For the CLI (compare ours-vs-bypass, harvest, SBSD/sensor tooling, flow) see
+> **[TOOLS.md](TOOLS.md)** — e.g. `gofast valtable --runs` / `harcompare` / `sbsd diffref` are the "is ours right?" tools.
+
 `/sensor` and `/sensor-sandbox` share one request and response shape. They differ only in how a script version's
 constants (`ver`, `key`, `din`, `dvc` and the `ajr` head format) are resolved on the FIRST request of a session.
 Both build the sensor with gofast's own generator, so both return the same Windows/AMD sensor. `/sbsd` (below) is
@@ -65,6 +68,22 @@ agree the way a browser's do:
 - `sendTimeMs` — ms-epoch you will POST at; omitted means "now".
 - POST each sensor to akamai **right after** /sensor answers. A real Chrome posts its first sensor 0.3 s after
   the script fetch; hyper 1.4 s. A 2026-09-29 run that took 8.55 s did not clear `_abck`.
+
+### Controlled clone clock comparison (2026-11-12)
+
+The first `/sensor` request can set `"experiment":"clone_mouse_shift,clone_realtime,grid_clone"`.
+This opt-in arm retimes the recording onto `sendTimeMs - anchorMs`, preserves event timestamps already
+published in previous snapshots, and updates the stream accumulators, dates, ajr and dvc together.
+Quiet continuation posts advance to the real send time. The experiment and its time mapping persist
+in `context`; start a new context for the control arm (`clone_mouse_shift,grid_clone`).
+
+The default remains the recorded-clock arm until a controlled target acceptance test validates the change.
+Send each body immediately after the API response; supplied `sendTimeMs` must describe the actual intended
+send, and it must not move backwards. Unsupported recordings/ajr formats refuse instead of silently changing
+to a synthesized device. This arm does not add the ten missing newer collector fields.
+
+Source-level validation and the offline replay of the captured request spacing are in
+`../../artifacts/verification/body-audit-1112/CLOCK_FIX.md` (local diagnostic artifact).
 
 ## POST /sensor-sandbox — same, plus the wred sandbox
 

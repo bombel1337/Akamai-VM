@@ -103,6 +103,7 @@ func (s *Service) registerAdmin(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/api/attempts", s.admin(s.apiAttempts))
 	mux.HandleFunc("GET /admin/api/attempts/{id}", s.admin(s.apiAttempt))
 	mux.HandleFunc("GET /admin/api/attempts/{id}/failure", s.admin(s.apiFailure))
+	mux.HandleFunc("GET /admin/api/attempts/{id}/sensor", s.admin(s.apiSensorCapture))
 	mux.HandleFunc("GET /admin/api/runs", s.admin(s.apiRuns))
 	mux.HandleFunc("GET /admin/api/runs/{id}", s.admin(s.apiRun))
 	mux.HandleFunc("GET /admin/api/keys", s.admin(s.apiKeys))
@@ -312,12 +313,13 @@ func (s *Service) apiOverview(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// where runs fail: the step a failed run's reason names ("usernameLookup: http 403 …" -> usernameLookup)
+	// where runs fail: the step a failed run's reason names ("usernameLookup: http 403 …" -> usernameLookup); a
+	// reason with no step carries its values in brackets ("accounts _abck [-1 -1 …]"), cut there so those group
 	type failStep struct {
 		Step  string `json:"step"`
 		Count int    `json:"count"`
 	}
-	rows, err := s.pool.Query(ctx, `SELECT COALESCE(NULLIF(trim(split_part(error, ':', 1)), ''), 'no reason'), count(*)
+	rows, err := s.pool.Query(ctx, `SELECT COALESCE(NULLIF(trim(regexp_replace(split_part(error, ':', 1), '\[.*$', '')), ''), 'no reason'), count(*)
 		FROM runs WHERE status='failed' AND started_at >= $1 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 8`, since)
 	if err != nil {
 		return nil, err
@@ -619,6 +621,21 @@ func (s *Service) apiFailure(r *http.Request) (any, error) {
 	raw, err := os.ReadFile(filepath.Join(s.failureDir(), fmt.Sprintf("%d.json", id)))
 	if err != nil {
 		return nil, httpErr{http.StatusNotFound, "no saved request for this attempt"}
+	}
+	return json.RawMessage(raw), nil
+}
+
+// apiSensorCapture returns the sensor gofast emitted for a retained first accounts.zalando.com post
+// (saveSensorCapture) — the emitted sensor_data, its context and the inputs, so a bad-body run's post can be
+// decoded and scored after the fact.
+func (s *Service) apiSensorCapture(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(filepath.Join(s.sensorDir(), fmt.Sprintf("%d.json", id)))
+	if err != nil {
+		return nil, httpErr{http.StatusNotFound, "no retained sensor for this attempt"}
 	}
 	return json.RawMessage(raw), nil
 }

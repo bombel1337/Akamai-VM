@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"gofast/akamai/config"
 	"math"
 	"math/rand"
 	"os"
@@ -14,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"gofast/akamai/config"
 )
 
 // login.go generates the accounts.zalando.com LOGIN-flow sensor. Unlike the product-page path
@@ -46,7 +46,7 @@ var loginTmpl = func() loginTemplate {
 }()
 
 // IsLoginFlow reports whether the request's sensor is built from the real grid (this file, grid_clone): the
-// accounts.zalando.com login pages AND the www.zalando.* shop pages.
+// accounts.zalando.com login pages, the www.zalando.* shop pages, AND the www.zalando-lounge.* pages.
 //
 // The shop serves the same script as accounts (same ver, key, din/dvc) and its sensors carry the same grid
 // (bypass.fast's www and accounts posts: 94/131 fields alike). Until 2026-10-30 only accounts came here; a www
@@ -54,9 +54,17 @@ var loginTmpl = func() loginTemplate {
 // its own key with a fixed meta `6,24,0,0,2,70` and a summer date, so not one www sensor we sent could be
 // parsed (harcompare on the app's HAR: "grid does not parse with key"), and the app's username lookup after a
 // www challenge was refused where bypass.fast's identical flow passed.
+//
+// zalando-lounge added 2026-11-03: a www.zalando-lounge.pl/event cart flow was stuck at _abck -1 through 8
+// posts for the same reason — it fell through to the replay path. Its delivery resolves through the SAME static
+// reader as accounts (section0 j1/klaXo8…, "made via cache"), so it runs the same bot-manager shape; routing it
+// here builds the real cloned grid. The "zalando-lounge." match comes before "://www.zalando." so the dash host
+// is not mistaken for the shop.
 func IsLoginFlow(pageURL, scriptURL string) bool {
 	for _, u := range []string{pageURL, scriptURL} {
-		if strings.Contains(u, "accounts.zalando.com") || strings.Contains(u, "://www.zalando.") {
+		if strings.Contains(u, "accounts.zalando.com") ||
+			strings.Contains(u, "zalando-lounge.") ||
+			strings.Contains(u, "://www.zalando.") {
 			return true
 		}
 	}
@@ -202,7 +210,7 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 
 	// grid_clone (gridclone.go): a cleared provider session's grids with our identity substituted.
 	if expOn(activity, "grid_clone") {
-		if s, ok := genGridClone(cipherSeed, transposeSeed, sd, section0, pageURL, scriptURL, ua, acceptLanguage, anchorMs, postIdx, rng, activity...); ok {
+		if s, ok := genGridClone(cipherSeed, transposeSeed, sd, section0, pageURL, scriptURL, ua, acceptLanguage, sendMs, anchorMs, postIdx, rng, activity...); ok {
 			return s
 		}
 		activity[0].Fallback++ // expOn: activity[0] is set
@@ -637,10 +645,24 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	kc, kevl, te := 0, 1, 0
 	var typed []keyRow
 	if postIdx >= 1 && !expOn(activity, "no_type") {
-		typed = keyRowsBetween(sessionKeyRows(anchorMs, sc.KeyStartMs, sc.KeyChars), prevSnapshotMs, ssts)
+		allKeys := sessionKeyRows(anchorMs, sc.KeyStartMs, sc.KeyChars)
+		typed = keyRowsBetween(allKeys, prevSnapshotMs, ssts)
 		if len(typed) > 0 {
 			g = replaceBetween(g, `"kev":"`, `"`, formatKev(typed, layoutW))
 			kc, kevl = len(typed), kevlOf(typed, layoutW)
+		}
+		// TYPE COUNTERS (experiment, A/B-NEGATIVE — kept off). te/pte/tcd/if stay empty by default; that is what
+		// hyper carried alongside its keystrokes on the 2026-09-18 session that cleared 8/8. On the current
+		// delivery bypass FILLS them (te = sum of tcd counts; runs\ab-2026-11-05 flow04/30/46/48/68_bypass), so
+		// this toggle filled them to match. A 2026-11-05 ours-vs-ours A/B (runs\ab-type) settled it: filling them
+		// HURTS the protected lookup — default 42/48 (87.5%) vs +type_counters 37/50 (74%), both deliveries. Do
+		// not default it; left here as a documented dead end.
+		if expOn(activity, "type_counters") {
+			hash, name := typeField(anchorMs)
+			var tcd, iff string
+			te, tcd, iff = typeCounters(allKeys, ssts, hash, name, layoutW)
+			g = SetGridField(g, "tcd", tcd)
+			g = SetGridField(g, "if", strconv.Quote(iff))
 		}
 	}
 	// age_at_event (experiment.go): the post goes out right after the last thing the visitor did, as the
@@ -1421,8 +1443,8 @@ func drawSessionConstants(sessRng *rand.Rand) sessionConstants {
 		// and an address plus a password is roughly 20-32 characters.
 		KeyStartMs: 600 + sessRng.Intn(700),
 		KeyChars:   20 + sessRng.Intn(13),
-		MetaB:     4 + sessRng.Intn(4),
-		MetaF:     150 + sessRng.Intn(90),
+		MetaB:      4 + sessRng.Intn(4),
+		MetaF:      150 + sessRng.Intn(90),
 	}
 }
 

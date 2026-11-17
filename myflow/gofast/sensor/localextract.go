@@ -23,10 +23,15 @@ import (
 //	ver — CORRECT. akrun's sensors carry the delivery's real section0.
 //	key — CORRECT. Recovered from akamai's OWN shuffle pair (pre->post full-permutation match), the
 //	      same reliable path ExtractSeed uses. Content-independent, no reference sensor needed.
-//	din — WRONG (identity). akrun's canonical emits the din block in dinBaseOrder, i.e. unpermuted
-//	      ([0 1 2 … 22]), while a real browser (and RooLink) emits the delivery's permutation. The
-//	      permuting step does not run under the Node mock. Re-measured 2026-09-09: still identity on
-//	      3 of 4 fixtures, so this remains unusable.
+//	din — the pre-transpose CANONICAL this extractor reads emits the din block in dinBaseOrder, i.e.
+//	      unpermuted ([0 1 2 … 22]) — the permuting step is not visible in that intermediate. So
+//	      extractedFromRun's canonical din stays UNUSABLE and its confidence is not set from here.
+//	      HOWEVER (2026-11-13) node's POSTED sensor — the body the script actually builds and would send —
+//	      DOES carry the real permutation for the current delivery family: the script selects a baked Ht
+//	      table and applies it when serialising. ResolveDinLocally (localver.go) reads din off that posted
+//	      sensor and accepts it only when it is non-identity and equals one of the statically-read Ht
+//	      candidates, which is safe where the canonical reading was not. Older deliveries still come out
+//	      identity under the mock and are correctly refused there.
 //	dvc — CORRECT. Re-measured 2026-09-09 against four captures carrying their real constants
 //	      (akrundin_test.go): 4/4 byte-exact, ver and key likewise 4/4.
 //
