@@ -93,7 +93,10 @@ var (
 const (
 	flowAcceptLanguage = "pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7"
 	flowViewport       = "2560"
-	flowAcceptNav      = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+	// Chrome 157 ships JPEG-XL and advertises image/jxl in the navigation Accept. Clients that send a 157
+	// user-agent without image/jxl are a cheap wave-filter signal — the 11-18 real-Chrome vs ours diff confirmed
+	// real Chrome always carries it. Keep this list in Chrome 157's exact order.
+	flowAcceptNav      = "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
 	flowAccounts       = "https://accounts.zalando.com"
 	flowFastInitAbck   = "0~-1~-1~-1~-1"
 )
@@ -1128,9 +1131,13 @@ func (r *flowRun) followToAuthenticate(next string) error {
 				"referer", r.origin+"/", "accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage,
 				"priority", "u=0, i")
 		} else {
+			// Hops 2+ stay on accounts.zalando.com (302s from /authorize to /sso/authenticate to /authenticate).
+			// Per Chrome's fetch spec, sec-fetch-site is recomputed per hop from the initiator's origin: once we
+			// are on the final host and following a same-host 302, the next request is same-origin, not
+			// cross-site. The 11-18 real-Chrome diff confirmed this. Keeping cross-site here is a cheap bot tell.
 			h = flowHeaders(
 				"upgrade-insecure-requests", "1", "user-agent", flowUA, "accept", flowAcceptNav,
-				"sec-fetch-site", "cross-site", "sec-fetch-mode", "navigate", "sec-fetch-user", "?1", "sec-fetch-dest", "document",
+				"sec-fetch-site", "same-origin", "sec-fetch-mode", "navigate", "sec-fetch-user", "?1", "sec-fetch-dest", "document",
 				"sec-ch-ua", flowSecChUa, "sec-ch-ua-mobile", "?0", "sec-ch-ua-platform", `"Windows"`,
 				"referer", r.origin+"/", "accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage,
 				"cookie", "", "priority", "u=0, i")
