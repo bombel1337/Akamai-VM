@@ -163,3 +163,71 @@ func TestFlowRequestIDPlus(t *testing.T) {
 		t.Errorf("referer %q, want %q", ref, want)
 	}
 }
+
+// TestFlowPixelProviderNeedsHyperKey pins the startup-time refusal: --pixel-provider hyper (and alt)
+// without HYPER_API_KEY in the environment must fail before any flow runs, so the A/B does not silently
+// treat an unreachable Hyper API as "the hyper arm answered". flow_pixel.go's postPixel has its own
+// late check, but this gate stops the run earlier (before even the server /healthz probe), the same way
+// --sensor bypass without BYPASS_API_KEY does.
+func TestFlowPixelProviderNeedsHyperKey(t *testing.T) {
+	t.Chdir(t.TempDir())  // no .env in cwd or ./akm
+	t.Setenv("HYPER_API_KEY", "")
+	t.Setenv("AKM_REMOTE", "")
+	t.Setenv("AKM_KEY", "")
+	t.Setenv("BYPASS_API_KEY", "")
+	err := runFlow([]string{"--pixel-provider", "hyper"})
+	if err == nil || !strings.Contains(err.Error(), "HYPER_API_KEY") {
+		t.Fatalf("--pixel-provider hyper without HYPER_API_KEY: want HYPER_API_KEY error, got %v", err)
+	}
+	err = runFlow([]string{"--pixel-provider", "alt"})
+	if err == nil || !strings.Contains(err.Error(), "HYPER_API_KEY") {
+		t.Fatalf("--pixel-provider alt without HYPER_API_KEY: want HYPER_API_KEY error, got %v", err)
+	}
+	// Sanity: a rejected VALUE is a different error, and an unknown value should not say HYPER_API_KEY.
+	err = runFlow([]string{"--pixel-provider", "nope"})
+	if err == nil || strings.Contains(err.Error(), "HYPER_API_KEY") {
+		t.Fatalf("--pixel-provider nope: want a value error, got %v", err)
+	}
+}
+
+// TestFlowPixelPostURL pins the Akamai-documented rewrite: /akam/13/<id> -> /akam/13/pixel_<id>.
+func TestFlowPixelPostURL(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{"https://www.zalando.pl/akam/13/173e97df", "https://www.zalando.pl/akam/13/pixel_173e97df"},
+		{"https://accounts.zalando.com/akam/13/c3e3552", "https://accounts.zalando.com/akam/13/pixel_c3e3552"},
+		{"", ""},
+		{"https://www.zalando.pl/akam/13/", ""},
+	}
+	for _, c := range cases {
+		if got := flowPixelPostURL(c.in); got != c.want {
+			t.Errorf("flowPixelPostURL(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestFlowParsePixelScriptVar pins the dynamic-var parse against the live 2026-11-18 capture:
+// `g=_[134]` on www, `g=_[196]` on accounts (browser12listopadflow.har pixel scripts).
+func TestFlowParsePixelScriptVar(t *testing.T) {
+	if got := flowParsePixelScriptVar("var a=0,g=_[134],p=_[3],O=_[37];"); got != "134" {
+		t.Errorf("www sample: got %q, want %q", got, "134")
+	}
+	if got := flowParsePixelScriptVar("g=_[196],p=_[2];"); got != "196" {
+		t.Errorf("accounts sample: got %q, want %q", got, "196")
+	}
+	if got := flowParsePixelScriptVar("no match here"); got != "" {
+		t.Errorf("no match: got %q, want \"\"", got)
+	}
+}
+
+// TestFlowParsePixelHTMLVar pins the page-HTML parse Hyper's /pixel takes as htmlVar.
+func TestFlowParsePixelHTMLVar(t *testing.T) {
+	page := []byte(`<script>window.bazadebezolkohpepadr="1700894322"</script>`)
+	if got := flowParsePixelHTMLVar(page); got != "1700894322" {
+		t.Errorf("got %q, want %q", got, "1700894322")
+	}
+	if got := flowParsePixelHTMLVar([]byte("no pixel var here")); got != "" {
+		t.Errorf("no match: got %q, want \"\"", got)
+	}
+}

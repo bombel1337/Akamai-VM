@@ -163,6 +163,11 @@ type flowConfig struct {
 	// this is the one signal we don't send. "on" = every flow feeds it; "alt" = odd flows feed, even flows don't, so
 	// ONE run during a wave is a clean A/B (the totals split "/gtm" vs "/no-gtm"); "" = off.
 	gtmSensor string
+	// pixelProvider: the /akam/13/pixel_<id> POST real Chrome fires between sensor_1 and the first SBSD (2026-11-18
+	// live capture). gofast has no offline pixel generator, so the body comes from Hyper Solutions. "off" (the
+	// default) skips the POST — our old behaviour; "hyper" posts via sensor.GenerateHyperPixel and needs
+	// HYPER_API_KEY; "alt" = odd flows post (one run = a clean A/B, totals split "/pixel" vs "/no-pixel").
+	pixelProvider string
 }
 
 func runFlow(args []string) error {
@@ -184,7 +189,7 @@ func runFlow(args []string) error {
 		sensor: "ours", sbsd: "ours", flows: 1, parallel: 1, stagger: 2 * time.Second, anchor: true, sbsdLevel: 1, retries: 3,
 		delay: time.Second, pause: 5 * time.Second, gofastURL: gofastURL, akmKey: config.Get("AKM_KEY"),
 		bypassURL: "https://api.bypass.fast/v1/solve/akamai", bypassKey: config.Get("BYPASS_API_KEY"), country: "pl",
-		stamp: time.Now().Format("0102-150405"),
+		stamp: time.Now().Format("0102-150405"), pixelProvider: "off",
 	}
 	// --canary (Plan v6 N3): the hourly health check — 8 all-ours flows on 2 workers, filed on akm as mode "canary",
 	// so the Overview shows the pass rate per step. Later flags still override these defaults.
@@ -282,6 +287,15 @@ func runFlow(args []string) error {
 			} else if v != "on" && v != "alt" {
 				err = fmt.Errorf("want on, alt or off")
 			}
+		case "--pixel-provider":
+			// "off" skips the pixel POST (the default); "hyper" calls sensor.GenerateHyperPixel (needs
+			// HYPER_API_KEY); "alt" = odd flows post, even flows don't — one run is an A/B (totals split
+			// "/pixel" vs "/no-pixel").
+			if cfg.pixelProvider = v; v == "" || v == "off" {
+				cfg.pixelProvider = "off"
+			} else if v != "hyper" && v != "alt" {
+				err = fmt.Errorf("want off, hyper or alt")
+			}
 		case "--chrome":
 			// the Chrome major the flow presents (UA, Sec-CH-UA, the sensors' UA-CH); default sensor.ChromeMajor
 			ua := sensor.ChromeUA(v)
@@ -368,13 +382,13 @@ func runFlow(args []string) error {
 		return fmt.Errorf("flow: --alternate with --alternate-sbsd needs --sensor and --sbsd to name the same provider")
 	}
 	alts := 0
-	for _, on := range []bool{cfg.alternate || cfg.altSbsd, cfg.anchorAlt, cfg.expAlt != nil, cfg.sbsdCfi == "alt", cfg.sbsdTmpl == "alt", cfg.submitSensor == "alt"} {
+	for _, on := range []bool{cfg.alternate || cfg.altSbsd, cfg.anchorAlt, cfg.expAlt != nil, cfg.sbsdCfi == "alt", cfg.sbsdTmpl == "alt", cfg.submitSensor == "alt", cfg.pixelProvider == "alt"} {
 		if on {
 			alts++
 		}
 	}
 	if alts > 1 {
-		return fmt.Errorf("flow: --alternate, --alternate-sbsd, --exp-alt, --anchor alt and --sbsd-cfi alt each alternate per flow; use one at a time")
+		return fmt.Errorf("flow: --alternate, --alternate-sbsd, --exp-alt, --anchor alt, --sbsd-cfi alt and --pixel-provider alt each alternate per flow; use one at a time")
 	}
 	for _, arm := range append([]string{cfg.exp}, cfg.expAlt...) {
 		if _, unknown := sensor.NormalizeExperiment(arm); len(unknown) > 0 {
@@ -396,6 +410,11 @@ func runFlow(args []string) error {
 	if (cfg.sensor == "bypass" || cfg.sbsd == "bypass" || cfg.alternate || cfg.altSbsd) && cfg.bypassKey == "" {
 		return fmt.Errorf("flow: bypass.fast is used but no key: pass --bypass-key or set BYPASS_API_KEY")
 	}
+	// --pixel-provider hyper calls Hyper Solutions' /pixel; without a key every POST would 401 and the
+	// A/B's "hyper" arm would be indistinguishable from an unreachable network. Refuse before any flow runs.
+	if (cfg.pixelProvider == "hyper" || cfg.pixelProvider == "alt") && config.Get("HYPER_API_KEY") == "" {
+		return fmt.Errorf("flow: --pixel-provider %s needs HYPER_API_KEY in the environment (or .env / akm/.env)", cfg.pixelProvider)
+	}
 
 	if cfg.logPath != "" {
 		stop, err := flowTeeStdout(cfg.logPath)
@@ -405,9 +424,9 @@ func runFlow(args []string) error {
 		defer stop()
 		fmt.Printf("gofast flow %s  (%s)\n", strings.Join(args, " "), time.Now().Format(time.RFC3339))
 	}
-	fmt.Printf("gofast flow: %d flow(s) x%d parallel, sensor=%s%s sbsd=%s%s(level %d) anchor=%v exp=%q exp-alt=%q proxy=%q gofast=%s\n",
+	fmt.Printf("gofast flow: %d flow(s) x%d parallel, sensor=%s%s sbsd=%s%s(level %d) anchor=%v exp=%q exp-alt=%q pixel=%s proxy=%q gofast=%s\n",
 		cfg.flows, cfg.parallel, cfg.sensor, map[bool]string{true: " (alternating)"}[cfg.alternate], cfg.sbsd,
-		map[bool]string{true: " (alternating)"}[cfg.altSbsd], cfg.sbsdLevel, cfg.anchor, cfg.exp, cfg.expAlt, cfg.proxy, cfg.gofastURL)
+		map[bool]string{true: " (alternating)"}[cfg.altSbsd], cfg.sbsdLevel, cfg.anchor, cfg.exp, cfg.expAlt, cfg.pixelProvider, cfg.proxy, cfg.gofastURL)
 	if cfg.sensor == "ours" || cfg.sbsd == "ours" || cfg.alternate || cfg.altSbsd {
 		if err := flowCheckServer(&cfg); err != nil {
 			return err
@@ -732,6 +751,16 @@ type flowRun struct {
 	sbsdURL, sbsdV, sbsdScript string
 	sbsdSolvedFor              string
 	pixelURL                   string
+	// pixelScript is the body of the /akam/13/<id> script, kept so flow_pixel.go parses the script var once
+	// and feeds Hyper's /pixel; pixelHTMLVar is the `bazadebezolkohpepadr="(\d+)"` integer the page HTML
+	// writes before the pixel script tag. Both are only read when --pixel-provider hyper is on.
+	pixelScript  string
+	pixelHTMLVar string
+	// fedPixel: this flow posted the Hyper-generated /akam/13/pixel_<id> body on at least one host;
+	// labels the arm under --pixel-provider alt ("/pixel" vs "/no-pixel", like gtm). pixelPostedHost is
+	// the per-host dedup so a lookup-retry's second solveAkamai does not fire the pixel twice.
+	fedPixel        bool
+	pixelPostedHost map[string]bool
 
 	// results
 	accounts  bool
@@ -797,6 +826,7 @@ func newFlowRun(cfg *flowConfig, n int, sensorProv, proxy string, out io.Writer)
 		runID:  fmt.Sprintf("flow-%s-%d", cfg.stamp, n),
 		api:    &stdhttp.Client{Timeout: 6 * time.Minute, Transport: tr},
 		origin: "https://www.zalando." + cfg.country, sbsdWho: map[string]int{},
+		pixelPostedHost: map[string]bool{},
 	}, nil
 }
 
@@ -834,6 +864,13 @@ func (r *flowRun) session() *clearSession {
 	}
 	if r.cfg.gtmSensor == "alt" {
 		arm += map[bool]string{true: "/gtm", false: "/no-gtm"}[r.fedGtm]
+	}
+	// --pixel-provider: "hyper" every flow gets /pixel so the whole round reads as one arm vs older
+	// --pixel=off runs; "alt" splits per flow (one run = a clean A/B).
+	if r.cfg.pixelProvider == "hyper" {
+		arm += "/pixel"
+	} else if r.cfg.pixelProvider == "alt" {
+		arm += map[bool]string{true: "/pixel", false: "/no-pixel"}[r.fedPixel]
 	}
 	if r.cfg.altSbsd {
 		arm += "/sbsd-" + r.sbsdProv
@@ -1024,6 +1061,7 @@ func (r *flowRun) visitShopPage(pageURL, site, referer string, challenges int) e
 	}
 	r.sensorURL = r.origin + sp
 	r.pixelURL = flowParsePixel(body)
+	r.pixelHTMLVar = flowParsePixelHTMLVar(body)
 	if strings.HasSuffix(pageURL, "/nike/") {
 		if r.flowID, err = flowExtractFlowID(body); err != nil {
 			return err
@@ -1038,8 +1076,13 @@ func (r *flowRun) visitShopPage(pageURL, site, referer string, challenges int) e
 // loadPageScripts downloads the page's akamai scripts as the browser does on load.
 func (r *flowRun) loadPageScripts(pixel bool) error {
 	if pixel && r.pixelURL != "" {
-		if _, err := r.getScript(r.pixelURL, false); err != nil {
+		body, err := r.getScript(r.pixelURL, false)
+		if err != nil {
 			return fmt.Errorf("pixel script: %w", err)
+		}
+		// Keep the script body around only when --pixel-provider is on, so an off run allocates nothing extra.
+		if r.cfg.pixelProvider != "" && r.cfg.pixelProvider != "off" {
+			r.pixelScript = body
 		}
 	}
 	body, err := r.getScript(r.sbsdURL+"?v="+r.sbsdV, false)
@@ -1185,6 +1228,7 @@ func (r *flowRun) followToAuthenticate(next string) error {
 			}
 			r.sensorURL, r.sbsdURL, r.sbsdV = flowAccounts+sp, flowAccounts+p, v
 			r.pixelURL = flowParsePixel(body)
+			r.pixelHTMLVar = flowParsePixelHTMLVar(body)
 			return nil
 		default:
 			return fmt.Errorf("GET %s: HTTP %d", flowShortURL(next), resp.StatusCode)
@@ -1309,10 +1353,39 @@ func (r *flowRun) requestOTP() (int, error) {
 // ---- akamai: SBSD x2 then sensors until _abck validates (zalando/akamai.go solveAkamai) ------------------
 
 func (r *flowRun) solveAkamai() error {
+	// Real Chrome fires /akam/13/pixel_<id> between sensor_1 and the first SBSD (2026-11-18 live capture).
+	// Our order is still SBSD x 2 -> sensors, as before — we ADD the pixel POST at the same pre-SBSD moment
+	// (gated on --pixel-provider hyper + --pixel-provider alt on odd flows, like --gtm-sensor alt), never
+	// reordering the proven sequence. Non-fatal: a miss logs and the flow continues — Hyper's own docs say
+	// the pixel is "not required by most sites", so the A/B compares with vs without, never pass vs fail.
+	if r.pixelWanted() && !r.pixelPostedOnceForPage() {
+		if err := r.postPixel(r.domain); err != nil {
+			r.logf("%v", err)
+		}
+	}
 	if err := r.solveSbsdPassive(); err != nil {
 		return err
 	}
 	return r.solveSensors()
+}
+
+// pixelWanted returns true when this flow should post one pixel for the host it is on. "hyper" every
+// flow; "alt" only odd-numbered flows (one run = a clean A/B — totals split "/pixel" vs "/no-pixel").
+func (r *flowRun) pixelWanted() bool {
+	switch r.cfg.pixelProvider {
+	case "hyper":
+		return true
+	case "alt":
+		return r.n%2 == 1
+	}
+	return false
+}
+
+// pixelPostedOnceForPage keeps solveAkamai idempotent on retries: with --retries > 1 solveAkamai runs
+// again after a halted lookup, and the pixel POST only belongs on the first attempt (real Chrome does
+// not re-fire it — it fires once per host, same as the first SBSD).
+func (r *flowRun) pixelPostedOnceForPage() bool {
+	return r.pixelPostedHost[r.domain]
 }
 
 func (r *flowRun) solveSbsdPassive() error {
@@ -1833,7 +1906,10 @@ var (
 	flowSbsdExpr      = regexp.MustCompile(`(?is)\bsrc\s*=\s*["']([^"'\?]+)\?[^"']*?\bv=([^"'&]+)`)
 	flowChallengeExpr = regexp.MustCompile(`(?is)\bsrc\s*=\s*["']([^"'\?]+)\?[^"']*?\bv=([^"'&]+)(?:&amp;|&)t=([^"'&]+)`)
 	flowPixelExpr     = regexp.MustCompile(`(?is)<script[^>]*\bsrc\s*=\s*"([^"]*/akam/[^"]+)"[^>]*>`)
-	flowFlowIDExpr    = regexp.MustCompile(`"flowId"\s*:\s*("(?:[^"\\]|\\.)*")`)
+	// flowPixelHTMLVarExpr pulls the `bazadebezolkohpepadr="<int>"` the page writes next to the pixel
+	// script. Hyper's /pixel takes it as htmlVar (references/akamai.md §Pixel challenge).
+	flowPixelHTMLVarExpr = regexp.MustCompile(`bazadebezolkohpepadr\s*=\s*["'](\d+)["']`)
+	flowFlowIDExpr       = regexp.MustCompile(`"flowId"\s*:\s*("(?:[^"\\]|\\.)*")`)
 )
 
 func flowParseSensor(body []byte) (string, bool) {
@@ -1866,6 +1942,16 @@ func flowParseChallenge(body []byte) (flowChallenge, bool) {
 // flowParsePixel returns the pixel script URL (absolute, as the page writes it), or "" when the page has none.
 func flowParsePixel(body []byte) string {
 	m := flowPixelExpr.FindSubmatch(body)
+	if m == nil {
+		return ""
+	}
+	return string(m[1])
+}
+
+// flowParsePixelHTMLVar returns the `bazadebezolkohpepadr="<int>"` the page writes before the pixel
+// script tag, or "" when it is not there. Hyper's /pixel takes it as htmlVar.
+func flowParsePixelHTMLVar(body []byte) string {
+	m := flowPixelHTMLVarExpr.FindSubmatch(body)
 	if m == nil {
 		return ""
 	}

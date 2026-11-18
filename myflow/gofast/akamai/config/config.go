@@ -74,6 +74,7 @@ func init() {
 	def("sensor", "GOFAST_VENDOR_DIR", "sensor/vendor", "vendor fixture folder")
 	def("sensor", "ROOLINK_API_KEY", "none", "roolink /parse key (operator tool `gofast parse` only)")
 	def("sensor", "ROOLINK_BASE_URL", "roolink.io", "roolink API base URL")
+	def("sensor", "HYPER_API_KEY", "none", "Hyper Solutions key `gofast flow --pixel-provider hyper` posts the /akam/13/pixel_<id> body with")
 
 	// sandbox: /sensor-sandbox and wred
 	def("sandbox", "GOFAST_WRED", "D:/wre-bin/wred.exe", "path of the wred sandbox binary")
