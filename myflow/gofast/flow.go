@@ -154,6 +154,10 @@ type flowConfig struct {
 	// emails: real accounts drawn one per flow (round robin) instead of the random "registration" address, so the
 	// lookup answers "login" and the otp step has something to request. Loaded from --emails <file>.
 	emails []string
+	// emailOffset: where in `emails` flow 1 starts. Lets several runs shard the same file without overlap, so
+	// the first `gofast flow --flows 10 --emails emails.txt` uses emails[0..9] and a parallel
+	// `gofast flow --flows 10 --emails emails.txt --email-offset 10` uses emails[10..19]. Default 0.
+	emailOffset int
 	// gtmSensor: before the lookup, also feed the SECOND Akamai sensor that real Chrome runs inside Google's GTM
 	// service-worker iframe (flow_gtm.go). Under a wave every headless path 403s the lookup while real Chrome passes;
 	// this is the one signal we don't send. "on" = every flow feeds it; "alt" = odd flows feed, even flows don't, so
@@ -304,6 +308,11 @@ func runFlow(args []string) error {
 			}
 			if len(cfg.emails) == 0 {
 				return fmt.Errorf("--emails %s: no addresses", v)
+			}
+		case "--email-offset":
+			cfg.emailOffset, err = strconv.Atoi(v)
+			if err != nil || cfg.emailOffset < 0 {
+				return fmt.Errorf("--email-offset: expected a non-negative integer, got %q", v)
 			}
 		case "--country":
 			cfg.country = v
@@ -776,7 +785,10 @@ func newFlowRun(cfg *flowConfig, n int, sensorProv, proxy string, out io.Writer)
 	}
 	email := cfg.email
 	if len(cfg.emails) > 0 {
-		email = cfg.emails[(n-1)%len(cfg.emails)] // real accounts, one per flow (round robin), for --otp
+		// Real accounts, one per flow. `--email-offset K` shifts the starting index so parallel runs can
+		// shard the same file without overlap: run A uses emails[0..flows-1], run B with --email-offset=flows
+		// uses emails[flows..]. Modulo wraps if the slice would run past the file end.
+		email = cfg.emails[(cfg.emailOffset+n-1)%len(cfg.emails)]
 	} else if email == "" {
 		email = fmt.Sprintf("%s%d@pisz.to", flowRandName(), 1000000+rand.Intn(8999999))
 	}
