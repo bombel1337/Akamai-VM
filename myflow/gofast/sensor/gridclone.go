@@ -251,9 +251,12 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 	if (swwAsChrome || expOn(activity, "clone_sww_odd")) && postIdx > 0 {
 		g = adaptSwwOnly(g)
 	}
-	// sww.s024: the recordings say 0, Chrome and our canonical say 300 (the full posts only; the opening post's
-	// reduced sww keeps its -1). sww_s024_0 keeps the recording's 0.
-	if swwAsChrome && postIdx > 0 && !expOn(activity, "sww_s024_0") {
+	// sww.s024: the cleared recordings AND Hyper say 0; our canonical (one real-Chrome capture) says 300. We used
+	// to override the recording's 0 with 300 by default. A same-delivery A/B (2026-11-26) measured ours (300)
+	// failing username-lookup 4/5 while Hyper (0) + the cleared recordings passed, and a re-run with s024=0
+	// brought ours to 5/5 and www-sbsd=accepted — so 0 is now the default (the recording's value stands). The
+	// 300 override is opt-in via sww_s024_300 for A/B. (sww_s024_0 kept as a no-op name for back-compat.)
+	if swwAsChrome && postIdx > 0 && expOn(activity, "sww_s024_300") {
 		if sww, ok := GetGridField(g, "sww"); ok && strings.Contains(sww, `"swrt":`) && strings.Count(g, `"s024":`) == 1 {
 			if v, ok := GetGridField(loginCanonRaw, "s024"); ok {
 				g = SetGridField(g, "s024", v)
@@ -296,6 +299,15 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 				g = SetGridField(g, "sww", nw)
 			}
 		}
+	}
+	// fct == 1 on ALL posts of a cleared session (login.go: the generator hard-codes 1; gofast once emitted
+	// 61-116, a bug). The grid_clone donor can carry its own fct (e.g. 3) — a stale value that does NOT match
+	// a current cleared session. A same-delivery A/B (2026-11-26, runs/ab-hyper) measured ours fct=3 failing
+	// username-lookup 4/5 while Hyper's fct=1 passed 5/5 on the identical delivery/IP, so normalise it to the
+	// cleared invariant here too (clone_misc_ours already did this as part of a larger swap; this makes it the
+	// default for the one field the A/B implicates).
+	if _, ok := GetGridField(g, "fct"); ok {
+		g = SetGridField(g, "fct", "1")
 	}
 	transposed := transpose(g, ":", transposeSeed)
 	return "3;0;1;" + strconv.Itoa(f3) + ";" + strconv.Itoa(cipherSeed) + ";" +

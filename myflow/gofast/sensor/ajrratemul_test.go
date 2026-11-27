@@ -16,19 +16,23 @@ const ratemulCapture = "../captures/sandbox/unsettled_hZGdO0731c8YN9G1Im788J_idE
 // TestRateMulMatchesTheBrowser: the expected values are the sandbox posts' own ajr with their own delt and R.
 func TestRateMulMatchesTheBrowser(t *testing.T) {
 	for _, c := range []struct {
-		r, delt int
-		want    string
+		r, delt, div int
+		want         string
 	}{
-		{51077, 26, "MA==|51077"},             // delt < 60 -> floor(delt/60) = 0 -> btoa("0") = "MA=="
-		{44646, 3208, "MjM2NjIzOA==|44646"},    // 44646 * 53 = 2366238
-		{74505, 68022, "ODQ0MTQxNjU=|74505"},   // 74505 * 1133 = 84414165
-		{68102, 68414, "Nzc2MzYyODA=|68102"},   // 68102 * 1140 = 77636280
-		{45324, 77584, "NTg2MDM5MzI=|45324"},   // 45324 * 1293 = 58603932
-		{71681, 77591, "OTI2ODM1MzM=|71681"},   // 71681 * 1293 = 92683533
-		{32782, 0, "MA==|32782"},               // delt 0, as akrun's first post produces it
+		{51077, 26, 60, "MA==|51077"},           // delt < 60 -> floor(delt/60) = 0 -> btoa("0") = "MA=="
+		{44646, 3208, 60, "MjM2NjIzOA==|44646"},  // 44646 * 53 = 2366238
+		{74505, 68022, 60, "ODQ0MTQxNjU=|74505"}, // 74505 * 1133 = 84414165
+		{68102, 68414, 60, "Nzc2MzYyODA=|68102"}, // 68102 * 1140 = 77636280
+		{45324, 77584, 60, "NTg2MDM5MzI=|45324"}, // 45324 * 1293 = 58603932
+		{71681, 77591, 60, "OTI2ODM1MzM=|71681"}, // 71681 * 1293 = 92683533
+		{32782, 0, 60, "MA==|32782"},             // delt 0, as akrun's first post produces it
+		{51077, 26, 0, "MA==|51077"},             // div 0 means the original 60
+		// 2026-11-24 X6yVtDP… variant: div 1 -> head = R*delt
+		{76251, 26, 1, "MTk4MjUyNg==|76251"}, // 76251 * 26 = 1982526
+		{51704, 26, 1, "MTM0NDMwNA==|51704"}, // 51704 * 26 = 1344304
 	} {
-		if got := RateMulAjr(c.r, c.delt); got != c.want {
-			t.Errorf("RateMulAjr(R %d, delt %d) = %q, want %q", c.r, c.delt, got, c.want)
+		if got := RateMulAjr(c.r, c.delt, c.div); got != c.want {
+			t.Errorf("RateMulAjr(R %d, delt %d, div %d) = %q, want %q", c.r, c.delt, c.div, got, c.want)
 		}
 	}
 }
@@ -74,6 +78,41 @@ func TestRateMulReadOffPayloads(t *testing.T) {
 				t.Errorf("sqrt capture now reads as %+v, %v", got, err)
 			}
 		}
+	}
+}
+
+// div1Capture is the 2026-11-24 www delivery (X6yVtDP…): a ratemul variant whose baked divisor is 1, so the
+// head is btoa(R*delt), not btoa(R*floor(delt/60)). Harvested as unsettled_ because the reader only knew div 60
+// and 422'd the sessions that got it (the "base64 head N matches no known rule, ratemul would be 0" wave).
+const div1Capture = "../captures/sandbox/unsettled_X6yVtDPPkurIWIVIgCtpHkLLBmbV69kQwUKY_1gples_.json"
+
+// TestRateMulDiv1ReadOffPayloads: the payload reader infers div 1 from akamai's own posts and rebuilds them.
+func TestRateMulDiv1ReadOffPayloads(t *testing.T) {
+	raw, err := os.ReadFile(div1Capture)
+	if err != nil {
+		t.Skip("capture not present")
+	}
+	var c corpusCapture
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	got, err := AjrEncodingFromPayloads(c.Payloads, c.TransposeSeed, c.Section0)
+	if err != nil || *got != (AjrEncoding{Kind: "ratemul", Div: 1}) {
+		t.Fatalf("AjrEncodingFromPayloads = %+v, %v; want ratemul div 1", got, err)
+	}
+	if err := got.Valid(); err != nil || !got.Rowless() {
+		t.Fatalf("ratemul div 1: valid %v, rowless %v", err, got.Rowless())
+	}
+	// a value built for a post's delt reads back as ratemul against that post's grid
+	grid := ratemulGrid(t, c)
+	deltRaw, _ := GetGridField(grid, "delt")
+	delt := atoiOr(deltRaw, 0)
+	v, ok := RowlessAjr(got, rand.New(rand.NewSource(1)), delt, "any UA: ratemul does not read it")
+	if !ok {
+		t.Fatal("RowlessAjr refused ratemul div 1")
+	}
+	if kind, err := twoPartKind(v, grid); err != nil || kind != "ratemul" {
+		t.Errorf("RowlessAjr built %q, read back as %q, %v", v, kind, err)
 	}
 }
 

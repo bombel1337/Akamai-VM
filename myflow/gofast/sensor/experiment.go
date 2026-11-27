@@ -94,7 +94,9 @@ func clickAt(idx, t int, where *mouseRow, first mouseRow) mouseRow {
 //	tst_ratio   tst/tovl 0.60-0.79 on the active posts (bypass 0.60-0.78) instead of 0.90-1.14
 //	no_type     no keystrokes on any post (bypass's accounts shape)
 //	click_end   one click row (type 3) shortly before the first active post, pc 1, kept on later posts
-//	sww_s024_0  sww.s024 = 0 on the full posts (bypass, hyper) instead of the canonical's 300
+//	sww_s024_0  no-op since 2026-11-26 (0 is now the default on full posts); kept for back-compat
+//	sww_s024_300  restore the canonical's baked sww.s024 = 300 on full posts (A/B control; 0 is the default,
+//	            the value the cleared recordings + hyper send and that passed username-lookup 5/5)
 //	ffs_empty   ffs and inf empty (the bare-page reading; same as GOFAST_INF=empty)
 //	device_pool a different real Windows machine per session from device_pool.json (devicepool.go)
 //	pool_screen / pool_gpu / pool_hw / pool_perf   one group of that machine only (devicePoolGroups)
@@ -122,20 +124,25 @@ func clickAt(idx, t int, where *mouseRow, first mouseRow) mouseRow {
 //	clone_rich  with grid_clone: draw only recordings whose last post has mc >= 60 (richClones), so the
 //	            passcode submit (a quiet continuation of that post) carries a mature session (bypass: mc 95)
 //	clone_realtime  with grid_clone: retime recorded events onto the caller's send clock, preserve published
-//	            event history, and refresh counters, dates, ajr and dvc; opt-in for controlled acceptance tests
+//	            event history, and refresh counters, dates, ajr and dvc; opt-in for controlled acceptance tests.
+//	            A recording that cannot be retimed (or a non-rowless ajr) degrades to the generator, so a served
+//	            login never fails on it — use clone_realtime_strict when A/B purity must trump serving.
+//	clone_realtime_strict  clone_realtime that REFUSES the generator fallback: if the picked recording cannot be
+//	            retimed the session errors instead of serving a generator sensor, so a clone_realtime A/B bucket is
+//	            never polluted. For controlled experiments only — it can hard-fail a login, so keep it out of serve.
 //	clone_pin_<n>  grid_clone (implied) replaying pool session n in every session instead of one drawn per
 //	            session (Plan v3 S1, replay durability); n must be inside this build's pool. Add
 //	            clone_mouse_shift to match the default arm.
 var experimentNames = map[string]bool{
 	"perf_draw": true, "tst_ratio": true, "no_type": true, "click_end": true, "sww_s024_0": true, "ffs_empty": true,
-	"device_pool": true, "pool_screen": true, "pool_gpu": true, "pool_hw": true, "pool_perf": true,
+	"device_pool": true, "pool_screen": true, "pool_gpu": true, "pool_hw": true, "pool_perf": true, "sww_s024_300": true,
 	"s017_0": true, "s171_0": true, "short_age": true, "ajt_p2_1": true, "bypass_shape": true,
 	"mouse60": true, "grid_clone": true, "clone_sww_odd": true, "clone_meta_ours": true, "clone_device_ours": true,
 	"clone_f3_open": true,
 	"clone_mouse_ours": true, "clone_misc_ours": true, "mouse_pool": true,
 	"mouse_pool_c": true, "clone_mouse_shift": true, "age_at_event": true, "clone_age_late": true,
 	"clone_device_pool": true, "clone_rich": true, "type_counters": true,
-	"clone_realtime": true,
+	"clone_realtime": true, "clone_realtime_strict": true,
 }
 
 // bypassShape is what bypass_shape switches on: every difference between our posts and bypass's on the same
@@ -209,7 +216,11 @@ func expOn(activity []*LoginActivity, name string) bool {
 		return false
 	}
 	for _, f := range strings.Split(activity[0].Exp, ",") {
-		if f == name || f == "bypass_shape" && bypassShape[name] || name == "grid_clone" && (strings.HasPrefix(f, "clone_pin_") || f == "clone_realtime") {
+		// clone_realtime_strict is clone_realtime with the hard-fail: it runs the same retime path (so it implies
+		// clone_realtime, and grid_clone) and only session.go reads the "_strict" name itself to refuse the fallback.
+		if f == name || f == "bypass_shape" && bypassShape[name] ||
+			name == "grid_clone" && (strings.HasPrefix(f, "clone_pin_") || f == "clone_realtime" || f == "clone_realtime_strict") ||
+			name == "clone_realtime" && f == "clone_realtime_strict" {
 			return true
 		}
 	}

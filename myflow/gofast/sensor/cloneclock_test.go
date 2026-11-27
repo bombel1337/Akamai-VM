@@ -186,8 +186,32 @@ func TestCloneRealtimeRefusesGeneratorFallback(t *testing.T) {
 	in := SensorInput{PageUrl: "https://accounts.zalando.com/authenticate", ScriptUrl: fx.Endpoint,
 		UserAgent: CanonicalLoginUA(), Bmsz: "x~4471110~y", Section0: delivery.Ver,
 		TransposeSeed: delivery.Key, ScriptData: delivery, SendTimeMs: 1794417729145,
-		Experiment: "clone_realtime"}
+		Experiment: "clone_realtime_strict"}
 	if wire, context, err := GenerateSession(in, ""); err == nil || wire != "" || context != "" {
-		t.Fatal("retiming mode silently switched to the synthesized device")
+		t.Fatal("strict retiming mode silently switched to the synthesized device")
+	}
+}
+
+// TestCloneRealtimeServesOnRetimeMiss is the complement: plain clone_realtime (what a served login uses) must
+// NOT hard-fail when the recording cannot be retimed — it degrades to the generator sensor, so a real user's
+// login is never 422'd by a clock-retiming miss. Only clone_realtime_strict refuses the fallback.
+func TestCloneRealtimeServesOnRetimeMiss(t *testing.T) {
+	t.Setenv("GOFAST_POOL", "0")
+	fx := loadFixtureForTest(t)
+	delivery, err := fx.ScriptData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	delivery.Ajr = &AjrEncoding{Kind: "sha256-sum"} // same un-retimable delivery as the strict test
+	in := SensorInput{PageUrl: "https://accounts.zalando.com/authenticate", ScriptUrl: fx.Endpoint,
+		UserAgent: CanonicalLoginUA(), Bmsz: "x~4471110~y", Section0: delivery.Ver,
+		TransposeSeed: delivery.Key, ScriptData: delivery, SendTimeMs: 1794417729145,
+		Experiment: "clone_realtime"}
+	wire, context, err := GenerateSession(in, "")
+	if err != nil {
+		t.Fatalf("plain clone_realtime hard-failed a login on a retime miss: %v", err)
+	}
+	if wire == "" || context == "" {
+		t.Fatal("clone_realtime served an empty sensor instead of the generator fallback")
 	}
 }

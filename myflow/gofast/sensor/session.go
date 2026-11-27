@@ -220,8 +220,11 @@ func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, e
 			}
 		}
 		sd := GenerateLoginSensor(c.Seed, tseed, in.ScriptData, in.Section0, in.PageUrl, in.ScriptUrl, in.UserAgent, in.AcceptLanguage, sendMs, c.AnchorMs, c.Seq, rng, c.Activity)
-		if expOn([]*LoginActivity{c.Activity}, "clone_realtime") && c.Activity.Fallback != 0 {
-			return "", "", fmt.Errorf("clone_realtime cannot retime this recording or ajr format; start a fresh control session")
+		// clone_realtime_strict (controlled A/B only) refuses to serve a generator sensor when retiming missed,
+		// so its measurement bucket stays pure. Plain clone_realtime keeps the fallback GenerateLoginSensor already
+		// produced above, so a served login is never hard-failed by a recording that could not be retimed.
+		if expOn([]*LoginActivity{c.Activity}, "clone_realtime_strict") && c.Activity.Fallback != 0 {
+			return "", "", fmt.Errorf("clone_realtime_strict cannot retime this recording or ajr format; start a fresh control session")
 		}
 		// The opening sensor carries a REDUCED sww (`{"s024":-1}`, matching the vendor), so it has no
 		// userAgentData brands for SecChUaHeaders to read — yet the caller must send Sec-CH-UA on that very

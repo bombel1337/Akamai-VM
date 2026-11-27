@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
-	"sort"
 	"strings"
 )
 
@@ -74,16 +73,37 @@ func scalarOrMag(m json.RawMessage) float64 {
 type cpt = [2]float64
 
 // argsortTopN returns the indices of the N smallest values in scores (ascending), mirroring np.argsort(...)[:N].
+//
+// N is tiny (5) and len(scores) is the whole trajectory DB (~2357), and findClosestTrajectory calls the
+// caller 21x per mouse segment — so a full O(len·log len) sort of every index (plus a len-sized alloc) was
+// the generator's hot path (TestAjrShapeAcrossSeeds, 600 builds, ran minutes). A partial selection is
+// O(len·N) with an N-sized result and no len-sized alloc. It is also DETERMINISTIC on ties (lowest index
+// wins, via the strict `<`), where the old sort.Slice was unstable — so the output no longer depends on the
+// Go runtime's sort internals. For the distinct scores this DB produces the two are identical (pinned by the
+// golden/vendor-mev tests); the tie rule only fixes the previously-undefined case.
 func argsortTopN(scores []float64, n int) []int {
-	idx := make([]int, len(scores))
-	for i := range idx {
-		idx[i] = i
+	if n > len(scores) {
+		n = len(scores)
 	}
-	sort.Slice(idx, func(a, b int) bool { return scores[idx[a]] < scores[idx[b]] })
-	if n > len(idx) {
-		n = len(idx)
+	if n <= 0 {
+		return nil
 	}
-	return idx[:n]
+	out := make([]int, 0, n)
+	used := make([]bool, len(scores))
+	for k := 0; k < n; k++ {
+		best := -1
+		for i := range scores {
+			if used[i] {
+				continue
+			}
+			if best == -1 || scores[i] < scores[best] { // strict < => lowest index wins on a tie
+				best = i
+			}
+		}
+		used[best] = true
+		out = append(out, best)
+	}
+	return out
 }
 
 // findNearestTrajectory returns the indices of the top-N DB trajectories most similar to the target start->end

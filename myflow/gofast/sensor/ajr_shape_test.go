@@ -13,8 +13,12 @@ import (
 func TestAjrShapeAcrossSeeds(t *testing.T) {
 	fx := loadFixtureForTest(t)
 	sd, _ := fx.ScriptData()
+	seeds := int64(200)
+	if testing.Short() {
+		seeds = 40 // each seed builds 3 full sensors (trajectory search); keep -short runnable
+	}
 	bad := 0
-	for seed := int64(0); seed < 200; seed++ {
+	for seed := int64(0); seed < seeds; seed++ {
 		for post := 1; post < 4; post++ {
 			rng := rand.New(rand.NewSource(seed*100 + int64(post)))
 			wire := GenerateLoginSensor(4471110, sd.Key, sd, sd.Ver,
@@ -34,9 +38,9 @@ func TestAjrShapeAcrossSeeds(t *testing.T) {
 		}
 	}
 	if bad > 0 {
-		t.Errorf("ajr shape violations: %d of %d", bad, 200*3)
+		t.Errorf("ajr shape violations: %d of %d", bad, seeds*3)
 	} else {
-		t.Logf("ajr shape valid on all %d generated posts", 200*3)
+		t.Logf("ajr shape valid on all %d generated posts", seeds*3)
 	}
 }
 

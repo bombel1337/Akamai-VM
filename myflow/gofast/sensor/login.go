@@ -865,7 +865,10 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		// the full posts: a live dump has the opening post at 93 fields on BOTH sides with no key missing
 		// on either, so the reduced grid is already correct and must not grow.
 		g = adaptToCurrentScriptGen(g)
-		if expOn(activity, "sww_s024_0") {
+		// sww.s024 defaults to 0 (the cleared recordings + Hyper; a 2026-11-26 same-delivery A/B had our old
+		// 300 failing username-lookup 4/5 while 0 passed 5/5). The canonical's baked 300 is opt-in via
+		// sww_s024_300. (sww_s024_0 kept as a no-op name for back-compat; 0 is now the default.)
+		if !expOn(activity, "sww_s024_300") {
 			g = SetGridField(g, "s024", "0")
 		}
 	}

@@ -48,6 +48,7 @@ import (
 //	gofast flow                                  # one flow: our /sensor and our /sbsd (no external API)
 //	gofast flow --flows 10 --alternate           # Round A: alternate ours / bypass sensors per flow
 //	gofast flow --sensor bypass --sbsd ours      # any mix of providers
+//	gofast flow --flows 10 --sensor hyper --sbsd hyper --alternate --alternate-sbsd  # ours vs Hyper (sensor+SBSD), needs HYPER_API_KEY
 //	gofast flow --anchor off                     # what the app sends today: no anchorMs
 //	gofast flow --flows 10 --anchor alt          # interleave anchor on / off, totals per arm
 //
@@ -146,6 +147,29 @@ type flowConfig struct {
 	// default since 10-30: the flow GETs only the homepage (for the frsx xsrf cookie) and goes straight to POST
 	// /sso/login, so the www SBSD and sensors are no longer on the path to username-lookup.
 	www bool
+	// warmCookies: before any request, seed the accounts.zalando.com jar with the first-party client cookies a
+	// real returning browser always carries but a cold headless flow never does: _ga, _ga_<id>, FPID,
+	// X-Zalando-Client-Id, g_state, _gcl_au. Captured from a real-Chrome HAR (mainbrowserflow.har), whose lookup
+	// 200s during the same wave that 403s our cold jar. These are client-generated (random id + aged timestamp),
+	// not server-session tokens, so they are safe to synthesize. Default off so it is a clean A/B on lookup status.
+	warmCookies bool
+	// lookupNoAbck: expire _abck from the jar right before username-lookup, so the call rides zsso+csrf only.
+	// 2026-11-21 (powhttp replay, in-wave): a harvested real-browser jar 403s the lookup WHEN _abck is present
+	// (the replayed/low-trust _abck is itself halted), but 200s once _abck is dropped and only zsso+csrf remain.
+	// Our cold flow ships its own minted _abck → halted the same way. This tests whether dropping it rides the
+	// live zsso the /authenticate hops already gave us. Default off so it is a clean A/B on lookup status.
+	lookupNoAbck bool
+	// injectZsso / injectCsrf: seed a harvested real-browser zsso (and matching csrf-token) into the
+	// accounts.zalando.com jar right before username-lookup. zsso is a server-minted JWE we cannot forge, so the
+	// only way to test "does a trusted zsso pass our session in-wave?" is to inject a real one. Pair with
+	// --lookup-no-abck (the replay showed a present _abck halts; zsso+csrf alone passes).
+	injectZsso string
+	injectCsrf string
+	// warmPages: before ssoLogin, browse this many extra www.zalando.pl pages (with sensors + a realistic dwell
+	// between them) to accumulate _abck/device trust, the way a real shopper does before logging in. 2026-11-21:
+	// a cold browser straight to the lookup 403s in-wave, but one that BROWSES first passes => the wave gates on
+	// session warmth. Our flow goes straight (homepage + /nike/ only). Needs --www. --warm N.
+	warmPages int
 	// otp: after a username-lookup that answers "login" (a real account), request the e-mail one-time code by
 	// POSTing /api/sso/authentications/passcode, and report whether Akamai sent it or halted it. The flow's own
 	// (passing) session is the test: the app halts here (edge_error halt) with a thin/retried session, so this
@@ -227,6 +251,12 @@ func runFlow(args []string) error {
 		case "--otp":
 			cfg.otp = true
 			continue
+		case "--warm-cookies":
+			cfg.warmCookies = true
+			continue
+		case "--lookup-no-abck":
+			cfg.lookupNoAbck = true
+			continue
 		case "-v", "--verbose":
 			cfg.verbose = true
 			continue
@@ -307,6 +337,14 @@ func runFlow(args []string) error {
 			}
 		case "--proxy":
 			cfg.proxy = v
+		case "--inject-zsso":
+			cfg.injectZsso = v
+		case "--inject-csrf":
+			cfg.injectCsrf = v
+		case "--warm":
+			if cfg.warmPages, err = strconv.Atoi(v); err != nil {
+				return fmt.Errorf("--warm %s: want an integer", v)
+			}
 		case "--email":
 			cfg.email = v
 		case "--emails":
@@ -370,10 +408,14 @@ func runFlow(args []string) error {
 			return fmt.Errorf("flow: %s %q: %w", a, v, err)
 		}
 	}
-	for _, p := range []string{cfg.sensor, cfg.sbsd} {
-		if p != "ours" && p != "bypass" {
-			return fmt.Errorf("flow: provider %q: want ours or bypass", p)
-		}
+	// Both --sensor and --sbsd accept "hyper" (Hyper Solutions' /v2/sensor and /sbsd — wave/A/B debug arms
+	// like --pixel-provider hyper). A fair ours-vs-Hyper A/B names the SAME provider for both and alternates
+	// both: `--sensor hyper --sbsd hyper --alternate --alternate-sbsd`.
+	if cfg.sensor != "ours" && cfg.sensor != "bypass" && cfg.sensor != "hyper" {
+		return fmt.Errorf("flow: --sensor %q: want ours, bypass or hyper", cfg.sensor)
+	}
+	if cfg.sbsd != "ours" && cfg.sbsd != "bypass" && cfg.sbsd != "hyper" {
+		return fmt.Errorf("flow: --sbsd %q: want ours, bypass or hyper", cfg.sbsd)
 	}
 	// --alternate with --alternate-sbsd is one switch, not two: both flip on even flows, so the arms are
 	// "sensor+SBSD ours" vs "sensor+SBSD bypass" (Track C) when --sensor and --sbsd name the same provider.
@@ -407,8 +449,19 @@ func runFlow(args []string) error {
 		return fmt.Errorf("flow: --parallel %d needs a --proxy-list with at least %d lines (one exit IP per flow in flight, plus spares)",
 			cfg.parallel, 2*cfg.parallel)
 	}
-	if (cfg.sensor == "bypass" || cfg.sbsd == "bypass" || cfg.alternate || cfg.altSbsd) && cfg.bypassKey == "" {
+	// bypass.fast is reached when an arm is "bypass": named directly, or produced by --alternate (ours<->bypass)
+	// / --alternate-sbsd (ours<->bypass). A hyper arm's counterpart under alternation is ours (not bypass), so
+	// `--sensor hyper [--sbsd hyper] --alternate [--alternate-sbsd]` needs no bypass key.
+	usesBypass := cfg.sensor == "bypass" || cfg.sbsd == "bypass" ||
+		(cfg.alternate && cfg.sensor != "hyper") || (cfg.altSbsd && cfg.sbsd != "hyper")
+	if usesBypass && cfg.bypassKey == "" {
 		return fmt.Errorf("flow: bypass.fast is used but no key: pass --bypass-key or set BYPASS_API_KEY")
+	}
+	// --sensor hyper / --sbsd hyper call Hyper Solutions' /v2/sensor and /sbsd; without a key every call 401s and
+	// the Hyper arm is indistinguishable from an unreachable network. Refuse before any flow runs (same rule as
+	// --pixel-provider hyper).
+	if (cfg.sensor == "hyper" || cfg.sbsd == "hyper") && config.Get("HYPER_API_KEY") == "" {
+		return fmt.Errorf("flow: --sensor/--sbsd hyper needs HYPER_API_KEY in the environment (or .env / akm/.env)")
 	}
 	// --pixel-provider hyper calls Hyper Solutions' /pixel; without a key every POST would 401 and the
 	// A/B's "hyper" arm would be indistinguishable from an unreachable network. Refuse before any flow runs.
@@ -506,7 +559,9 @@ func (cfg *flowConfig) runParallel() []*clearSession {
 func (cfg *flowConfig) runOne(n int, out io.Writer) (*clearSession, error) {
 	prov := cfg.sensor
 	if cfg.alternate && n%2 == 0 {
-		prov = map[string]string{"ours": "bypass", "bypass": "ours"}[cfg.sensor]
+		// The "other" arm --alternate flips to: ours<->bypass, and hyper's counterpart is ours (so
+		// `--sensor hyper --alternate` is a clean ours-vs-Hyper clearing A/B, odd flows Hyper, even ours).
+		prov = map[string]string{"ours": "bypass", "bypass": "ours", "hyper": "ours"}[cfg.sensor]
 	}
 	proxy, line := cfg.proxy, -1
 	if cfg.proxies != nil {
@@ -548,7 +603,9 @@ func (cfg *flowConfig) runOne(n int, out io.Writer) (*clearSession, error) {
 	r.anchor = cfg.anchor && !(cfg.anchorAlt && n%2 == 0)
 	r.submitSensor = cfg.submitSensor == "on" || (cfg.submitSensor == "alt" && n%2 == 1)
 	if cfg.altSbsd && n%2 == 0 {
-		r.sbsdProv = map[string]string{"ours": "bypass", "bypass": "ours"}[cfg.sbsd]
+		// hyper's counterpart is ours, so `--sbsd hyper --alternate-sbsd` alternates hyper/ours (paired with
+		// --sensor hyper --alternate, that is the full-provider ours-vs-Hyper A/B).
+		r.sbsdProv = map[string]string{"ours": "bypass", "bypass": "ours", "hyper": "ours"}[cfg.sbsd]
 	}
 	switch cfg.sbsdCfi {
 	case "on", "off":
@@ -805,6 +862,9 @@ func newFlowRun(cfg *flowConfig, n int, sensorProv, proxy string, out io.Writer)
 	if err != nil {
 		return nil, fmt.Errorf("flow: tls client: %w", err)
 	}
+	if cfg.warmCookies {
+		flowSeedWarmCookies(c)
+	}
 	tr := &stdhttp.Transport{Proxy: nil}
 	if cfg.proxy != "" {
 		if pu, err := url.Parse(cfg.proxy); err == nil {
@@ -930,6 +990,11 @@ func (r *flowRun) run() error {
 		if err := r.solveAkamai(); err != nil {
 			return err
 		}
+		if r.cfg.warmPages > 0 {
+			if err := r.warmBrowse(r.cfg.warmPages); err != nil {
+				return fmt.Errorf("warm browse: %w", err)
+			}
+		}
 	}
 	authorize, err := r.ssoLogin()
 	if err != nil {
@@ -1007,6 +1072,43 @@ func (r *flowRun) publicIP() error {
 	json.Unmarshal(body, &out)
 	r.ip = out.IP
 	r.logf("ipify %d ip=%s", resp.StatusCode, r.ip)
+	return nil
+}
+
+// flowWarmPages are www.zalando.pl brand pages a shopper would browse before logging in (brand slugs like
+// /nike/ are reliably valid; category slugs vary and 404). Same-origin GETs.
+var flowWarmPages = []string{
+	"/nike/", "/adidas/", "/puma/", "/new-balance/", "/vans/",
+	"/converse/", "/reebok/", "/tommy-hilfiger/", "/calvin-klein/", "/asics/",
+}
+
+// warmBrowse visits up to n extra www pages (each: GET page -> load its akamai scripts -> post sensors),
+// dwelling a few seconds between them, to accumulate _abck/device trust before login — the "browse first" a
+// real shopper does. 2026-11-21: the in-wave lookup gate is session warmth; a cold straight-to-login flow
+// 403s. Pages that don't 200 (404 etc.) are skipped, not fatal. See flowConfig.warmPages. r.domain is still
+// the www origin here (set before the --www block).
+func (r *flowRun) warmBrowse(n int) error {
+	ref := r.origin + "/nike/"
+	done := 0
+	for i := 0; done < n && i < len(flowWarmPages); i++ {
+		page := flowWarmPages[i]
+		if err := r.visitShopPage(r.origin+page, "same-origin", ref, 0); err != nil {
+			r.logf("warm: skip %s (%v)", page, err)
+			continue
+		}
+		if err := r.loadPageScripts(false); err != nil {
+			r.logf("warm: scripts %s (%v)", page, err)
+			continue
+		}
+		if err := r.solveAkamai(); err != nil {
+			return err
+		}
+		ref = r.origin + page
+		done++
+		// Dwell like a human reading a page (3–8s) before the next navigation, so sensor timing looks real.
+		time.Sleep(time.Duration(3000+rand.Intn(5000)) * time.Millisecond)
+	}
+	r.logf("warm: browsed %d page(s) before login", done)
 	return nil
 }
 
@@ -1259,6 +1361,26 @@ func (r *flowRun) accountsConsents() error {
 }
 
 func (r *flowRun) usernameLookup() (next string, status int, err error) {
+	if u, perr := url.Parse(flowAccounts); perr == nil {
+		// Inject a harvested real-browser zsso (+csrf) before building the jar cookie header.
+		if r.cfg.injectZsso != "" {
+			r.c.SetCookies(u, []*http.Cookie{{Name: "zsso", Value: r.cfg.injectZsso}})
+		}
+		if r.cfg.injectCsrf != "" {
+			r.c.SetCookies(u, []*http.Cookie{{Name: "csrf-token", Value: r.cfg.injectCsrf}})
+			r.csrf = r.cfg.injectCsrf
+		}
+		if r.cfg.lookupNoAbck {
+			// Expire _abck so the lookup rides zsso+csrf only (see flowConfig.lookupNoAbck).
+			r.c.SetCookies(u, []*http.Cookie{{Name: "_abck", Value: "", MaxAge: -1, Expires: time.Unix(1, 0)}})
+		}
+		// Diagnosis: which cookies does our jar actually carry into the lookup?
+		var names []string
+		for _, c := range r.c.GetCookies(u) {
+			names = append(names, c.Name)
+		}
+		r.logf("username-lookup jar cookies: %s", strings.Join(names, " "))
+	}
 	body, _ := json.Marshal(map[string]string{"email": r.email})
 	req, _ := http.NewRequest(http.MethodPost, flowAccounts+"/api/sso/username-lookup", bytes.NewReader(body))
 	req.Header = flowHeaders(
@@ -1438,6 +1560,26 @@ func (r *flowRun) solveSbsdChallenge(ch flowChallenge) error {
 
 // sbsdPayload asks the configured SBSD provider for one body, with the input bypass.fast takes.
 func (r *flowRun) sbsdPayload(scriptURL, sbsdO string) (string, error) {
+	if r.sbsdProv == "hyper" {
+		// Hyper Solutions' /sbsd (docs.hypersolutions.co). uuid is the challenge v= param; the script goes as
+		// PLAIN text. We send the script each call (context is optional today); the returned context is unused.
+		// The flow posts this body with its own {"body":payload} wrapper and headers, like ours/bypass.
+		uuid := ""
+		if u, err := url.Parse(scriptURL); err == nil {
+			uuid = u.Query().Get("v")
+		}
+		payload, _, err := sensor.GenerateHyperSbsd(nil, config.Get("HYPER_API_KEY"), sensor.HyperSbsdRequest{
+			PageUrl: r.pageURL, UUID: uuid, UserAgent: flowUA, O: sbsdO, IP: r.ip,
+			AcceptLanguage: flowAcceptLanguage, Script: r.sbsdScript, ScriptUrl: scriptURL,
+		})
+		if err != nil {
+			return "", fmt.Errorf("sbsd hyper: %w", err)
+		}
+		if r.accounts {
+			r.sbsdWho["hyper"]++
+		}
+		return payload, nil
+	}
 	in := map[string]any{
 		"mode": "sbsd", "url": r.pageURL, "ua": flowUA, "script": base64.StdEncoding.EncodeToString([]byte(r.sbsdScript)),
 		"script_url": scriptURL, "sbsd_o": sbsdO, "accept_language": flowAcceptLanguage,
@@ -1590,6 +1732,26 @@ func (r *flowRun) postSensor(trigger string) (string, error) {
 
 // sensorData asks the flow's sensor provider for the next sensor of this page's sequence.
 func (r *flowRun) sensorData(abck, bmsz string) (string, error) {
+	if r.sensorProv == "hyper" {
+		// Hyper Solutions' /v2/sensor (docs.hypersolutions.co). Script on the first post, the returned context
+		// on every later one. The flow posts this body with the SAME headers it uses for ours/bypass, so only
+		// the sensor body differs — a fair clearing A/B.
+		req := sensor.HyperSensorRequest{
+			Abck: abck, Bmsz: bmsz, Version: "3", PageUrl: r.pageURL, UserAgent: flowUA,
+			ScriptUrl: r.sensorURL, AcceptLanguage: flowAcceptLanguage, IP: r.ip,
+		}
+		if r.sensorCtx != "" {
+			req.Context = r.sensorCtx
+		} else {
+			req.Script = r.sensorScript
+		}
+		payload, nextCtx, err := sensor.GenerateHyperSensor(nil, config.Get("HYPER_API_KEY"), req)
+		if err != nil {
+			return "", fmt.Errorf("sensor hyper: %w", err)
+		}
+		r.sensorCtx = nextCtx
+		return payload, nil
+	}
 	if r.sensorProv == "ours" {
 		in := map[string]any{
 			"abck": abck, "bmsz": bmsz, "version": "3", "pageUrl": r.pageURL, "userAgent": flowUA,
@@ -1815,6 +1977,36 @@ func (r *flowRun) ensureBmLso() {
 	}
 	u, _ := url.Parse(r.domain)
 	r.c.SetCookies(u, []*http.Cookie{{Name: "bm_lso", Value: fmt.Sprintf("%s~%d", bmSo, time.Now().UnixMilli())}})
+}
+
+// flowSeedWarmCookies seeds the jar with the first-party client cookies a real returning browser always carries
+// but a cold headless flow never does. Shapes captured from a real-Chrome HAR (mainbrowserflow.har) whose
+// username-lookup 200s during the same wave that 403s our cold jar. Only client-generated values are synthesized
+// (random id + an aged creation timestamp, so the browser looks days old, not newborn); server-session tokens
+// (zsso, _abck, bm_*) are left to the live session. See flowConfig.warmCookies; opt-in via --warm-cookies.
+func flowSeedWarmCookies(c tls_client.HttpClient) {
+	now := time.Now().Unix()
+	created := now - int64(8*24*3600+rand.Intn(6*24*3600)) // 8–14 days old, like a returning visitor
+	fpBytes := make([]byte, 32)
+	for i := range fpBytes {
+		fpBytes[i] = byte(rand.Intn(256))
+	}
+	uuid := fmt.Sprintf("%08x-%04x-4%03x-%04x-%012x", rand.Uint32(), rand.Uint32()&0xffff,
+		rand.Uint32()&0xfff, (rand.Uint32()&0x3fff)|0x8000, rand.Uint64()&0xffffffffffff)
+	cookies := []*http.Cookie{
+		{Name: "_ga", Value: fmt.Sprintf("GA1.1.%d.%d", 100000000+rand.Int63n(899999999), created)},
+		{Name: "_ga_8XX5HBC4Q8", Value: fmt.Sprintf("GS2.1.s%d$o%d$g1$t%d$j%d$l0$h%d",
+			now-int64(rand.Intn(300)), 3+rand.Intn(40), now, 30+rand.Intn(29), rand.Int31())},
+		{Name: "FPID", Value: fmt.Sprintf("FPID2.2.%s.%d", base64.StdEncoding.EncodeToString(fpBytes), created)},
+		{Name: "X-Zalando-Client-Id", Value: uuid},
+		{Name: "g_state", Value: `{"i_l":0}`},
+		{Name: "_gcl_au", Value: fmt.Sprintf("1.1.%d.%d", 100000000+rand.Int63n(899999999), created)},
+	}
+	for _, host := range []string{"https://accounts.zalando.com", "https://www.zalando.pl", "https://www.zalando.com"} {
+		if u, err := url.Parse(host); err == nil {
+			c.SetCookies(u, cookies)
+		}
+	}
 }
 
 // ---- plumbing ----------------------------------------------------------------------------------------

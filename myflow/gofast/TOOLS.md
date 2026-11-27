@@ -96,6 +96,6 @@ Deploy to akm with `deploy-akm.ps1` (pm2 flow printed by the script).
 it requests the e-mail one-time code (`POST /api/sso/authentications/passcode`) and the totals add an `otp sent`
 column (200/201 = Akamai sent the code, 403 = edge halt — the gate the app fails). One account per flow, round robin.
 
-Key flags: `--flows N --parallel N --www --chrome <major> --sensor ours|bypass --sbsd ours|bypass --alternate
+Key flags: `--flows N --parallel N --www --chrome <major> --sensor ours|bypass|hyper --sbsd ours|bypass|hyper --alternate
 --alternate-sbsd --submit-sensor on --otp --emails <file> --proxy-list <f> --gofast <url> --akm-key <k> --save-sensors <dir> --log <f>
 --email <addr>`. `--save-sensors` is what `valtable --runs`, `sbsd learn/import`, and `parse --harvest` consume.

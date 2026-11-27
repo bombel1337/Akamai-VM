@@ -190,6 +190,41 @@ func TestFlowPixelProviderNeedsHyperKey(t *testing.T) {
 	}
 }
 
+// TestFlowSensorHyperValidation pins the hyper arms' startup gates: --sensor hyper / --sbsd hyper need
+// HYPER_API_KEY (like --pixel-provider hyper) but, unlike bypass, need NO bypass key — a hyper arm's
+// counterpart under alternation is ours, never bypass. The full-provider ours-vs-Hyper A/B is
+// `--sensor hyper --sbsd hyper --alternate --alternate-sbsd`.
+func TestFlowSensorHyperValidation(t *testing.T) {
+	t.Chdir(t.TempDir()) // no .env in cwd or ./akm
+	t.Setenv("AKM_REMOTE", "")
+	t.Setenv("AKM_KEY", "")
+	t.Setenv("BYPASS_API_KEY", "")
+
+	// --sensor hyper (or --sbsd hyper) without HYPER_API_KEY must refuse before any flow runs.
+	t.Setenv("HYPER_API_KEY", "")
+	err := runFlow([]string{"--sensor", "hyper", "--flows", "1"})
+	if err == nil || !strings.Contains(err.Error(), "HYPER_API_KEY") {
+		t.Fatalf("--sensor hyper without HYPER_API_KEY: want HYPER_API_KEY error, got %v", err)
+	}
+	err = runFlow([]string{"--sbsd", "hyper", "--flows", "1"})
+	if err == nil || !strings.Contains(err.Error(), "HYPER_API_KEY") {
+		t.Fatalf("--sbsd hyper without HYPER_API_KEY: want HYPER_API_KEY error, got %v", err)
+	}
+
+	// With the key set, the full-provider ours-vs-Hyper A/B must NOT demand a bypass key (counterpart is ours).
+	t.Setenv("HYPER_API_KEY", "k")
+	err = runFlow([]string{"--sensor", "hyper", "--sbsd", "hyper", "--alternate", "--alternate-sbsd", "--flows", "2", "--gofast", "http://127.0.0.1:1"})
+	if err != nil && strings.Contains(err.Error(), "bypass.fast is used but no key") {
+		t.Fatalf("full-provider ours-vs-Hyper A/B must not need a bypass key, got %v", err)
+	}
+
+	// A bogus sbsd value is still rejected.
+	err = runFlow([]string{"--sbsd", "nope"})
+	if err == nil || !strings.Contains(err.Error(), "--sbsd") {
+		t.Fatalf("--sbsd nope: want an --sbsd value error, got %v", err)
+	}
+}
+
 // TestFlowPixelPostURL pins the Akamai-documented rewrite: /akam/13/<id> -> /akam/13/pixel_<id>.
 func TestFlowPixelPostURL(t *testing.T) {
 	cases := []struct {

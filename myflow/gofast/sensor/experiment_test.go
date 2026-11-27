@@ -810,13 +810,16 @@ func TestExperimentClickEnd(t *testing.T) {
 
 func TestExperimentSwwAndFfs(t *testing.T) {
 	def := experimentSession(t, "", 1791618815651)
-	p := experimentSession(t, "sww_s024_0,ffs_empty", 1791618815651)
-	if !strings.Contains(def[1]["sww"], `\"s024\":300`) && !strings.Contains(def[1]["sww"], `"s024":300`) {
-		t.Fatalf("default sww does not carry s024 300: %.80s", def[1]["sww"])
+	// sww.s024 default is now 0 (the cleared recordings + Hyper; 2026-11-26 same-delivery A/B had 300 failing
+	// username-lookup 4/5, 0 passing 5/5). The canonical's baked 300 is opt-in via sww_s024_300.
+	if !strings.Contains(def[1]["sww"], `"s024":0`) && !strings.Contains(def[1]["sww"], `\"s024\":0`) {
+		t.Fatalf("default sww does not carry s024 0: %.80s", def[1]["sww"])
 	}
-	if !strings.Contains(p[1]["sww"], `"s024":0`) && !strings.Contains(p[1]["sww"], `\"s024\":0`) {
-		t.Errorf("sww_s024_0: sww = %.80s", p[1]["sww"])
+	p300 := experimentSession(t, "sww_s024_300", 1791618815651)
+	if !strings.Contains(p300[1]["sww"], `"s024":300`) && !strings.Contains(p300[1]["sww"], `\"s024\":300`) {
+		t.Errorf("sww_s024_300: sww = %.80s", p300[1]["sww"])
 	}
+	p := experimentSession(t, "ffs_empty", 1791618815651)
 	if flatStr(p[1], "ffs") != "" || flatStr(p[1], "inf") != "" || flatStr(def[1], "ffs") == "" {
 		t.Errorf("ffs_empty: ffs %q inf %q (default ffs %q)", flatStr(p[1], "ffs"), flatStr(p[1], "inf"), flatStr(def[1], "ffs"))
 	}

@@ -231,13 +231,23 @@ var chromeUACH = map[string]struct {
 	// 157 — real Chrome 157.0.8103.51 in browser12listopadflow.har (11-12): sec-ch-ua and
 	// sec-ch-ua-full-version-list headers; GREASE "Not-A.Brand" v99 first, as the rule predicts.
 	"157": {"8103.51", []brandEntry{{"Not-A.Brand", "99"}, {"Google Chrome", ""}, {"Chromium", ""}}},
+	// 158 — real Chrome 158.0.8127.37 in rc_login1.har (11-21): sec-ch-ua decoded as
+	// `"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"`. GREASE "Not.A/Brand" v24 in
+	// the MIDDLE, Chromium first — exactly what chromeBrandsFor(158) predicts (seed%11=4 -> ".", %3=2 ->
+	// "24", order %6=2 -> {1,0,2}). Verified against the live body, not just the rule.
+	"158": {"8127.37", []brandEntry{{"Chromium", ""}, {"Not.A/Brand", "24"}, {"Google Chrome", ""}}},
 }
 
 // ChromeMajor is the Chrome release our own clients present (gofast flow; the default UA of the tools). bypass.fast
 // answers SBSD on new builds only for a current Chrome: on 10-29 its 154 UA got `sbsd_missing_signals` where 156
 // got bodies. Moving to a new release = add its line above and change this. 157 since 11-13: the 11-12 A-B-B-A
 // measured UA 157 over the fork's Chrome_157 TLS at 14/20 lookups vs 156 over the same TLS at 1/20.
-const ChromeMajor = "157"
+// 158 since 11-21: the live app + real-Chrome capture (rc_login1.har) report din.ua = Chrome/158.0.8127.37,
+// so our identity must follow. CAVEAT: the tls-client fork has NO Chrome_158 profile (only 150/152/157), so the
+// handshake still rides Chrome_157 (flow.go, wredpin.go, tlsfp.go). That is safe ONLY if Chrome's ClientHello is
+// unchanged 157->158 (it usually is between majors) — verify live with `gofast tlsfp` against a real 158 before
+// trusting it. A/B the identity flip with `flow --chrome 157` (157 stays in chromeUACH above).
+const ChromeMajor = "158"
 
 // ChromeUA is the Windows Chrome user agent of a major ("" = ChromeMajor).
 func ChromeUA(major string) string {
@@ -293,6 +303,8 @@ func ChromeFullVersion(major string) string {
 // A major missing here has only its chromeUACH build.
 var chromeBuildsSeen = map[string][]string{
 	"156": {"8078.48", "8078.49", "8078.73", "8078.74", "8078.76", "8078.79"},
+	// 158 — only 8127.37 seen so far (rc_login1.har, 11-21). Add more patch builds as real bodies show them.
+	"158": {"8127.37"},
 }
 
 // PickChromeFullVersion draws a uaFullVersion of the major from the builds seen on it ("" for a major with no

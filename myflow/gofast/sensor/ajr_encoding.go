@@ -49,6 +49,10 @@ type AjrEncoding struct {
 	// subtracted from the digit-ops result.
 	Mod    int `json:"mod,omitempty"`
 	Offset int `json:"offset,omitempty"`
+	// Div is the divisor of the ratemul head: btoa(R * floor(delt/Div)). It is a baked constant of the
+	// delivery variant (see RateMulAjr), read off its posts. 0 means the original 60 (so encodings cached
+	// before Div existed still mean div 60); the 2026-11-24 variant X6yVtDP… bakes 1 (head = R*delt).
+	Div int `json:"div,omitempty"`
 }
 
 // ajrCols is the width of the ajr row: a picked mouse row keeps its five numeric columns, and the no-row
@@ -131,7 +135,13 @@ func (a AjrEncoding) Valid() error {
 		}
 		return fmt.Errorf("unsupported ajr digitops encoding (mod %d, offset %d)", a.Mod, a.Offset)
 	}
-	if (a.Kind == "sha256-sum" || a.Kind == "product" || a.Kind == "sum" || a.Kind == "charsum" || a.Kind == "charsum-bare" || a.Kind == "sqrt" || a.Kind == "ratemul" || a.Kind == "sha256-delt") && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Mod == 0 && a.Offset == 0 {
+	if a.Kind == "ratemul" {
+		if a.Div >= 0 && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Mod == 0 && a.Offset == 0 {
+			return nil
+		}
+		return fmt.Errorf("unsupported ajr ratemul encoding (div %d)", a.Div)
+	}
+	if (a.Kind == "sha256-sum" || a.Kind == "product" || a.Kind == "sum" || a.Kind == "charsum" || a.Kind == "charsum-bare" || a.Kind == "sqrt" || a.Kind == "sha256-delt") && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Mod == 0 && a.Offset == 0 && a.Div == 0 {
 		return nil
 	}
 	if a.Kind == "rotate-tail" && a.Start >= 0 && a.Start < ajrCols && a.Rotate >= 0 && a.Start+a.Rotate <= ajrCols {
@@ -296,6 +306,7 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 	deltDiv := map[string]bool{} // distinct comma-list samples that are delt's own divisor pairs
 	var deltDivLimits map[int]bool // the caps every one of them allows (intersection)
 	shaDelt := map[string]bool{}   // distinct 64-hex samples that are hex(sha256(str(delt))) of their own grid
+	rmLo, rmHi := 1, rateMulMaxDiv // intersected divisor range of the ratemul posts (see rateMulDivRange)
 	for _, wire := range payloads {
 		d := DecodeV3(wire)
 		if !d.OK || d.Section0 != version {
@@ -319,6 +330,18 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 				twoPart[kind] = map[string]bool{}
 			}
 			twoPart[kind][sample] = true
+			if kind == "ratemul" {
+				if head, r, delt, ok := rateMulPost(sample, grid); ok {
+					if lo, hi, ok2 := rateMulDivRange(head, r, delt); ok2 {
+						if lo > rmLo {
+							rmLo = lo
+						}
+						if hi < rmHi {
+							rmHi = hi
+						}
+					}
+				}
+			}
 			continue
 		}
 		if isCommaInts(sample) {
@@ -427,6 +450,12 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 			if len(samples) > 0 || len(seen) < 2 {
 				return nil, fmt.Errorf("ajr encoding unresolved: %d %s samples beside %d row-based ones", len(seen), kind, len(samples))
 			}
+			if kind == "ratemul" {
+				if rmLo > rmHi {
+					return nil, fmt.Errorf("ajr encoding unresolved: ratemul posts pin no common divisor")
+				}
+				return &AjrEncoding{Kind: "ratemul", Div: rateMulDivForRange(rmLo, rmHi)}, nil
+			}
 			return &AjrEncoding{Kind: kind}, nil
 		}
 	}
@@ -454,7 +483,7 @@ func RowlessAjr(enc *AjrEncoding, rng interface{ Intn(int) int }, delt int, ua s
 	case "sqrt":
 		return SqrtAjr(10000+rng.Intn(100000), delt), true
 	case "ratemul":
-		return RateMulAjr(10000+rng.Intn(100000), delt), true
+		return RateMulAjr(10000+rng.Intn(100000), delt, enc.Div), true
 	case "delt-divisors":
 		return DeltDivisorsAjr(enc.Limit, delt), true
 	case "sha256-delt":
@@ -661,15 +690,79 @@ const rateMulDiv = 60
 // own six posts in the wred sandbox (captures/sandbox/unsettled_hZGdO0731…json): every one matches against its
 // own mst.delt, e.g. delt 3208, R 44646 -> btoa(44646*53) = "MjM2NjIzOA==|44646", and delt 26 -> "MA==|51077".
 // It does not read the UA. Pinned against those posts in ajrratemul_test.go.
-func RateMulAjr(r, delt int) string {
-	return base64.StdEncoding.EncodeToString([]byte(strconv.Itoa(rateMulHead(r, delt)))) + "|" + strconv.Itoa(r)
+func RateMulAjr(r, delt, div int) string {
+	return base64.StdEncoding.EncodeToString([]byte(strconv.Itoa(rateMulHead(r, delt, div)))) + "|" + strconv.Itoa(r)
 }
 
-func rateMulHead(r, delt int) int {
+// rateMulHead is R * floor(delt/div); div 0 means the original 60 (see rateMulDiv), so encodings cached
+// before Div existed keep meaning div 60.
+func rateMulHead(r, delt, div int) int {
+	if div <= 0 {
+		div = rateMulDiv
+	}
 	if delt <= 0 {
 		return 0
 	}
-	return r * (delt / rateMulDiv)
+	return r * (delt / div)
+}
+
+// rateMulMaxDiv caps the open end of a post's divisor range (q==0 is consistent with any div > delt).
+const rateMulMaxDiv = 1 << 30
+
+// rateMulDivRange is the set of divisors a single ratemul post (R * floor(delt/div)) is consistent with,
+// as an inclusive [lo, hi] range. head must be R times an integer q in [0, delt]; then floor(delt/div)==q
+// holds for div in [delt/(q+1)+1, delt/q], or [delt+1, ∞) when q==0. Intersecting the ranges of several
+// posts pins the delivery's one baked divisor — a single post rarely does (e.g. delt 100, div 60 and div 100
+// both give q 1). Not UA-dependent.
+func rateMulDivRange(head, r, delt int) (lo, hi int, ok bool) {
+	if r <= 0 || head < 0 || head%r != 0 {
+		return 0, 0, false
+	}
+	q := head / r
+	if q < 0 || q > delt {
+		return 0, 0, false
+	}
+	if q == 0 {
+		return delt + 1, rateMulMaxDiv, true
+	}
+	lo, hi = delt/(q+1)+1, delt/q
+	if lo < 1 || lo > hi {
+		return 0, 0, false
+	}
+	return lo, hi, true
+}
+
+// rateMulPost pulls (head, R, delt) from a two-part base64 sample and its grid, for divisor inference.
+func rateMulPost(sample, grid string) (head, r, delt int, ok bool) {
+	parts := strings.Split(sample, "|")
+	if len(parts) != 2 {
+		return 0, 0, 0, false
+	}
+	r, errR := strconv.Atoi(parts[1])
+	dec, errB := base64.StdEncoding.DecodeString(parts[0])
+	if errR != nil || errB != nil {
+		return 0, 0, 0, false
+	}
+	head, errH := strconv.Atoi(string(dec))
+	deltRaw, okD := GetGridField(grid, "delt")
+	delt, errD := strconv.Atoi(deltRaw)
+	if errH != nil || !okD || errD != nil {
+		return 0, 0, 0, false
+	}
+	return head, r, delt, true
+}
+
+// rateMulDivForRange picks the baked divisor from the intersected [lo, hi]: the original 60 when it still
+// fits (stored as Div 0 for back-compat), else 1 (the 2026-11-24 head = R*delt), else the low end.
+func rateMulDivForRange(lo, hi int) int {
+	switch {
+	case lo <= 60 && 60 <= hi:
+		return 0
+	case lo <= 1 && 1 <= hi:
+		return 1
+	default:
+		return lo
+	}
 }
 
 // CharsumBareAjr is the whole ajr value of the 2026-10-19 accounts delivery (Vk87+6as…): CharsumAjr's head
@@ -825,14 +918,16 @@ func twoPartKind(sample, grid string) (string, error) {
 			sample, charsumHead(r, delt, ua), sqrtHead(r, delt), delt)
 	}
 
-	// Base64-wrapped head: ratemul (btoa(R * floor(delt/60))), does not read the UA.
+	// Base64-wrapped head: ratemul (btoa(R * floor(delt/Div))), does not read the UA. The divisor is a baked
+	// constant of the variant (60 originally, 1 for the 2026-11-24 X6yVtDP… delivery where head = R*delt); it
+	// is inferred per post from head/R and pinned across posts by AjrEncodingFromPayloads.
 	if dec, err := base64.StdEncoding.DecodeString(parts[0]); err == nil {
 		if head, err := strconv.Atoi(string(dec)); err == nil {
-			if head == rateMulHead(r, delt) {
+			if _, _, ok := rateMulDivRange(head, r, delt); ok {
 				return "ratemul", nil
 			}
-			return "", fmt.Errorf("two-part ajr %q: base64 head %d matches no known rule (ratemul would be %d for delt %d, R %d)",
-				sample, head, rateMulHead(r, delt), delt, r)
+			return "", fmt.Errorf("two-part ajr %q: base64 head %d is not R*floor(delt/div) for any div (delt %d, R %d)",
+				sample, head, delt, r)
 		}
 	}
 	return "", fmt.Errorf("two-part ajr %q is not two numbers", sample)
@@ -907,7 +1002,11 @@ func (a AjrEncoding) Describe() string {
 	case "sqrt":
 		return "floor(sqrt(delt*R)), two-part"
 	case "ratemul":
-		return fmt.Sprintf("btoa(R * floor(delt/%d)), two-part", rateMulDiv)
+		div := a.Div
+		if div <= 0 {
+			div = rateMulDiv
+		}
+		return fmt.Sprintf("btoa(R * floor(delt/%d)), two-part", div)
 	case "delt-divisors":
 		return fmt.Sprintf("divisor pairs of delt, limit %d", a.Limit)
 	case "sha256-delt":
