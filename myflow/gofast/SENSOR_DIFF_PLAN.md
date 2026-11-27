@@ -151,3 +151,15 @@ This is a **small hardening item, not the blocker.** The missing *functionality*
 [FIX_PLAN.md](FIX_PLAN.md) **G1** — passing protected actions during a wave, which no HTTP-only lever
 fixes (zsso confirmed dead 11-22). Spend here only to close the meta question honestly, then return to
 G1-O2 (the wave-gated local-browser sidecar) as the real fix.
+
+## wire.meta — RULED OUT as a defect (measured, 2026-11-27)
+
+The default-config A/B run (runs/ab-hyper3, no --exp) passed ours username-lookup **5/5** with ours
+`wire.meta` UNCHANGED (B/F zeroed on p0, donor magnitude). Passing 5/5 while carrying our own meta is
+direct measured proof `wire.meta` is NOT invalid and NOT a lookup-gating field — so it is not one of the
+"invalid or noised" spots to fix. Independently, Akamai's cleared vendor fixture zeros meta B/F on post 0
+exactly like ours. Changing it to match Hyper would break vendor conformance for no measured gain.
+
+Final tally of the flagged sensor values: FIXED = mst.fct (3→1), sww.s024 (300→0). MEASURED-CORRECT /
+device-noise, left as-is = wire.meta, fwd.ssh, sww.ext, inf, s017. Result: ours clears _abck AND passes
+username-lookup 5/5 = Hyper on the shipped defaults (committed f0a4300).
