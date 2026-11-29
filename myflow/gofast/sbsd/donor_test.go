@@ -36,7 +36,7 @@ func TestWithDonorOnEveryStoredTemplate(t *testing.T) {
 			enc := tpl.EncodesValues()
 			gpus := map[string]bool{}
 			for i := 0; i < 10; i++ {
-				m, d := tpl.WithDonor(pool, rng)
+				m, d := tpl.WithDonor(pool, rng, rng)
 				if d == nil {
 					break
 				}

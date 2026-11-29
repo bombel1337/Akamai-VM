@@ -352,7 +352,10 @@ func gen64Hex(rng *rand.Rand) string {
 // penalty-boxed the accounts/IPs (serve_sbsd.go); generating them is what makes per-session rotation safe. Every
 // signal carrying a rotated role gets the new value under its own shift and separator; the GPU strings come
 // together or not at all. Reports the donor drawn (nil: nothing to replace, the post is returned as it was).
-func (f *FirstPost) WithDonor(pool *DonorPool, rng *rand.Rand) (*FirstPost, *Device) {
+// WithDonor rotates in a donor device. pickRng selects WHICH donor (the device identity: GPU/vendor/media/
+// platform) and should be seeded PER SESSION by the caller so every /sbsd call of one session lands on the
+// same device; rng generates the per-call session-unique values (heap, list, hashes) and stays per-call.
+func (f *FirstPost) WithDonor(pool *DonorPool, rng, pickRng *rand.Rand) (*FirstPost, *Device) {
 	if pool == nil || len(pool.Devices) == 0 {
 		return f, nil
 	}
@@ -391,7 +394,7 @@ func (f *FirstPost) WithDonor(pool *DonorPool, rng *rand.Rand) (*FirstPost, *Dev
 	if len(cands) == 0 || !has(roleRenderer) || !has(roleVendor) {
 		return f, nil
 	}
-	d := pool.Devices[cands[rng.Intn(len(cands))]]
+	d := pool.Devices[cands[pickRng.Intn(len(cands))]] // device identity: per-session (caller-seeded)
 	// the memory limit tracks the machine, so take the donor's when it has one (else keep the template's, which
 	// stays coherent with its own deviceMemory signal)
 	limit := ""
@@ -458,16 +461,20 @@ func (f *FirstPost) FixNetRTT() int {
 
 // BuildBodyRotated is level 1 (LevelFresh) with a donor device, a drawn Chrome patch build of the client's major,
 // and the rtt fix, per body. ua "" keeps the template's Chrome.
-func BuildBodyRotated(b Build, scriptURL, pageURL, ua string, now time.Time, rng *rand.Rand, pool *DonorPool) (string, error) {
+// BuildBodyRotated builds a level-1 body with a rotated donor device. rng drives the per-call session-unique
+// values; deviceRng selects the DEVICE identity (donor + Chrome full version) and must be seeded PER SESSION so
+// every /sbsd call of one session (www then accounts) lands on the SAME device — seeding it per-call made the
+// device jump mid-session (a consistency signal the protected lookup reads).
+func BuildBodyRotated(b Build, scriptURL, pageURL, ua string, now time.Time, rng, deviceRng *rand.Rand, pool *DonorPool) (string, error) {
 	return buildBody(b, scriptURL, pageURL, ua, func(base *FirstPost) (*FirstPost, error) {
 		m, err := base.Mutate(LevelFresh, now, rng, nil)
 		if err != nil {
 			return nil, err
 		}
-		m, _ = m.WithDonor(pool, rng)
+		m, _ = m.WithDonor(pool, rng, deviceRng)
 		m.FixNetRTT()
 		if major := sensor.ChromeMajorOf(ua); major != "" {
-			if full := sensor.PickChromeFullVersion(major, rng); full != "" {
+			if full := sensor.PickChromeFullVersion(major, deviceRng); full != "" {
 				if _, err := m.SetChromeFull(major, full); err != nil {
 					return nil, fmt.Errorf("sbsd: chrome %s: %w", full, err)
 				}

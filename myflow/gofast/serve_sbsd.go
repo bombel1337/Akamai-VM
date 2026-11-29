@@ -1,6 +1,7 @@
 package main
 
 import (
+	"hash/fnv"
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
@@ -408,8 +409,14 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 		if config.Get("GOFAST_SBSD_ROTATE") == "0" {
 			body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
 		} else {
-			now := sbsdNow(req.NowMs) // seeds the draws as sbsdMakeBody does, so a pinned nowMs pins the body
-			body, err = sbsd.BuildBodyRotated(b, req.ScriptURL, req.URL, ua, now, rand.New(rand.NewSource(now.UnixNano())), sbsd.EmbeddedDonors())
+			now := sbsdNow(req.NowMs) // seeds the per-call draws as sbsdMakeBody does, so a pinned nowMs pins the body
+			// The DEVICE is seeded from the SESSION (sbsd_o/bm_so), not per-call `now`, so every /sbsd call of one
+			// session (www then accounts) lands on the SAME device. Seeding it from `now` made the device jump
+			// mid-session (2026-11-29 bypass A/B: www SBSD DPR1/Intel vs accounts SBSD DPR1.25/NVIDIA in ONE
+			// session) — an impossible-for-one-browser signal the protected lookup reads. The comment's stated
+			// intent was always "a fresh real device PER SESSION".
+			deviceRng := rand.New(rand.NewSource(sbsdDeviceSeed(req.SbsdO)))
+			body, err = sbsd.BuildBodyRotated(b, req.ScriptURL, req.URL, ua, now, rand.New(rand.NewSource(now.UnixNano())), deviceRng, sbsd.EmbeddedDonors())
 			if err != nil { // a build whose device the rotator cannot read: keep serving with the stored template
 				fmt.Fprintf(os.Stderr, "gofast serve: sbsd rotate fell back to the stored template: %v\n", err)
 				body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
@@ -883,4 +890,13 @@ func sbsdSwapInput(cur, prev []byte, k int) (sbsdSwapped, error) {
 	}
 	out, err := json.Marshal(c)
 	return sbsdSwapped{raw: out, scriptURL: curURL}, err
+}
+
+// sbsdDeviceSeed derives a stable int64 seed from the session's sbsd_o/bm_so cookie, so the rotated SBSD
+// device is constant across a session's /sbsd calls (www then accounts) and varies only between sessions.
+// Empty o (should not happen — sbsd_o is required) falls back to a fixed seed rather than a per-call one.
+func sbsdDeviceSeed(o string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("sbsd-device|" + o))
+	return int64(h.Sum64())
 }
