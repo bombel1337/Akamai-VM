@@ -508,7 +508,7 @@ func TestCloneF3Open(t *testing.T) {
 			rand.New(rand.NewSource(0)), act)
 		return strings.Split(wire, ";")[3]
 	}
-	recorded := post0F3("clone_f3_closed,grid_clone") // the pool recording's own f3 (opt-out restores it)
+	recorded := post0F3("grid_clone") // the pool recording's own f3, unmodified
 	if recorded == "2048" {
 		t.Fatalf("the drawn recording already carries f3 2048; the test cannot tell the toggle apart")
 	}
@@ -516,13 +516,11 @@ func TestCloneF3Open(t *testing.T) {
 	if len(unknown) > 0 {
 		t.Fatalf("unknown toggles in default arm: %v", unknown)
 	}
-	// Default now sends Chrome's/the vendor fixture's opening-post 2048 (was the donor's recorded value);
-	// bypass.har (a passing login) sends 2048 too. clone_f3_closed restores the donor's recorded value.
-	if def := post0F3(norm); def != "2048" {
-		t.Errorf("default arm post 0 f3 = %s, want 2048 (vendor/Chrome opening-post; donor recorded %s)", def, recorded)
+	if def := post0F3(norm); def != recorded {
+		t.Errorf("default arm (toggle off) post 0 f3 = %s, want the recorded %s (not Chrome's 2048)", def, recorded)
 	}
 	if on := post0F3("clone_f3_open,grid_clone"); on != "2048" {
-		t.Errorf("clone_f3_open (now a no-op) post 0 f3 = %s, want 2048", on)
+		t.Errorf("clone_f3_open post 0 f3 = %s, want 2048", on)
 	}
 }
 
