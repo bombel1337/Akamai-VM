@@ -203,3 +203,20 @@ is the live-browser gate (FIX_PLAN G1 / lookup-403-1111-is-sbsd), NOT a sensor-f
 Hyper's pass rate in BOTH regimes: clearing window 5/5=5/5 (ab-hyper3), wave window 0/5=0/5 (this). No sensor
 value can win a wave Hyper also loses; that leg needs a real browser (G1-O2). Conclusion: there is no
 pass-rate or field gap vs Hyper; the only real gap was LATENCY (SBSD node spawn), fixed by the warm worker.
+
+## bypass.har check — cause established (2026-11-29)
+
+bypass.har = a fully passing login. Decoded + compared vs ours:
+- Early sensor fields (p0-p2): ours = Hyper = bypass (identical tcd/pte/te/pc/kc/mc, meta, etc.).
+- One divergence from the authoritative refs: wire.field3 on p0 (ours 0 vs vendor-fixture/bypass/real-Chrome/
+  our-canonical 2048). FIXED: grid_clone p0 f3=2048 default (commit e846bdc).
+- The only field bypass FILLS that ours leaves empty = submit-post tcd/pte/te. CLOSED as a measured dead end:
+  login.go:654-659 records a 2026-11-05 A/B where filling them HURT lookup (87.5% -> 74%); Hyper carries them
+  empty too, like ours.
+- No 2nd sensor/pixel/GTM in bypass; zsso is set only AFTER login (not a pre-lookup token).
+
+CONCLUSION: no sensor-field cause for "bypass passes, ours doesn't". Ours is at parity with the passing
+providers; the one thing bypass does differently (submit interaction) hurts if copied. bypass.har is a
+clear-window capture and ours passes in clear windows (5/5); the residual failures are WAVES (Hyper fails too,
+0/5) = the live-browser gate (FIX_PLAN G1), not the generator. Definitive same-window check if wanted:
+`--sensor ours --sbsd ours --alternate --alternate-sbsd` (ours vs bypass.fast).
