@@ -163,3 +163,22 @@ exactly like ours. Changing it to match Hyper would break vendor conformance for
 Final tally of the flagged sensor values: FIXED = mst.fct (3→1), sww.s024 (300→0). MEASURED-CORRECT /
 device-noise, left as-is = wire.meta, fwd.ssh, sww.ext, inf, s017. Result: ours clears _abck AND passes
 username-lookup 5/5 = Hyper on the shipped defaults (committed f0a4300).
+
+## Performance (latency) — the real ours-vs-Hyper gap (2026-11-29)
+
+ab-hyper3 (post fct/s024 fix) showed **pass-rate PARITY** (ours 5/5 = Hyper 5/5 on every column) but a large
+**latency** gap in the log timings:
+- SBSD per body: ours ~1539-2053 ms vs Hyper ~74-79 ms (~20-27x)
+- sensor #1 (cold delivery, node akrun resolve): up to ~3542 ms vs ~84 ms (one-time per version, then cached)
+- sensor #2/#3 (warm): ours ~34-180 ms vs ~23-25 ms
+
+Root cause of the SBSD gap: we spawned a fresh `node` per /sbsd checksum call (node cold start measured
+0.3-0.8 s here + jsdom load on the server, paid EVERY body). FIX: the warm persistent node worker
+(sbsd_worker.go / jsrun/sbsdworker.js) existed behind GOFAST_NODE_WORKER=1 but was OFF; made it the DEFAULT
+(commit 4367cf5; GOFAST_NODE_WORKER=0 opts out). Byte-identical (TestGolden incl. sbsd.json unchanged),
+graceful fallback to spawn on failure. No app/deploy change — redeploy and the SBSD latency drops.
+
+Field comparison after the fct/s024 fix: the ONLY remaining non-noise sensor-field difference is wire.meta,
+and it is NOT a defect (ours matches our real pool recordings AND the vendor fixture on the p0-zeroing, and
+passes 5/5). Secondary latency items still open: sensor cold-delivery akrun (one-time, cached) and the ~100 ms
+warm-sensor gap (pure-Go path) — minor vs the SBSD win.
