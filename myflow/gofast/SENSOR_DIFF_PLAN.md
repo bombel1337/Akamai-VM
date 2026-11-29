@@ -220,3 +220,21 @@ providers; the one thing bypass does differently (submit interaction) hurts if c
 clear-window capture and ours passes in clear windows (5/5); the residual failures are WAVES (Hyper fails too,
 0/5) = the live-browser gate (FIX_PLAN G1), not the generator. Definitive same-window check if wanted:
 `--sensor ours --sbsd ours --alternate --alternate-sbsd` (ours vs bypass.fast).
+
+## bypass.har — THE CAUSE FOUND + FIXED (2026-11-30): SBSD device changed mid-session
+
+A clean same-window ours-vs-bypass A/B (delivery xvgbDV8l, runs/ab-bypass2) — with the f3 regression
+reverted — showed the real gap: ours username-lookup 0/5 vs bypass 5/5, both clearing _abck, both SBSD
+accepted, SENSOR FIELDS AT PARITY. Decoding ours's SBSD bodies for ONE session exposed the device CHANGING
+mid-session: www SBSD = DPR 1 / Intel, accounts SBSD = DPR 1.25 / Intel->NVIDIA. Impossible for one browser.
+
+Root cause: BuildBodyRotated's device draw was seeded from the per-call now.UnixNano() (serve_sbsd.go), so
+every /sbsd call drew a new device. FIX (commit f7e4156): thread a device rng seeded from the session's
+sbsd_o/bm_so (sbsdDeviceSeed); the donor pick (GPU/vendor/media/platform) is now constant across a session's
+www+accounts calls and varies only between sessions; per-call noise (heap/list/hashes) stays per-call. Golden
+sbsd.json regenerated; sensor goldens unchanged; sbsd tests pass (pre-existing codex TestWithDonorGenerates-
+SessionUnique failure is unrelated). NEXT: re-run the ours-vs-bypass A/B to confirm ours lookup climbs to 5/5.
+
+(Also this round: the earlier f3=2048 default was a REGRESSION — it broke _abck clearing by mismatching the
+grid_clone donor body's f3=0 prefix; reverted in 9f85e5a. Lesson: f3 is a prefix field; a clone's body is a
+recording, so the prefix must match the recorded body — can't override it like a grid field.)
