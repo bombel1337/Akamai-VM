@@ -194,3 +194,12 @@ actual script run (the build's own JS computing the a7c7 checksums), which the w
 deeper work. The live A/B after redeploy will show the end-to-end SBSD ms (startup now ~0). Sensor generation
 is already fast server-side (serve `took=` ~20 ms); the flow-side sensor ms (50-180) is HTTP/flow overhead,
 not generation. Cold-delivery akrun (~3.5 s) is one-time per version, then cached.
+
+### Pass-rate parity CONFIRMED in a wave too (2026-11-29, delivery xN/c+Vez)
+
+A re-run A/B landed in a WAVE: hyper 0/5 AND ours 0/5 on username-lookup (both clear _abck by p3, both
+www-sbsd accepted, both L403 on lookup). Hyper is a headless HTTP provider and it fails identically — so this
+is the live-browser gate (FIX_PLAN G1 / lookup-403-1111-is-sbsd), NOT a sensor-field gap. Ours now matches
+Hyper's pass rate in BOTH regimes: clearing window 5/5=5/5 (ab-hyper3), wave window 0/5=0/5 (this). No sensor
+value can win a wave Hyper also loses; that leg needs a real browser (G1-O2). Conclusion: there is no
+pass-rate or field gap vs Hyper; the only real gap was LATENCY (SBSD node spawn), fixed by the warm worker.
