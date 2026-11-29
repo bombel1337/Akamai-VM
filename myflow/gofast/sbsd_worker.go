@@ -22,11 +22,12 @@ import (
 // gate on the 1-2 s target). nodeWorker keeps ONE node process alive (jsrun/sbsdworker.js) and hands it each request
 // over stdin/stdout, so only the actual script run costs anything after the first call.
 //
-// GOFAST_NODE_WORKER=1 turns it on; it is OFF by default. When off — or when the worker dies, hangs, or errs — the
-// caller (runSbsdOracle) falls back to the per-request spawn, so nothing regresses unless the flag is set and the
-// worker is healthy.
+// The worker is ON by default (GOFAST_NODE_WORKER=0 opts out). When off — or when the worker dies, hangs, or errs —
+// the caller (runSbsdOracle) falls back to the per-request spawn, so nothing regresses: the warm path is byte-identical
+// and degrades gracefully. It was made the default on 2026-11-29 after an ours-vs-Hyper A/B showed our per-request
+// `node` spawn costing ~1.5-2 s per SBSD body vs Hyper's ~75 ms; the worker removes node's per-call startup.
 
-func nodeWorkerEnabled() bool { return config.Get("GOFAST_NODE_WORKER") == "1" }
+func nodeWorkerEnabled() bool { return config.Get("GOFAST_NODE_WORKER") != "0" }
 
 type nodeWorker struct {
 	mu     sync.Mutex

@@ -126,6 +126,7 @@ AKM_HISTORY_DAYS=30
 GOFAST_ADDR=127.0.0.1:8190
 # GOFAST_HOME=data          (the default: the data folder beside the exe)
 # production calls no external API: no BYPASS_API_KEY, GOFAST_SBSD_AUTOLEARN or GOFAST_DEBUG_EXTERNAL here
+# GOFAST_NODE_WORKER is ON by default (warm node host for the SBSD oracle; ~1.5-2 s/body -> fast). Set to 0 to opt out.
 # GOFAST_PYTHON=C:\Python312\python.exe
 '@ | Set-Content -Encoding ascii (Join-Path $stage '.env.example')
 

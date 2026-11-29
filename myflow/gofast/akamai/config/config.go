@@ -100,7 +100,7 @@ func init() {
 	def("sbsd", "BYPASS_API_KEY", "none", "bypass.fast key for autolearn when the request carries no x-api-key")
 	def("sbsd", "GOFAST_BYPASS_URL", "https://api.bypass.fast/v1/solve/akamai", "bypass.fast endpoint")
 	def("sbsd", "GOFAST_SBSD_CFI", "on", `"0" sends the template's checksum pair uncorrected (A/B control only)`)
-	def("sbsd", "GOFAST_NODE_WORKER", "off", `"1" runs the SBSD oracle (jsrun/sbsdrun.js) in one warm, persistent node worker instead of spawning node per request; falls back to a per-request spawn if the worker fails`)
+	def("sbsd", "GOFAST_NODE_WORKER", "on", `DEFAULT ON: runs the SBSD oracle (jsrun/sbsdrun.js) in one warm, persistent node worker instead of spawning node per request (~1.5-2 s/body -> ~fast); "0" opts out; falls back to a per-request spawn if the worker fails`)
 	def("sbsd", "GOFAST_SBSD_CFI_CHECK", "off", `"1" checks every request's checksums against a provider body (one provider call each)`)
 	def("sbsd", "GOFAST_SBSD_DELAY_MS", "500-900", `response pacing "min-max" in ms; "0" turns it off`)
 	def("sbsd", "GOFAST_SBSD_ROTATE", "off", `"1" gives every level-1 body a donor device + drawn Chrome patch + rtt fix (research; off by default, see serve_sbsd.go)`)
