@@ -273,11 +273,13 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 		}
 	}
 	meta, f3 := b.Meta, b.Field3
-	// Chrome's opening post carries 2048 here and 0 on every later one (vendor fixture, Windows harvest,
-	// RE_STATE.md "2048"); every recording in the pool has 0 on all posts. clone_f3_open puts Chrome's 2048
-	// back on the opening post for A/B (default off: the recorded value, the body that cleared 10/10).
-	// clone_meta_ours (below) sets it too, as part of swapping in our whole meta pattern.
-	if postIdx == 0 && expOn(activity, "clone_f3_open") {
+	// Chrome's opening post carries 2048 here and 0 on every later one (vendor fixture = Akamai's own cleared
+	// session, Windows harvest, RE_STATE.md "2048"); our pool recordings carry 0, so a raw clone would diverge
+	// from the vendor ground truth AND from our own canonical path (loginPrefix already sends 2048 on p0). A
+	// 2026-11-29 bypass.har (a fully passing login) also sends 2048 on p0. So default to 2048 on the opening
+	// post to match the authoritative references; clone_f3_closed restores the donor's 0 for A/B. (clone_f3_open
+	// is now a no-op name — 2048 is the default; clone_meta_ours below sets it too.)
+	if postIdx == 0 && !expOn(activity, "clone_f3_closed") {
 		f3 = 2048
 	}
 	if extra > 0 {
