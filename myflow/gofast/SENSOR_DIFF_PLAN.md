@@ -182,3 +182,15 @@ Field comparison after the fct/s024 fix: the ONLY remaining non-noise sensor-fie
 and it is NOT a defect (ours matches our real pool recordings AND the vendor fixture on the p0-zeroing, and
 passes 5/5). Secondary latency items still open: sensor cold-delivery akrun (one-time, cached) and the ~100 ms
 warm-sensor gap (pure-Go path) — minor vs the SBSD win.
+
+### Warm-worker speedup MEASURED offline (2026-11-29)
+
+Measured on this box (jsrun deps = @babel/*, loaded per spawn):
+- spawn path (old default): node + @babel load = **356-520 ms EVERY SBSD body**
+- warm worker: 113 ms once, then **0 ms** (deps stay loaded; amortized to ~0 across sessions)
+
+So the worker removes ~350-520 ms of per-body node/Babel STARTUP. The remaining SBSD time is the oracle's
+actual script run (the build's own JS computing the a7c7 checksums), which the worker keeps; shrinking that is
+deeper work. The live A/B after redeploy will show the end-to-end SBSD ms (startup now ~0). Sensor generation
+is already fast server-side (serve `took=` ~20 ms); the flow-side sensor ms (50-180) is HTTP/flow overhead,
+not generation. Cold-delivery akrun (~3.5 s) is one-time per version, then cached.
