@@ -26,6 +26,7 @@ import (
 //	sqrt        no row: "<floor(sqrt(delt*R))>|<R>", see SqrtAjr     2026-10-26 (accounts, 7aTeKmpj…)
 //	delt-divisors no row: the divisor pairs of delt itself, capped at N, see DeltDivisorsAjr  2026-11-10 (accounts, XmQ9Y2Q7…)
 //	sha256-delt no row, raw hex: hex(sha256(str(delt))), no btoa, no R, see Sha256DeltAjr  2026-11-17 (www, BIk21lWD…)
+//	sha256-btoa-delt no row, raw hex: hex(sha256(btoa(str(delt)))), delt base64'd first, no R/UA, see Sha256BtoaDeltAjr  2026-11-30 (accounts, 6YPv4LZ…/WBJZP2qW…)
 //
 // None is a global default for a newly fetched script.
 //
@@ -141,7 +142,7 @@ func (a AjrEncoding) Valid() error {
 		}
 		return fmt.Errorf("unsupported ajr ratemul encoding (div %d)", a.Div)
 	}
-	if (a.Kind == "sha256-sum" || a.Kind == "product" || a.Kind == "sum" || a.Kind == "charsum" || a.Kind == "charsum-bare" || a.Kind == "sqrt" || a.Kind == "sha256-delt") && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Mod == 0 && a.Offset == 0 && a.Div == 0 {
+	if (a.Kind == "sha256-sum" || a.Kind == "product" || a.Kind == "sum" || a.Kind == "charsum" || a.Kind == "charsum-bare" || a.Kind == "sqrt" || a.Kind == "sha256-delt" || a.Kind == "sha256-btoa-delt") && a.Rotate == 0 && a.Start == 0 && !a.Prepend && a.Mod == 0 && a.Offset == 0 && a.Div == 0 {
 		return nil
 	}
 	if a.Kind == "rotate-tail" && a.Start >= 0 && a.Start < ajrCols && a.Rotate >= 0 && a.Start+a.Rotate <= ajrCols {
@@ -305,8 +306,9 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 	bare, notBare := 0, 0        // single-number samples that do / do not equal charsum-bare of their own grid
 	deltDiv := map[string]bool{} // distinct comma-list samples that are delt's own divisor pairs
 	var deltDivLimits map[int]bool // the caps every one of them allows (intersection)
-	shaDelt := map[string]bool{}   // distinct 64-hex samples that are hex(sha256(str(delt))) of their own grid
-	rmLo, rmHi := 1, rateMulMaxDiv // intersected divisor range of the ratemul posts (see rateMulDivRange)
+	shaDelt := map[string]bool{}     // distinct 64-hex samples that are hex(sha256(str(delt))) of their own grid
+	shaBtoaDelt := map[string]bool{} // distinct 64-hex samples that are hex(sha256(btoa(str(delt)))) of their own grid
+	rmLo, rmHi := 1, rateMulMaxDiv   // intersected divisor range of the ratemul posts (see rateMulDivRange)
 	for _, wire := range payloads {
 		d := DecodeV3(wire)
 		if !d.OK || d.Section0 != version {
@@ -395,22 +397,36 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 			if !ok || err != nil {
 				return nil, fmt.Errorf("hex ajr %q: grid has no readable delt to check it against", sample)
 			}
-			if sample != Sha256DeltAjr(delt) {
-				return nil, fmt.Errorf("hex ajr %q is not sha256(delt %d)", sample, delt)
+			switch sample {
+			case Sha256DeltAjr(delt):
+				shaDelt[sample] = true
+			case Sha256BtoaDeltAjr(delt):
+				// the 2026-11-30 variant: hex(sha256(btoa(str(delt)))) — delt base64'd first, no UA
+				shaBtoaDelt[sample] = true
+			default:
+				return nil, fmt.Errorf("hex ajr %q is neither sha256(delt %d) nor sha256(btoa(delt))", sample, delt)
 			}
-			shaDelt[sample] = true
 			continue
 		}
 		samples = append(samples, sample)
 	}
 	if len(shaDelt) > 0 {
-		if len(samples) > 0 || len(twoPart) > 0 || len(digitops) > 0 || len(deltDiv) > 0 {
+		if len(samples) > 0 || len(twoPart) > 0 || len(digitops) > 0 || len(deltDiv) > 0 || len(shaBtoaDelt) > 0 {
 			return nil, fmt.Errorf("ajr encoding unresolved: sha256-delt samples beside other forms")
 		}
 		if len(shaDelt) < 2 {
 			return nil, fmt.Errorf("ajr encoding unresolved: %d sha256-delt sample(s), need 2", len(shaDelt))
 		}
 		return &AjrEncoding{Kind: "sha256-delt"}, nil
+	}
+	if len(shaBtoaDelt) > 0 {
+		if len(samples) > 0 || len(twoPart) > 0 || len(digitops) > 0 || len(deltDiv) > 0 {
+			return nil, fmt.Errorf("ajr encoding unresolved: sha256-btoa-delt samples beside other forms")
+		}
+		if len(shaBtoaDelt) < 2 {
+			return nil, fmt.Errorf("ajr encoding unresolved: %d sha256-btoa-delt sample(s), need 2", len(shaBtoaDelt))
+		}
+		return &AjrEncoding{Kind: "sha256-btoa-delt"}, nil
 	}
 	if len(deltDiv) > 0 {
 		if len(samples) > 0 || len(twoPart) > 0 || len(digitops) > 0 {
@@ -464,7 +480,7 @@ func AjrEncodingFromPayloads(payloads []string, key int, version string, hint ..
 
 // Rowless reports whether the encoding commits to the post's delt (and UA) instead of a mouse row.
 func (a *AjrEncoding) Rowless() bool {
-	return a != nil && (a.Kind == "charsum" || a.Kind == "digitops" || a.Kind == "charsum-bare" || a.Kind == "sqrt" || a.Kind == "ratemul" || a.Kind == "delt-divisors" || a.Kind == "sha256-delt")
+	return a != nil && (a.Kind == "charsum" || a.Kind == "digitops" || a.Kind == "charsum-bare" || a.Kind == "sqrt" || a.Kind == "ratemul" || a.Kind == "delt-divisors" || a.Kind == "sha256-delt" || a.Kind == "sha256-btoa-delt")
 }
 
 // RowlessAjr is the ajr value of an encoding that commits to the post's delt (and UA) instead of a mouse row;
@@ -488,6 +504,8 @@ func RowlessAjr(enc *AjrEncoding, rng interface{ Intn(int) int }, delt int, ua s
 		return DeltDivisorsAjr(enc.Limit, delt), true
 	case "sha256-delt":
 		return Sha256DeltAjr(delt), true
+	case "sha256-btoa-delt":
+		return Sha256BtoaDeltAjr(delt), true
 	}
 	return "", false
 }
@@ -498,6 +516,17 @@ func RowlessAjr(enc *AjrEncoding, rng interface{ Intn(int) int }, delt int, ua s
 // b7a5…3569, 3244 -> 3157…8b2d, 67523 -> 54d9…8480, 67910 -> f561…4bd2. It does not read the UA.
 func Sha256DeltAjr(delt int) string {
 	h := sha256.Sum256([]byte(strconv.Itoa(delt)))
+	return hex.EncodeToString(h[:])
+}
+
+// Sha256BtoaDeltAjr is the ajr value of the 2026-11-30 accounts variant (section0 6YPv4LZ…/WBJZP2qW…): the
+// lowercase-hex SHA-256 of btoa(str(delt)) — the decimal delt base64'd first, then hashed; no mev row, no R, no
+// UA. It is sha256-delt with the btoa wrap the charsum kinds also use on delt. Confirmed 6/6 against akamai's own
+// wred posts on two deliveries (captures/sandbox/unsettled_6YPv4LZ…, _WBJZP2qW…): delt 25 -> sha256("MjU=") =
+// 2d6f…cba5; sha256(btoa(delt)+btoa(din.ua)) matched 0/6, so the UA is not in the preimage.
+func Sha256BtoaDeltAjr(delt int) string {
+	b := base64.StdEncoding.EncodeToString([]byte(strconv.Itoa(delt)))
+	h := sha256.Sum256([]byte(b))
 	return hex.EncodeToString(h[:])
 }
 
