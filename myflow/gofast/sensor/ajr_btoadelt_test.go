@@ -2,6 +2,7 @@ package sensor
 
 import (
 	"encoding/json"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -45,6 +46,14 @@ func TestResolveSha256BtoaDeltFromCapture(t *testing.T) {
 		enc, err := AjrEncodingFromPayloads(cap.Payloads, cap.TransposeSeed, cap.Section0)
 		if err != nil || enc == nil || enc.Kind != "sha256-btoa-delt" {
 			continue // not a btoa-delt capture (other unsettled shapes live here too)
+		}
+		// serve's 422 is `if solved.Data.Ajr == nil`; a non-nil resolve means serve no longer 422s this version.
+		if enc.Valid() != nil {
+			t.Errorf("%s: resolved encoding is not Valid(): %v", filepath.Base(path), enc.Valid())
+		}
+		// and ours must GENERATE this kind (RowlessAjr), not only recognise it, so /sensor produces a real body
+		if got, ok := RowlessAjr(enc, rand.New(rand.NewSource(0)), 25, ""); !ok || got != Sha256BtoaDeltAjr(25) {
+			t.Errorf("%s: RowlessAjr did not build sha256-btoa-delt (ok=%v got=%s)", filepath.Base(path), ok, got)
 		}
 		// every payload's ajr must reproduce from Sha256BtoaDeltAjr of its own delt
 		for _, w := range cap.Payloads {
