@@ -1586,6 +1586,10 @@ func (r *flowRun) sbsdPayload(scriptURL, sbsdO string) (string, error) {
 	}
 	target := r.cfg.bypassURL
 	if r.sbsdProv == "ours" {
+		// One device for the whole journey: runID is stable across this flow's hosts (www + accounts) and unique
+		// per flow, so our /sbsd seeds the SAME donor device on both hosts instead of one per sbsd_o. A real
+		// browser is one machine everywhere; bypass's 5/5 flow shows one device too (device_key in serve_sbsd.go).
+		in["device_key"] = r.runID
 		in["level"] = r.cfg.sbsdLevel
 		if r.sbsdCfi != "" {
 			in["cfi"] = r.sbsdCfi == "on"

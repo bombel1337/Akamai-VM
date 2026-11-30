@@ -225,3 +225,140 @@ func TestSbsdProductionRouteSpeaksBypassShape(t *testing.T) {
 		t.Errorf("unknown build without autolearn: %d %+v, want 409 success:false", code, o)
 	}
 }
+
+// TestSbsdDeviceKeyUnifiesJourneyOverHTTP drives the real /sbsd handler and proves the device_key contract
+// end to end: with now_ms pinned (so the only remaining input is the device seed), two calls that differ
+// ONLY in sbsd_o — the www post and the accounts post of one journey — return the SAME body when they share
+// a device_key (one device across both hosts), a DIFFERENT body under a different device_key (rotation still
+// works), and WITHOUT device_key fall back to splitting per sbsd_o (the behaviour verified live 2026-11-30,
+// left unchanged for every existing caller).
+func TestSbsdDeviceKeyUnifiesJourneyOverHTTP(t *testing.T) {
+	t.Setenv("GOFAST_SBSD_STATIC", "0")
+	rb, err := os.ReadFile("captures/sbsd/browser_here.json")
+	if err != nil {
+		t.Skip(err)
+	}
+	var fx struct {
+		ScriptUrl string `json:"scriptUrl"`
+		Script    string `json:"script"`
+		Constants struct {
+			TransposeSeed int `json:"transposeSeed"`
+		} `json:"constants"`
+		Posts []struct {
+			Body string `json:"body"`
+		} `json:"posts"`
+	}
+	if err := json.Unmarshal(rb, &fx); err != nil {
+		t.Fatal(err)
+	}
+	cs, _ := sbsd.CipherSeed(fx.ScriptUrl)
+	var firstPosts []string
+	for _, p := range fx.Posts {
+		if plain, err := sbsd.Decode(p.Body, cs, fx.Constants.TransposeSeed); err == nil {
+			if sh, err := sbsd.CheckShape(plain); err == nil && sh.First {
+				firstPosts = append(firstPosts, p.Body)
+			}
+		}
+	}
+	if len(firstPosts) < 1 {
+		t.Skip("fixture has no first posts")
+	}
+	calls := 0
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		json.NewEncoder(w).Encode(map[string]any{"body": firstPosts[(calls-1)%len(firstPosts)], "success": true})
+	}))
+	defer provider.Close()
+	t.Setenv("GOFAST_SBSD_BUILDS", filepath.Join(t.TempDir(), "builds.json"))
+	t.Setenv("GOFAST_SBSD_AUTOLEARN", "1")
+	t.Setenv("GOFAST_SBSD_DELAY_MS", "0")
+	t.Setenv("GOFAST_BYPASS_URL", provider.URL)
+	t.Setenv("GOFAST_SBSD_CFI", "0") // isolate the device: no sbsd_o-keyed checksum signals in the body
+
+	// body returns the decoded first-post signals for one /sbsd call. now_ms is pinned so the per-call rng is
+	// fixed and the ONLY thing that can move the body is the device seed (device_key, else sbsd_o).
+	body := func(deviceKey, sbsdO string) map[string]string {
+		req := map[string]any{
+			"mode": "sbsd", "url": "https://www.zalando.pl/nike/", "ua": flowUA, "accept_language": "pl-PL",
+			"script": base64.StdEncoding.EncodeToString([]byte(fx.Script)), "script_url": fx.ScriptUrl,
+			"sbsd_o": sbsdO, "now_ms": int64(1800000000000),
+		}
+		if deviceKey != "" {
+			req["device_key"] = deviceKey
+		}
+		raw, _ := json.Marshal(req)
+		httpReq := httptest.NewRequest(http.MethodPost, "/sbsd", bytes.NewReader(raw))
+		httpReq.Header.Set("x-api-key", "test-key")
+		rec := httptest.NewRecorder()
+		handleSbsd(rec, httpReq)
+		var out sbsdResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("answer is not JSON: %s", rec.Body.String())
+		}
+		if rec.Code != http.StatusOK || !out.Success || out.Body == "" {
+			t.Fatalf("/sbsd call failed: %d %+v", rec.Code, out)
+		}
+		plain, err := sbsd.Decode(out.Body, cs, fx.Constants.TransposeSeed)
+		if err != nil {
+			t.Fatalf("body does not decode: %v", err)
+		}
+		f, err := sbsd.ParseFirstPost(plain)
+		if err != nil {
+			t.Fatalf("body is not a first post: %v", err)
+		}
+		m := map[string]string{}
+		for _, kv := range f.Signals {
+			m[kv.Key] = string(kv.Raw)
+		}
+		return m
+	}
+	diffKeys := func(a, b map[string]string) []string {
+		var d []string
+		for k, va := range a {
+			if b[k] != va {
+				d = append(d, k)
+			}
+		}
+		return d
+	}
+
+	// drive autolearn until the build is known, so the calls below take the rotation path (not passthrough).
+	for i := 0; i <= len(firstPosts); i++ {
+		raw, _ := json.Marshal(map[string]any{
+			"mode": "sbsd", "url": "https://www.zalando.pl/nike/", "ua": flowUA, "accept_language": "pl-PL",
+			"script": base64.StdEncoding.EncodeToString([]byte(fx.Script)), "script_url": fx.ScriptUrl, "sbsd_o": "X~Y~3",
+		})
+		req := httptest.NewRequest(http.MethodPost, "/sbsd", bytes.NewReader(raw))
+		req.Header.Set("x-api-key", "test-key")
+		rec := httptest.NewRecorder()
+		handleSbsd(rec, req)
+		var out sbsdResponse
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		if !out.Passthrough {
+			break
+		}
+	}
+
+	const o1, o2 = "AAAABBBBCCCC~a~3", "DDDDEEEEFFFF~b~3" // www vs accounts: different per-host bm_so
+
+	// different device_key must move the device, or this build doesn't rotate — then there's nothing to prove.
+	a := body("journey-1", o1)
+	c := body("journey-2", o1)
+	if len(diffKeys(a, c)) == 0 {
+		t.Skip("this build does not take a rotated device (served the stored template); device_key is a no-op here")
+	}
+
+	// THE FIX: same device_key, the two hosts' different sbsd_o -> byte-identical body = ONE device per journey.
+	e := body("journey-1", o2)
+	if d := diffKeys(a, e); len(d) != 0 {
+		t.Errorf("same device_key but sbsd_o %q vs %q changed %d signals %v — journey is not one device", o1, o2, len(d), d)
+	}
+
+	// NON-BREAKING fallback: without device_key, the two hosts' sbsd_o still pick their own device (old split).
+	f := body("", o1)
+	g := body("", o2)
+	if len(diffKeys(f, g)) == 0 {
+		t.Errorf("no device_key: sbsd_o %q vs %q gave the same device — the per-sbsd_o fallback is gone", o1, o2)
+	}
+	t.Logf("device_key unifies the journey over HTTP (diff device_key moved %d signals; same key across hosts moved 0)", len(diffKeys(a, c)))
+}

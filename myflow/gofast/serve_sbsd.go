@@ -38,6 +38,13 @@ type sbsdExperimentRequest struct {
 	URL       string `json:"url"`    // the page the script runs on (bypass.fast's `url`); goes into the body's page-URL signal
 	UA        string `json:"ua"`
 	SbsdO     string `json:"sbsd_o"` // the bm_so cookie value: the checksum pair is keyed on it (sbsd_cfi.go)
+	// DeviceKey, when set, seeds the rotated device instead of sbsd_o — so ONE login journey lands on ONE
+	// device across BOTH hosts (www.zalando + accounts.zalando). bm_so/sbsd_o differs per host, so keying the
+	// device on it splits a journey into two devices (www Intel/1366/DPR1 vs accounts AMD/1536/DPR1.25) — a
+	// one-browser-two-machines tell the real browser never shows (bypass's 5/5 flow presents one device). The
+	// caller passes a value that is STABLE across the journey's hosts and UNIQUE per session. Empty = fall back
+	// to sbsd_o (unchanged for every existing caller; production is untouched until it opts in).
+	DeviceKey string `json:"device_key"`
 	Cfi       *bool  `json:"cfi"`    // recompute the checksum pair (default on for fresh/device; false = the A/B control)
 	Level     *int   `json:"level"`
 	// Template "static": take the build's template from the static store (sbsd_builds_static.json), learning it from
@@ -410,12 +417,19 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 			body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
 		} else {
 			now := sbsdNow(req.NowMs) // seeds the per-call draws as sbsdMakeBody does, so a pinned nowMs pins the body
-			// The DEVICE is seeded from the SESSION (sbsd_o/bm_so), not per-call `now`, so every /sbsd call of one
-			// session (www then accounts) lands on the SAME device. Seeding it from `now` made the device jump
-			// mid-session (2026-11-29 bypass A/B: www SBSD DPR1/Intel vs accounts SBSD DPR1.25/NVIDIA in ONE
-			// session) — an impossible-for-one-browser signal the protected lookup reads. The comment's stated
-			// intent was always "a fresh real device PER SESSION".
-			deviceRng := rand.New(rand.NewSource(sbsdDeviceSeed(req.SbsdO)))
+			// The DEVICE is seeded from the SESSION, not per-call `now`, so every /sbsd call of one session (www
+			// then accounts) lands on the SAME device. Seeding it from `now` made the device jump mid-session
+			// (2026-11-29 bypass A/B: www SBSD DPR1/Intel vs accounts SBSD DPR1.25/NVIDIA in ONE session) — an
+			// impossible-for-one-browser signal the protected lookup reads.
+			// Prefer device_key (stable across the journey's hosts) over sbsd_o: sbsd_o differs per host, so keying
+			// on it unifies the device only WITHIN a host and still shows two devices across www+accounts in one
+			// journey. device_key makes the whole journey one device, which is what "a fresh real device PER
+			// SESSION" always meant. Empty device_key keeps the sbsd_o behaviour verified live on 2026-11-30.
+			devSeedKey := req.SbsdO
+			if req.DeviceKey != "" {
+				devSeedKey = req.DeviceKey
+			}
+			deviceRng := rand.New(rand.NewSource(sbsdDeviceSeed(devSeedKey)))
 			body, err = sbsd.BuildBodyRotated(b, req.ScriptURL, req.URL, ua, now, rand.New(rand.NewSource(now.UnixNano())), deviceRng, sbsd.EmbeddedDonors())
 			if err != nil { // a build whose device the rotator cannot read: keep serving with the stored template
 				fmt.Fprintf(os.Stderr, "gofast serve: sbsd rotate fell back to the stored template: %v\n", err)
