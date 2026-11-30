@@ -147,6 +147,11 @@ type flowConfig struct {
 	// default since 10-30: the flow GETs only the homepage (for the frsx xsrf cookie) and goes straight to POST
 	// /sso/login, so the www SBSD and sensors are no longer on the path to username-lookup.
 	www bool
+	// entry: how the flow reaches the login page. "" (default) = GET the homepage for frsx then POST /sso/login.
+	// "orders" = start at www.zalando.<cc>/myaccount/orders/ as a deep link (sec-fetch-site: none) and follow the
+	// redirect chain Zalando issues for a logged-out user straight to accounts.../authenticate — no homepage, no
+	// /sso/login, no frsx. The minimal path to the lookup: just the 2 SBSD + 3 sensor posts and one lookup.
+	entry string
 	// warmCookies: before any request, seed the accounts.zalando.com jar with the first-party client cookies a
 	// real returning browser always carries but a cold headless flow never does: _ga, _ga_<id>, FPID,
 	// X-Zalando-Client-Id, g_state, _gcl_au. Captured from a real-Chrome HAR (mainbrowserflow.har), whose lookup
@@ -282,6 +287,10 @@ func runFlow(args []string) error {
 		case "--anchor":
 			cfg.anchor = v != "off"
 			cfg.anchorAlt = v == "alt"
+		case "--entry":
+			if cfg.entry = v; v != "orders" && v != "sso" && v != "" {
+				err = fmt.Errorf("want orders or sso")
+			}
 		case "--sbsd-level":
 			cfg.sbsdLevel, err = strconv.Atoi(v)
 		case "--sbsd-cfi":
@@ -967,43 +976,51 @@ func (r *flowRun) run() error {
 	}
 	r.domain = r.origin
 	var err error
-	// the homepage stays: it alone sets frsx, and /sso/login without its x-xsrf-token is a 401 "Xsrf Error" (10-30)
-	if err := r.visitShopPage(r.origin+"/", "none", "", 0); err != nil {
-		return fmt.Errorf("homepage: %w", err)
-	}
-	if r.xsrf, err = r.cookie(r.origin, "frsx"); err != nil {
-		return err
-	}
-	if r.cfg.www {
-		if err := r.loadPageScripts(true); err != nil {
+	if r.cfg.entry == "orders" {
+		// deep-link entry: /myaccount/orders/ -> follow redirects -> accounts/authenticate. No homepage, no
+		// /sso/login, no frsx, no www pages. The minimal path to the lookup (2 SBSD + 3 sensor + 1 lookup).
+		if err := r.enterViaOrders(); err != nil {
 			return err
 		}
-		if err := r.postConsents(); err != nil {
+	} else {
+		// the homepage stays: it alone sets frsx, and /sso/login without its x-xsrf-token is a 401 "Xsrf Error" (10-30)
+		if err := r.visitShopPage(r.origin+"/", "none", "", 0); err != nil {
+			return fmt.Errorf("homepage: %w", err)
+		}
+		if r.xsrf, err = r.cookie(r.origin, "frsx"); err != nil {
 			return err
 		}
-		if err := r.visitShopPage(r.origin+"/nike/", "same-origin", r.origin+"/", 0); err != nil {
-			return fmt.Errorf("/nike/: %w", err)
-		}
-		if err := r.loadPageScripts(false); err != nil {
-			return err
-		}
-		if err := r.solveAkamai(); err != nil {
-			return err
-		}
-		if r.cfg.warmPages > 0 {
-			if err := r.warmBrowse(r.cfg.warmPages); err != nil {
-				return fmt.Errorf("warm browse: %w", err)
+		if r.cfg.www {
+			if err := r.loadPageScripts(true); err != nil {
+				return err
+			}
+			if err := r.postConsents(); err != nil {
+				return err
+			}
+			if err := r.visitShopPage(r.origin+"/nike/", "same-origin", r.origin+"/", 0); err != nil {
+				return fmt.Errorf("/nike/: %w", err)
+			}
+			if err := r.loadPageScripts(false); err != nil {
+				return err
+			}
+			if err := r.solveAkamai(); err != nil {
+				return err
+			}
+			if r.cfg.warmPages > 0 {
+				if err := r.warmBrowse(r.cfg.warmPages); err != nil {
+					return fmt.Errorf("warm browse: %w", err)
+				}
 			}
 		}
-	}
-	authorize, err := r.ssoLogin()
-	if err != nil {
-		return err
-	}
-	r.domain = flowAccounts
-	r.accounts = true
-	if err := r.followToAuthenticate(authorize); err != nil {
-		return err
+		authorize, err := r.ssoLogin()
+		if err != nil {
+			return err
+		}
+		r.domain = flowAccounts
+		r.accounts = true
+		if err := r.followToAuthenticate(authorize); err != nil {
+			return err
+		}
 	}
 	if err := r.loadPageScripts(true); err != nil {
 		return err
@@ -1319,24 +1336,94 @@ func (r *flowRun) followToAuthenticate(next string) error {
 			next = flowPreserveRequestIDPlus(loc)
 			continue
 		case resp.StatusCode == 200 && req.URL.Path == "/authenticate":
-			r.pageURL = next
-			sp, ok := flowParseSensor(body)
-			if !ok {
-				return fmt.Errorf("/authenticate: no sensor script")
-			}
-			p, v, ok := flowParseSbsd(body)
-			if !ok {
-				return fmt.Errorf("/authenticate: no SBSD script")
-			}
-			r.sensorURL, r.sbsdURL, r.sbsdV = flowAccounts+sp, flowAccounts+p, v
-			r.pixelURL = flowParsePixel(body)
-			r.pixelHTMLVar = flowParsePixelHTMLVar(body)
-			return nil
+			return r.readAuthenticatePage(next, body)
 		default:
 			return fmt.Errorf("GET %s: HTTP %d", flowShortURL(next), resp.StatusCode)
 		}
 	}
 	return fmt.Errorf("too many redirects before /authenticate")
+}
+
+// readAuthenticatePage records the accounts /authenticate page: the URL (the lookup's referer and the source of
+// the zalando_client_id) and the sensor / SBSD / pixel script references parsed out of its HTML.
+func (r *flowRun) readAuthenticatePage(pageURL string, body []byte) error {
+	r.pageURL = pageURL
+	sp, ok := flowParseSensor(body)
+	if !ok {
+		return fmt.Errorf("/authenticate: no sensor script")
+	}
+	p, v, ok := flowParseSbsd(body)
+	if !ok {
+		return fmt.Errorf("/authenticate: no SBSD script")
+	}
+	r.sensorURL, r.sbsdURL, r.sbsdV = flowAccounts+sp, flowAccounts+p, v
+	r.pixelURL = flowParsePixel(body)
+	r.pixelHTMLVar = flowParsePixelHTMLVar(body)
+	return nil
+}
+
+// enterViaOrders reaches the login page the way a logged-out deep link does: GET www.zalando.<cc>/myaccount/orders/
+// as a typed navigation (sec-fetch-site: none) and follow the redirect chain Zalando issues — through /authorize,
+// /sso/authenticate — to accounts.../authenticate, with no homepage, no /sso/login and no frsx. It is the --entry
+// orders path; on return the flow continues exactly as the /sso path does (loadPageScripts, consents, the posts).
+func (r *flowRun) enterViaOrders() error {
+	next := r.origin + "/myaccount/orders/"
+	referer := ""
+	prevHost := ""
+	for hop := 0; hop < 10; hop++ {
+		req, err := http.NewRequest(http.MethodGet, next, nil)
+		if err != nil {
+			return err
+		}
+		u := req.URL
+		site := "none" // the deep link itself: typed / bookmarked, no initiator
+		if prevHost != "" {
+			site = "cross-site"
+			if u.Host == prevHost {
+				site = "same-origin"
+			}
+		}
+		kv := []string{
+			"upgrade-insecure-requests", "1", "user-agent", flowUA, "accept", flowAcceptNav,
+			"sec-fetch-site", site, "sec-fetch-mode", "navigate", "sec-fetch-user", "?1", "sec-fetch-dest", "document",
+			"sec-ch-ua", flowSecChUa, "sec-ch-ua-mobile", "?0", "sec-ch-ua-platform", `"Windows"`,
+			"accept-encoding", "gzip, deflate, br, zstd", "accept-language", flowAcceptLanguage, "priority", "u=0, i",
+		}
+		if referer != "" {
+			kv = append(kv, "referer", referer)
+		}
+		// once on accounts.zalando.com this flow is logging in there, like the /sso path after /authorize
+		if u.Host == "accounts.zalando.com" && !r.accounts {
+			r.domain, r.accounts = flowAccounts, true
+		}
+		req.Header = flowHeaders(kv...)
+		resp, body, err := r.do(req)
+		if err != nil {
+			return err
+		}
+		r.logf("GET %s %d", flowShortURL(next), resp.StatusCode)
+		switch {
+		case resp.StatusCode >= 301 && resp.StatusCode <= 308 && resp.StatusCode != 304:
+			loc := resp.Header.Get("Location")
+			if loc == "" {
+				return fmt.Errorf("GET %s: %d with no Location", flowShortURL(next), resp.StatusCode)
+			}
+			abs, err := u.Parse(loc) // resolves absolute or relative against the current URL's host
+			if err != nil {
+				return fmt.Errorf("GET %s: bad Location %q: %w", flowShortURL(next), loc, err)
+			}
+			prevHost, referer = u.Host, next
+			next = flowPreserveRequestIDPlus(abs.String())
+		case resp.StatusCode == 200 && u.Path == "/authenticate":
+			if !r.accounts { // defensive: the login page should be on accounts
+				r.domain, r.accounts = flowAccounts, true
+			}
+			return r.readAuthenticatePage(next, body)
+		default:
+			return fmt.Errorf("GET %s: HTTP %d (expected a redirect to /authenticate)", flowShortURL(next), resp.StatusCode)
+		}
+	}
+	return fmt.Errorf("too many redirects from /myaccount/orders/ before /authenticate")
 }
 
 func (r *flowRun) accountsConsents() error {
