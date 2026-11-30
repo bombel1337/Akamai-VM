@@ -109,6 +109,9 @@ func clickAt(idx, t int, where *mouseRow, first mouseRow) mouseRow {
 //	clone_sww_odd / clone_meta_ours / clone_device_ours   with grid_clone: put our sww key set / our meta+f3 /
 //	            our canonical machine back into the clone (bisection)
 //	clone_f3_open  with grid_clone: Chrome's f3=2048 on the opening post instead of the recorded value
+//	clone_open2048  with grid_clone: draw only from pool donors whose opening post is a COHERENT Chrome f3=2048
+//	            opener (body matches the prefix, unlike clone_f3_open's stamp). The wave-gate test: f3=2048 is the
+//	            one structural field bypass (clears waves) has and ours+hyper (fail waves) lack
 //	            (default off; clone_meta_ours sets f3=2048 on post 0 regardless)
 //	clone_mouse_ours / clone_misc_ours   with grid_clone: our generated mouse stream / our small constant fields
 //	mouse_pool  the default generator with a recorded mouse path from a cleared session (mousepool.go)
@@ -138,7 +141,7 @@ var experimentNames = map[string]bool{
 	"device_pool": true, "pool_screen": true, "pool_gpu": true, "pool_hw": true, "pool_perf": true, "sww_s024_300": true,
 	"s017_0": true, "s171_0": true, "short_age": true, "ajt_p2_1": true, "bypass_shape": true,
 	"mouse60": true, "grid_clone": true, "clone_sww_odd": true, "clone_meta_ours": true, "clone_device_ours": true,
-	"clone_f3_open": true,
+	"clone_f3_open": true, "clone_open2048": true,
 	"clone_mouse_ours": true, "clone_misc_ours": true, "mouse_pool": true,
 	"mouse_pool_c": true, "clone_mouse_shift": true, "age_at_event": true, "clone_age_late": true,
 	"clone_device_pool": true, "clone_rich": true, "type_counters": true,

@@ -55,6 +55,12 @@ func clonePick(anchorMs int64, activity []*LoginActivity) int {
 		}
 	}
 	r := rand.New(rand.NewSource(anchorMs ^ 0x636c6f6e65)) // "clone"
+	// clone_open2048: draw only from the real-Chrome f3=2048 openers (the one structural field that differs
+	// between bypass, which clears the lookup wave, and ours+hyper, which do not). Opt-in; empty subset falls
+	// through to the normal pick, so turning it on with no opener donor is a no-op rather than an error.
+	if expOn(activity, "clone_open2048") && len(openClones) > 0 {
+		return openClones[r.Intn(len(openClones))]
+	}
 	if expOn(activity, "clone_rich") && len(richClones) > 0 {
 		return richClones[r.Intn(len(richClones))]
 	}
@@ -77,7 +83,24 @@ const goodCloneMaxP0Delt = 10
 var goodClones = func() []int {
 	var out []int
 	for i, p := range gridPool {
-		if len(p.Posts) > 0 && gridInt(p.Posts[0].Canon, "delt") <= goodCloneMaxP0Delt {
+		// f3=2048 openers are kept OUT of the default draw: they are the real-Chrome-opener donors reserved for
+		// clone_open2048 (below), so adding one never shifts the default clone pick (golden stays byte-identical).
+		if len(p.Posts) > 0 && p.Posts[0].Field3 != 2048 && gridInt(p.Posts[0].Canon, "delt") <= goodCloneMaxP0Delt {
+			out = append(out, i)
+		}
+	}
+	return out
+}()
+
+// openClones are the cleared pool sessions whose opening post carries Chrome's real f3=2048 (every other recording
+// opens with 0 — our pool was not harvested from real login-page openers; gridclone.go:276). clone_open2048 draws
+// only from these: the hypothesis that the username-lookup WAVE gate reads the opener's f3 (bypass, which clears
+// waves, opens with 2048; ours+hyper, which fail waves, open with 0). A coherent 2048 opener (its body matches the
+// prefix, unlike the clone_f3_open prefix stamp) is the clean test — and, if it clears the wave, the fix direction.
+var openClones = func() []int {
+	var out []int
+	for i, p := range gridPool {
+		if p.Cleared && len(p.Posts) > 0 && p.Posts[0].Field3 == 2048 {
 			out = append(out, i)
 		}
 	}
