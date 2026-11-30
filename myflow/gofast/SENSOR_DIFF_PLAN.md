@@ -238,3 +238,11 @@ SessionUnique failure is unrelated). NEXT: re-run the ours-vs-bypass A/B to conf
 (Also this round: the earlier f3=2048 default was a REGRESSION — it broke _abck clearing by mismatching the
 grid_clone donor body's f3=0 prefix; reverted in 9f85e5a. Lesson: f3 is a prefix field; a clone's body is a
 recording, so the prefix must match the recorded body — can't override it like a grid field.)
+
+### VERIFIED LIVE (2026-11-30): the device-per-session fix works
+
+Post-fix same-window ours-vs-bypass A/B (deliveries R6wIGx58, doIFSR2L): ours username-lookup 5/5 = bypass
+5/5 (both 1st-try 5/5, SBSD 5/5). Before the fix (xvgbDV8l) ours was 0/5 vs bypass 5/5. So the SBSD
+device-per-session fix (f7e4156) took ours from 0/5 to 5/5 against bypass, confirmed on real outcomes. The
+bypass.har gap is RESOLVED: the cause was ours's SBSD device changing mid-session; fixed by seeding the device
+from sbsd_o.
