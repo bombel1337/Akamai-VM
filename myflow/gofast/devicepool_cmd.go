@@ -344,6 +344,14 @@ func gridPoolFromRun(dir string, keys map[string]int) ([]sensor.Progression, err
 				script, _ := os.ReadFile(filepath.Join(fl, "script.js"))
 				if ex := sensor.ExtractStatic(string(script)); ex.Confidence.Key && ex.Data.Ver == d.Section0 {
 					key = ex.Data.Key
+				} else if len(script) > 0 {
+					// Static did not yield the transpose key (newer versions need it): run the saved script
+					// under node, as `gofast prime --script` does, so a flow run's openers harvest even when
+					// their version is not statically readable. The key is a per-version constant (UA-independent),
+					// so a synthetic bm_sz/UA is fine. Done once per version (cached in keys).
+					if loc, lerr := sensor.ExtractScriptDataLocal(string(script), "3224898~YAAQxyz~1~ABCDEF", flowUA, ""); lerr == nil && loc.Confidence.Key && loc.Data.Ver == d.Section0 {
+						key = loc.Data.Key
+					}
 				}
 				keys[d.Section0] = key
 			}
