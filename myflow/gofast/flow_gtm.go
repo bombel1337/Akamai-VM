@@ -24,9 +24,11 @@ import (
 
 // flowGtmSwId is the GTM service-worker container id Zalando serves sw_iframe.html under. Identical on www.zalando.pl
 // AND accounts.zalando.com across every captured session (GTM container GTM-T3W9FX). It is a value in the GTM
-// container config ("11":"6al0"); if Zalando rotates its GTM container this changes, but it is stable at Akamai's
-// slow deployment cadence.
-const flowGtmSwId = "6al0"
+// container config ("11":"<id>"); when Zalando rotates its GTM container this changes.
+//   2026-11-16: "6al0". 2026-12-03: rotated to "6c10" (actualrun.har: /api/t/gtm/_/service_worker/6c10/sw.js and
+//   every GTM 2nd-sensor POST's referer is .../service_worker/6c10/sw_iframe.html). A stale id fetches the wrong
+//   sw_iframe → "no second Akamai scope" → the GTM sensor is never fed, which is exactly the gap on protected actions.
+const flowGtmSwId = "6c10"
 
 // flowGtmScopeRe matches a quoted Akamai sensor scope path (a multi-segment random path) as it appears literally in
 // sw_iframe.html, e.g. "/74yP/9Elh/BL/K7Z_/Ck3g/t9r5z2cS7rhGVtr9/EmQxAg/WwRNKX5/rcHQ".
