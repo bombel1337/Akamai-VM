@@ -488,8 +488,12 @@ type sensorRequest struct {
 	Trigger string `json:"trigger,omitempty"`
 }
 
-// sensorTriggerFlags is the 4th prefix field (`3;0;1;<flags>;`) a trigger sets.
-var sensorTriggerFlags = map[string]int{"submit": 16384}
+// sensorTriggerFlags is the 4th prefix field (`3;0;1;<flags>;`) a trigger sets. Measured from a successful
+// registration (db_shoes_server/regacutal.har, POST /api/sso/registrations -> 204): the sensor posted after
+// typing the EMAIL/username field carries 32768, the sensors after the password/first_name/last_name fields
+// carry 16384. Both are keyboard field-interaction sensors (kev + the `if` field summary, no mouse); the flag
+// alone is not the whole signal (see the field-sensor work), but it is the prefix part the caller selects.
+var sensorTriggerFlags = map[string]int{"submit": 16384, "field-open": 32768}
 
 // withTrigger sets the 4th prefix field of a sensor to the request's trigger flag. It lies in the plaintext prefix,
 // before the cipher seed, so the encrypted part is untouched.
