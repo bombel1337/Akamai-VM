@@ -424,16 +424,26 @@ func (f *FirstPost) WithDonor(pool *DonorPool, rng, pickRng *rand.Rand) (*FirstP
 	enc := f.EncodesValues()
 	for i, kv := range m.Signals {
 		sh, ok := shapeOf(kv.Raw, enc)
-		if !ok || sh.role == roleNet || !has(sh.role) || constants(consts, sh) {
+		if !ok || sh.role == roleNet || constants(consts, sh) {
 			continue
 		}
 		to := newParts[sh.role]
+		if sh.role == roleList {
+			// The 6-digit list is session-unique random (device.go), and a template may carry MORE THAN ONE
+			// list signal. DeviceOf collapses a role to a single value, so has(roleList) is false for such a
+			// template and the list would be left at its static value — repeating every session, which is
+			// exactly what penalty-boxed the first rotation. Regenerate THIS signal fresh at its own length,
+			// independent of has()/newParts, so every list signal rotates per session.
+			to = genList(len(sh.parts), rng)
+		} else if !has(sh.role) {
+			continue
+		}
 		if len(to) == 0 || to[0] == "" {
 			continue
 		}
 		sep := sh.sep
 		if len(to) > 1 && sep == "" {
-			continue // a one-item list in the template: its separator is unknown
+			continue // a multi-item value whose separator the shape reader could not name
 		}
 		m.Signals[i].Raw = JSString(shiftAlpha(strings.Join(to, sep), sh.shift))
 	}

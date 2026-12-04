@@ -94,6 +94,24 @@ func TestPostedAjrCommitsToItsTail(t *testing.T) {
 				continue
 			}
 		}
+		// The delt-committing sha256 kinds (sha256-delt 2026-11-17, sha256-btoa-delt 2026-11-30) are a bare
+		// lowercase 64-hex of the grid's own delt — no mev row, no R, no UA. AjrEncodingsExplaining walks the
+		// ROW encodings, so it cannot see these; check them against the posted grid's delt directly (this is
+		// the kind the test's own note warns about going stale on).
+		if len(ajr) == 64 {
+			if deltRaw, ok := GetGridField(g, "delt"); ok {
+				if delt, derr := strconv.Atoi(deltRaw); derr == nil {
+					if ajr == Sha256DeltAjr(delt) {
+						t.Logf("%s: ajr OK (sha256-delt)  %s", filepath.Base(paths[i]), ajr)
+						continue
+					}
+					if ajr == Sha256BtoaDeltAjr(delt) {
+						t.Logf("%s: ajr OK (sha256-btoa-delt)  %s", filepath.Base(paths[i]), ajr)
+						continue
+					}
+				}
+			}
+		}
 		t.Errorf("%s: POSTED ajr head is not committed to by any known encoding for its own tail: %q",
 			filepath.Base(paths[i]), ajr)
 	}

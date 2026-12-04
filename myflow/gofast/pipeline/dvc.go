@@ -99,10 +99,18 @@ func (s *CheckSolve) Dvc() (string, []string, error) {
 			return "", nil, ErrInitNotReadable
 		}
 	}
-	if seq, ok := s.forcedOrder(); ok {
-		if str, ok := dvcString(seq); ok {
-			return str, nil, nil
+	if dvcs, ok := s.forcedOrderDvcs(); ok && len(dvcs) > 0 {
+		// forcedOrderDvcs is the call-site order's distinct valid dvc tokens. ONE means the order and the
+		// operand assignment are both pinned — trust it. MORE THAN ONE means two checks share candidate
+		// operands that both land on Aq (WBJZP2qW: inline checks whose arm is e|f|k, so f/k swap and both
+		// verify), so the letter at those positions is a guess the arithmetic cannot settle: REFUSE
+		// (fail-closed; the caller supplies dvc from a reference sensor or the cache) rather than ship a dvc
+		// that silently burns the session. Only the operand assignment is enumerated here, not the order, so
+		// a delivery whose nested checks merely commute (the common case, resolved by role) stays pinned.
+		if len(dvcs) > 1 {
+			return "", dvcs, nil
 		}
+		return dvcs[0], nil, nil
 	}
 	var cands []string
 	for _, seq := range s.AllOrders(400) {
@@ -155,6 +163,43 @@ func (s *CheckSolve) forcedOrder() ([]float64, bool) {
 		})
 		if res != nil {
 			return res, true
+		}
+	}
+	return nil, false
+}
+
+// forcedOrderDvcs is forcedOrder that, instead of stopping at the first valid operand assignment, returns
+// EVERY distinct dvc token the call-site order produces under a valid assignment (an Aq landing) for the
+// first program table that has one. One token means the order AND the operand assignment are pinned; more
+// than one means two checks share candidate operands that both land, so the token is not determined by the
+// arithmetic and dvc must refuse. Enumerates only operand assignments (walkArms), never the order, so it is
+// as cheap as forcedOrder and never multiplies the InitAssumed probe cost.
+func (s *CheckSolve) forcedOrderDvcs() ([]string, bool) {
+	order, ok := nestedExecOrder(s)
+	if !ok {
+		return nil, false
+	}
+	for _, pt := range s.ProgramTables() {
+		seen := map[string]bool{}
+		var out []string
+		s.walkArms(func(choice []int) bool {
+			v, seq := s.apply(choice, order)
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return false
+			}
+			for _, val := range pt.Aq {
+				if val == v || val == -v {
+					if str, ok := dvcString(seq); ok && !seen[str] {
+						seen[str] = true
+						out = append(out, str)
+					}
+					break
+				}
+			}
+			return false // collect every valid assignment, do not stop at the first
+		})
+		if len(out) > 0 {
+			return out, true
 		}
 	}
 	return nil, false
