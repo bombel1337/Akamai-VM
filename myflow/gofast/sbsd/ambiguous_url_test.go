@@ -23,7 +23,7 @@ func TestAmbiguousBuildKeepsTemplateURLWhenCountDiffers(t *testing.T) {
 			t.Fatal(err)
 		}
 		b.AltSeeds = []int{1} // force the unsettled state
-		if _, err := BuildBodyFor(b, s.scriptURL, "https://a.example/x?scope=a,b,c,d&q=1,2", "", LevelFresh, now, rand.New(rand.NewSource(1)), nil); err != nil {
+		if _, err := BuildBodyFor(b, s.scriptURL, "https://a.example/x?scope=a,b,c,d&q=1,2", "", "", LevelFresh, now, rand.New(rand.NewSource(1)), nil); err != nil {
 			t.Errorf("%s: level 1 refused for a page URL with commas: %v", s.label, err)
 		}
 	}

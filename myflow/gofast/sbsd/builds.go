@@ -309,7 +309,7 @@ func LearnBuild(scriptBytes string, samples []Sample, from string, now time.Time
 // BuildBody makes a message at a ladder level for one page load of a learned build: the level's mutation of the
 // build's template, encoded under this page load's cipher seed and the build's transpose seed.
 func BuildBody(b Build, scriptURL string, level Level, now time.Time, rng *rand.Rand, otherKeys []string) (string, error) {
-	return BuildBodyFor(b, scriptURL, "", "", level, now, rng, otherKeys)
+	return BuildBodyFor(b, scriptURL, "", "", "", level, now, rng, otherKeys)
 }
 
 // BuildBodyFor is BuildBody for a known page: the message carries the URL of the page the script runs on (every
@@ -317,15 +317,15 @@ func BuildBody(b Build, scriptURL string, level Level, now time.Time, rng *rand.
 // another), so when pageURL is given the template's page URL is replaced by it. A template with zero or several
 // URL-valued signals is left alone: which one is the page is then a guess. ua, when given, is the browser the client
 // presents: the message's Chrome release follows it (SetChrome); "" keeps the template's.
-func BuildBodyFor(b Build, scriptURL, pageURL, ua string, level Level, now time.Time, rng *rand.Rand, otherKeys []string) (string, error) {
-	return buildBody(b, scriptURL, pageURL, ua, func(base *FirstPost) (*FirstPost, error) {
+func BuildBodyFor(b Build, scriptURL, pageURL, ua, acceptLanguage string, level Level, now time.Time, rng *rand.Rand, otherKeys []string) (string, error) {
+	return buildBody(b, scriptURL, pageURL, ua, acceptLanguage, func(base *FirstPost) (*FirstPost, error) {
 		return base.Mutate(level, now, rng, otherKeys)
 	})
 }
 
-// buildBody turns the page's template into a body: mutate, move it to the client's Chrome, set the page URL, encode
-// for this page load.
-func buildBody(b Build, scriptURL, pageURL, ua string, mutate func(*FirstPost) (*FirstPost, error)) (string, error) {
+// buildBody turns the page's template into a body: mutate, move it to the client's Chrome, localize its languages to
+// the client's Accept-Language, set the page URL, encode for this page load.
+func buildBody(b Build, scriptURL, pageURL, ua, acceptLanguage string, mutate func(*FirstPost) (*FirstPost, error)) (string, error) {
 	cs, err := CipherSeed(scriptURL)
 	if err != nil {
 		return "", err
@@ -351,6 +351,11 @@ func buildBody(b Build, scriptURL, pageURL, ua string, mutate func(*FirstPost) (
 		if _, err := m.SetChrome(major); err != nil {
 			return "", err
 		}
+	}
+	// Localize navigator.language/languages to the client's Accept-Language (before Encode, so the CFI checksum pass
+	// that follows in serve recomputes over the localized body). Empty acceptLanguage keeps the donor's languages.
+	if _, err := m.SetLanguages(acceptLanguage); err != nil {
+		return "", err
 	}
 	msg := m.Marshal()
 	if pageURL != "" {

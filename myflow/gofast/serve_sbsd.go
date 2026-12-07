@@ -37,7 +37,12 @@ type sbsdExperimentRequest struct {
 	NowMs     int64  `json:"now_ms"` // optional: the edge's current time in ms (a response Date header); else the NTP-corrected clock
 	URL       string `json:"url"`    // the page the script runs on (bypass.fast's `url`); goes into the body's page-URL signal
 	UA        string `json:"ua"`
-	SbsdO     string `json:"sbsd_o"` // the bm_so cookie value: the checksum pair is keyed on it (sbsd_cfi.go)
+	// AcceptLanguage localizes the body's navigator.language/languages (sbsd.SetLanguages). The caller already sends it
+	// (flow.go, bypass.fast); previously accepted "for shape compatibility" and ignored, so a Polish session shipped the
+	// donor's en-US languages — a navigator.languages that did not match the Accept-Language the client sends, which the
+	// www challenge rejects (2026-12-07). Empty keeps the template's languages.
+	AcceptLanguage string `json:"accept_language"`
+	SbsdO          string `json:"sbsd_o"` // the bm_so cookie value: the checksum pair is keyed on it (sbsd_cfi.go)
 	// DeviceKey, when set, seeds the rotated device instead of sbsd_o — so ONE login journey lands on ONE
 	// device across BOTH hosts (www.zalando + accounts.zalando). bm_so/sbsd_o differs per host, so keying the
 	// device on it splits a journey into two devices (www Intel/1366/DPR1 vs accounts AMD/1536/DPR1.25) — a
@@ -386,7 +391,7 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 	var body string
 	switch sbsd.Level(level) {
 	case sbsd.LevelDevice:
-		body, err = sbsd.BuildBodyDevice(b, req.ScriptURL, req.URL, ua, sbsdNow(req.NowMs), rand.New(rand.NewSource(time.Now().UnixNano())), sbsd.PoolFromStore(st))
+		body, err = sbsd.BuildBodyDevice(b, req.ScriptURL, req.URL, ua, req.AcceptLanguage, sbsdNow(req.NowMs), rand.New(rand.NewSource(time.Now().UnixNano())), sbsd.PoolFromStore(st))
 	case sbsd.LevelLiveRetimed:
 		// GOFAST_SBSD_LIVE_SHIFT_MS=<n>: move the live body's times by exactly n ms instead of placing them at now
 		// (0 = the live body re-encoded unchanged, the control; negative = older). Maps the edge's time rule.
@@ -430,7 +435,7 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 				devSeedKey = req.DeviceKey
 			}
 			deviceRng := rand.New(rand.NewSource(sbsdDeviceSeed(devSeedKey)))
-			body, err = sbsd.BuildBodyRotated(b, req.ScriptURL, req.URL, ua, now, rand.New(rand.NewSource(now.UnixNano())), deviceRng, sbsd.EmbeddedDonors())
+			body, err = sbsd.BuildBodyRotated(b, req.ScriptURL, req.URL, ua, req.AcceptLanguage, now, rand.New(rand.NewSource(now.UnixNano())), deviceRng, sbsd.EmbeddedDonors())
 			if err != nil { // a build whose device the rotator cannot read: keep serving with the stored template
 				fmt.Fprintf(os.Stderr, "gofast serve: sbsd rotate fell back to the stored template: %v\n", err)
 				body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))

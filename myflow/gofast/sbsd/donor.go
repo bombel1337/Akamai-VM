@@ -475,8 +475,8 @@ func (f *FirstPost) FixNetRTT() int {
 // values; deviceRng selects the DEVICE identity (donor + Chrome full version) and must be seeded PER SESSION so
 // every /sbsd call of one session (www then accounts) lands on the SAME device — seeding it per-call made the
 // device jump mid-session (a consistency signal the protected lookup reads).
-func BuildBodyRotated(b Build, scriptURL, pageURL, ua string, now time.Time, rng, deviceRng *rand.Rand, pool *DonorPool) (string, error) {
-	return buildBody(b, scriptURL, pageURL, ua, func(base *FirstPost) (*FirstPost, error) {
+func BuildBodyRotated(b Build, scriptURL, pageURL, ua, acceptLanguage string, now time.Time, rng, deviceRng *rand.Rand, pool *DonorPool) (string, error) {
+	return buildBody(b, scriptURL, pageURL, ua, acceptLanguage, func(base *FirstPost) (*FirstPost, error) {
 		m, err := base.Mutate(LevelFresh, now, rng, nil)
 		if err != nil {
 			return nil, err

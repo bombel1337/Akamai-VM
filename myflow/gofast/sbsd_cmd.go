@@ -78,7 +78,7 @@ func sbsdMakeBody(st *sbsd.Store, b sbsd.Build, scriptURL, pageURL, ua string, l
 			return "", errors.New("the renamed rung needs a second learned build to borrow names from")
 		}
 	}
-	return sbsd.BuildBodyFor(b, scriptURL, pageURL, ua, level, now, rand.New(rand.NewSource(now.UnixNano())), other)
+	return sbsd.BuildBodyFor(b, scriptURL, pageURL, ua, "", level, now, rand.New(rand.NewSource(now.UnixNano())), other)
 }
 
 func runSbsd(args []string) error {

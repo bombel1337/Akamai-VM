@@ -178,7 +178,7 @@ func TestBuildBodyDeviceDecodesUnderTheBuild(t *testing.T) {
 	s := posts[len(posts)-1]
 	b := Build{ID: "x", Constants: Constants{TransposeSeed: s.c.TransposeSeed, Ver: s.c.Ver}, Base: s.body}
 	now := time.Now()
-	body, err := BuildBodyDevice(b, s.scriptURL, "", "", now, rand.New(rand.NewSource(7)), NewDevicePool(plains))
+	body, err := BuildBodyDevice(b, s.scriptURL, "", "", "", now, rand.New(rand.NewSource(7)), NewDevicePool(plains))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,7 +24,107 @@ var (
 	reChromeUA   = regexp.MustCompile(`Chrome/(1\d\d)\.0\.0\.0`)
 	reUAFullVer  = regexp.MustCompile(`^(1\d\d)\.0\.\d{4}\.\d{1,3}$`)
 	reBrandMajor = regexp.MustCompile(`"brand":"(?:Chromium|Google Chrome)","version":"(1\d\d)[".]`)
+
+	// A navigator.language value: a BCP-47 tag WITH a region (e.g. "en-US", "pl-PL"). The region form is what Chrome's
+	// navigator.language always carries, so requiring it keeps SetLanguages off a bare two-letter code that means
+	// something else in another signal.
+	reLangSingle = regexp.MustCompile(`^[a-z]{2,3}-[A-Za-z]{2,4}$`)
+	// A navigator.languages value: a JSON array of 2-3 letter tags, each optionally region-tagged. Very distinctive.
+	reLangArray = regexp.MustCompile(`^\["[a-z]{2,3}(-[A-Za-z]{2,4})?"(,"[a-z]{2,3}(-[A-Za-z]{2,4})?")*\]$`)
 )
+
+// parseAcceptLanguage turns an Accept-Language header ("pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7") into the ordered,
+// de-duplicated tag list a browser's navigator.languages carries for it (["pl-PL","pl","en-US","en"]). Quality values
+// only ORDER the header and Chrome drops them from navigator.languages, so they are stripped here.
+func parseAcceptLanguage(h string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(h, ",") {
+		tag := strings.TrimSpace(part)
+		if i := strings.IndexByte(tag, ';'); i >= 0 { // drop ";q=0.9"
+			tag = strings.TrimSpace(tag[:i])
+		}
+		if tag == "" || tag == "*" || seen[tag] {
+			continue
+		}
+		seen[tag] = true
+		out = append(out, tag)
+	}
+	return out
+}
+
+// SetLanguages rewrites every navigator.language / navigator.languages signal of the message to the session's
+// Accept-Language, so the body's locale matches the request it rides on. A body ships its donor's languages
+// (sbsdtemplate.py reads them "from the donor's own values"), so a Polish session carried an en-US donor's
+// ["en-US","en"] — a navigator.languages that does not match the Accept-Language the client sends, which the protected
+// www challenge rejects (2026-12-07: ours bm_sc->3 vs Hyper's accepted ["pl-PL","pl","en-US","en"]). Same shift-scan as
+// SetChrome: each encoding build sends values shifted in encAlphabet, so a value is read under the shift that makes it
+// one of the two language forms, rewritten in plain text and shifted back. An empty header rewrites nothing (every
+// existing caller that sends no accept_language keeps the donor's languages, unchanged).
+func (f *FirstPost) SetLanguages(acceptLanguage string) (int, error) {
+	langs := parseAcceptLanguage(acceptLanguage)
+	if len(langs) == 0 {
+		return 0, nil
+	}
+	primary := langs[0]
+	arr, err := json.Marshal(langs)
+	if err != nil {
+		return 0, err
+	}
+	arrText := string(arr)
+
+	// The per-signal encAlphabet shift is content-invariant for a lone language tag (every shift of "en-US" still looks
+	// like "xx-XX"), so the singular navigator.language cannot be recognised by shape alone — it would match at the
+	// wrong shift. The navigator.languages ARRAY is self-anchoring: its literal '[' is in encAlphabet, so the array
+	// regex only matches under the shift that restores the bracket. Pass 1 therefore rewrites the arrays AND learns the
+	// donor's own primary tag from one; pass 2 rewrites the lone navigator.language signals that equal it (a content
+	// match, so only the correct shift).
+	donorPrimary := ""
+	n := 0
+	for i, kv := range f.Signals {
+		var s string
+		if json.Unmarshal(kv.Raw, &s) != nil || s == "" {
+			continue
+		}
+		for k := 0; k < len(encAlphabet); k++ {
+			plain := shiftAlpha(s, -k)
+			if !reLangArray.MatchString(plain) {
+				continue
+			}
+			var cur []string
+			if json.Unmarshal([]byte(plain), &cur) != nil || len(cur) == 0 {
+				break // bracket-shaped but not a real tag array: leave it
+			}
+			if donorPrimary == "" {
+				donorPrimary = cur[0]
+			}
+			if plain != arrText {
+				f.Signals[i].Raw = JSString(shiftAlpha(arrText, k))
+				n++
+			}
+			break
+		}
+	}
+	if donorPrimary == "" || donorPrimary == primary {
+		return n, nil // no array to learn the donor's tag from, or already localized
+	}
+	for i, kv := range f.Signals {
+		var s string
+		if json.Unmarshal(kv.Raw, &s) != nil || s == "" {
+			continue
+		}
+		for k := 0; k < len(encAlphabet); k++ {
+			plain := shiftAlpha(s, -k)
+			if !reLangSingle.MatchString(plain) || plain != donorPrimary {
+				continue
+			}
+			f.Signals[i].Raw = JSString(shiftAlpha(primary, k))
+			n++
+			break
+		}
+	}
+	return n, nil
+}
 
 // SetChrome moves every browser-version value of the message to Chrome `major` (one with a UA-CH profile:
 // sensor.KnownChromeUACH). It reports how many signals it rewrote; values already on `major` stay as they are, so a

@@ -236,8 +236,8 @@ func (f *FirstPost) WithFreshDevice(pool *DevicePool, rng *rand.Rand) (*FirstPos
 }
 
 // BuildBodyDevice is BuildBodyFor at level 1 with a fresh device per call (LevelDevice).
-func BuildBodyDevice(b Build, scriptURL, pageURL, ua string, now time.Time, rng *rand.Rand, pool *DevicePool) (string, error) {
-	return buildBody(b, scriptURL, pageURL, ua, func(base *FirstPost) (*FirstPost, error) {
+func BuildBodyDevice(b Build, scriptURL, pageURL, ua, acceptLanguage string, now time.Time, rng *rand.Rand, pool *DevicePool) (string, error) {
+	return buildBody(b, scriptURL, pageURL, ua, acceptLanguage, func(base *FirstPost) (*FirstPost, error) {
 		m, err := base.Mutate(LevelFresh, now, rng, nil)
 		if err != nil {
 			return nil, err

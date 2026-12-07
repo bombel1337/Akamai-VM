@@ -115,13 +115,13 @@ func TestLearnBuildKeepsOneTemplatePerPage(t *testing.T) {
 		t.Fatalf("%d templates for %d pages", len(b.Bases), len(byHost))
 	}
 	for h, s := range byHost {
-		if _, err := BuildBodyFor(b, s.ScriptURL, "", "", LevelFresh, now, rand.New(rand.NewSource(1)), nil); err != nil {
+		if _, err := BuildBodyFor(b, s.ScriptURL, "", "", "", LevelFresh, now, rand.New(rand.NewSource(1)), nil); err != nil {
 			t.Errorf("%s: %v", h, err)
 		}
 	}
 	delete(b.Bases, "www.zalando.pl")
 	var miss *NoHostTemplateError
-	if _, err := BuildBodyFor(b, "https://www.zalando.pl/x/y?v=aaaa", "", "", LevelFresh, now, rand.New(rand.NewSource(1)), nil); !errors.As(err, &miss) {
+	if _, err := BuildBodyFor(b, "https://www.zalando.pl/x/y?v=aaaa", "", "", "", LevelFresh, now, rand.New(rand.NewSource(1)), nil); !errors.As(err, &miss) {
 		t.Errorf("a page without a template must be reported, got %v", err)
 	}
 }
