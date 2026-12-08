@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"gofast/akamai/config"
@@ -346,6 +348,105 @@ func sbsdCfiCheckProvider(raw []byte, b sbsd.Build, providerBody string) (verdic
 }
 
 func base64Decode(s string) ([]byte, error) { return base64.StdEncoding.DecodeString(s) }
+
+// maxSbsdHealAttempts bounds how many times this process re-learns a single build after serve-time CFI
+// failures. The donor-mapping (sbsdtemplate.py / sbsd_static.go) is explicitly non-deterministic and can land
+// a wrong value in the epoch slot, so ONE unlucky re-learn must not permanently 422 a build until a restart —
+// allow a few fresh draws, then stop, so a reliably-bad build still costs only a bounded number of re-learns
+// rather than one per request.
+const maxSbsdHealAttempts = 3
+
+// sbsdHealAttempts counts, per build id, how many re-learns this process has started after a CFI failure, so a
+// flaky mapping gets a few chances but a persistently-bad build is not re-learned on every request.
+var sbsdHealAttempts sync.Map // id -> *atomic.Int64
+
+// sbsdHealCfi recovers from a serve-time CFI failure on a STATICALLY-learned build: the stored template is stale
+// or was learned in a bad warm-up, so re-learn it once from the live script and rebuild+recheck through the
+// caller's own buildFor/check (no divergent second copy). Returns the healed build, body, fixed body and cfi on
+// success; ok=false leaves the caller to 422 exactly as before. Only ever runs on the already-failing path.
+func sbsdHealCfi(
+	st *sbsd.Store,
+	id string,
+	b sbsd.Build,
+	script []byte,
+	scriptURL string,
+	buildFor func(sbsd.Build) (sbsd.Build, string, error),
+	check func(sbsd.Build, string) (string, sbsdCfi, error),
+) (sbsd.Build, string, string, sbsdCfi, bool) {
+	if !strings.HasPrefix(b.From, "static") {
+		return b, "", "", sbsdCfi{}, false // only our own static learn can be re-run from the script alone
+	}
+	cntV, _ := sbsdHealAttempts.LoadOrStore(id, new(atomic.Int64))
+	if cntV.(*atomic.Int64).Add(1) > maxSbsdHealAttempts {
+		return b, "", "", sbsdCfi{}, false // bounded re-learn attempts for this build exhausted this process
+	}
+	sbsdStaticMu.Lock()
+	nb, lerr := sbsdLearnStatic(script, scriptURL)
+	if lerr == nil {
+		_ = st.Put(nb)
+	}
+	sbsdStaticMu.Unlock()
+	if lerr != nil {
+		fmt.Fprintf(os.Stderr, "gofast serve: sbsd heal build %s: re-learn failed: %v\n", id, lerr)
+		return b, "", "", sbsdCfi{}, false
+	}
+	nb, body, berr := buildFor(nb)
+	if berr != nil {
+		return b, "", "", sbsdCfi{}, false
+	}
+	fixed, info, cerr := check(nb, body)
+	if cerr != nil {
+		return b, "", "", sbsdCfi{}, false
+	}
+	return nb, body, fixed, info, true
+}
+
+// dumpSbsdCfiFailure writes the exact inputs of a serve-time CFI 422 to debugDumpDir()/sbsd_fail so the failing
+// body can be inspected offline (the error text alone does not say which signal was missing). Best-effort and
+// off only with GOFAST_SBSD_FAIL_DUMP=0.
+func dumpSbsdCfiFailure(id string, b sbsd.Build, req sbsdExperimentRequest, ua, body string, script []byte, cerr error) {
+	if config.Get("GOFAST_SBSD_FAIL_DUMP") == "0" {
+		return
+	}
+	dir := filepath.Join(debugDumpDir(), "sbsd_fail")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	host := sbsd.HostOf(req.ScriptURL)
+	stem := filepath.Join(dir, fmt.Sprintf("%s_%s_%d", id, host, time.Now().UnixNano()))
+
+	plain := ""
+	if cs, err := sbsd.CipherSeed(req.ScriptURL); err == nil {
+		if p, derr := sbsd.Decode(body, cs, b.Constants.TransposeSeed); derr == nil {
+			plain = p
+		} else {
+			plain = "DECODE FAILED: " + derr.Error()
+		}
+	}
+	meta := map[string]any{
+		"error":         cerr.Error(),
+		"build":         id,
+		"host":          host,
+		"script_url":    req.ScriptURL,
+		"page_url":      req.URL,
+		"ua":            ua,
+		"sbsd_o":        req.SbsdO,
+		"device_key":    req.DeviceKey,
+		"transposeSeed": b.Constants.TransposeSeed,
+		"settled":       b.Settled(),
+		"from":          b.From,
+		"staticCurrent": sbsdStaticCurrent(b),
+		"body":          body,
+	}
+	if j, err := json.MarshalIndent(meta, "", " "); err == nil {
+		_ = os.WriteFile(stem+".json", j, 0o644)
+	}
+	if plain != "" {
+		_ = os.WriteFile(stem+".plain.json", []byte(plain), 0o644)
+	}
+	_ = os.WriteFile(stem+".script.js", script, 0o644)
+	fmt.Fprintf(os.Stderr, "gofast serve: sbsd cfi FAILED build %s %s — dumped to %s.json: %v\n", id, host, stem, cerr)
+}
 
 // sbsdSameKind writes v as a JSON string when the template held a string there (every real body does), else as a number.
 func sbsdSameKind(old json.RawMessage, v string) json.RawMessage {
