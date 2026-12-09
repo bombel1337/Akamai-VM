@@ -427,6 +427,29 @@ func (f *FirstPost) WithDonor(pool *DonorPool, rng, pickRng *rand.Rand) (*FirstP
 		if !ok || sh.role == roleNet || constants(consts, sh) {
 			continue
 		}
+		// Never let device rotation touch a time signal. A bare 13-digit ms epoch (or a JS Date string) can
+		// shape-collide with a device role, and shapeOf then reports that role's shift — NOT the shift that
+		// decodes the time value (at this pipeline stage Mutate/refreshTimes has just written the epoch PLAIN,
+		// so it decodes at shift 0; an encoding build sends it at some encAlphabet shift). Checking only
+		// sh.shift therefore misses it and the epoch gets overwritten with generated device data (2026-12-09:
+		// aI028 came out "347917088Z636"/"" for some donor+now draws, which serve's CFI check rejects with
+		// "no epoch signal in the body" -> 422). Scan every candidate shift and skip if ANY yields a time value.
+		if sv := ""; json.Unmarshal(kv.Raw, &sv) == nil {
+			shifts := 1
+			if enc {
+				shifts = len(encAlphabet)
+			}
+			isTime := false
+			for k := 0; k < shifts; k++ {
+				if plain := shiftAlpha(sv, -k); epochMs.MatchString(plain) || jsDate.MatchString(plain) {
+					isTime = true
+					break
+				}
+			}
+			if isTime {
+				continue
+			}
+		}
 		to := newParts[sh.role]
 		if sh.role == roleList {
 			// The 6-digit list is session-unique random (device.go), and a template may carry MORE THAN ONE
