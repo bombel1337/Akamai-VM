@@ -333,6 +333,37 @@ const sbsdMeta = "meta.json"
 type sbsdStage func(name string, took time.Duration, err error)
 
 // sbsdLearnStaticIn learns a build into readDir, reporting each step to stage (nil: silent).
+// sbsdTemplateEpochRetries bounds how many times a donor-mapped template whose epoch slot came out corrupt is
+// remapped before the learn fails closed.
+const sbsdTemplateEpochRetries = 3
+
+// sbsdBasesHaveEpoch reports whether every page template carries a bare ms-epoch signal (^1[0-9]{12}$) — the one
+// refreshTimes moves to now and sbsdFixChecksums feeds the oracle. A mapping that drops another signal's value
+// into the epoch slot (see sbsdLearnStaticIn) fails this.
+func sbsdBasesHaveEpoch(bases map[string]string) bool {
+	if len(bases) == 0 {
+		return false
+	}
+	for _, txt := range bases {
+		fp, err := sbsd.ParseFirstPost(txt)
+		if err != nil {
+			return false
+		}
+		found := false
+		for _, kv := range fp.Signals {
+			var s string
+			if json.Unmarshal(kv.Raw, &s) == nil && sbsdEpochSignal.MatchString(s) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
 func sbsdLearnStaticIn(readDir string, script []byte, scriptURL string, stage sbsdStage) (sbsd.Build, error) {
 	started := time.Now()
 	if stage == nil {
@@ -388,6 +419,21 @@ func sbsdLearnStaticIn(readDir string, script []byte, scriptURL string, stage sb
 	stage("template", time.Since(t), err)
 	if err != nil {
 		return sbsd.Build{}, err
+	}
+	// The donor-mapping (sbsdtemplate.py) is occasionally non-deterministic and lands a wrong value in the epoch
+	// slot — 2026-12-05 b9912733b3ca: Rp479=4272140767334 instead of the donor's 1794562560076, which made every
+	// body built from it hard-fail "no epoch signal" until a re-learn happened to map it right. Validate here and
+	// remap (cheap — no node re-read) until the epoch is a real ms stamp, so a corrupt mapping is never cached and
+	// served; fail closed if it cannot be mapped cleanly.
+	for attempt := 1; !sbsdBasesHaveEpoch(bases); attempt++ {
+		if attempt > sbsdTemplateEpochRetries {
+			return sbsd.Build{}, fmt.Errorf("static learn %s: mapped template has no ms-epoch signal after %d attempts (corrupt donor-mapping from %s)", id, sbsdTemplateEpochRetries, donor)
+		}
+		fmt.Fprintf(os.Stderr, "gofast serve: sbsd build %s: mapped template missing a valid epoch (attempt %d/%d) — remapping\n", id, attempt, sbsdTemplateEpochRetries)
+		bases, donor, err = sbsdStaticTemplates(ctx, absRead, c.Ver, host, true)
+		if err != nil {
+			return sbsd.Build{}, err
+		}
 	}
 	b := sbsd.Build{
 		ID: id, Constants: c, Base: bases[host], Bases: bases,
