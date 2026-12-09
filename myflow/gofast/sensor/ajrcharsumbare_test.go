@@ -45,7 +45,7 @@ func TestCharsumBareReadOffPayloads(t *testing.T) {
 	if _, err := AjrEncodingFromPayloads(c.Payloads[:1], c.TransposeSeed, c.Section0); err == nil {
 		t.Error("a single charsum-bare sample was accepted as a rule")
 	}
-	if v, ok := RowlessAjr(got, nil, 26, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"); !ok || v != "13672" {
+	if v, ok := RowlessAjr(got, nil, 26, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36", 0); !ok || v != "13672" {
 		t.Errorf("RowlessAjr = %q, %v", v, ok)
 	}
 	// the digitops delivery still reads as digitops

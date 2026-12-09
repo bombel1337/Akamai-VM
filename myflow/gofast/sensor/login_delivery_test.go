@@ -103,6 +103,7 @@ func TestGeneratedMatchesClearedStructure(t *testing.T) {
 // the sensor that cleared — a missing or extra key is a structural difference akamai can see.
 func TestGeneratedGridKeysMatchCleared(t *testing.T) {
 	t.Setenv("GOFAST_GEN1030", "off") // the reference predates the 2026-10-30 fields (scriptgen.go addCurrentGenFields)
+	t.Setenv("GOFAST_GEN1205", "off") // and the 2026-12-05 s219..s240 + perf block (scriptgen.go addScriptGenV2Fields)
 	d := loadDebugCapture(t)
 	sd := d.ScriptData
 

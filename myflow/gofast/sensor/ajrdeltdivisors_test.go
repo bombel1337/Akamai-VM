@@ -100,7 +100,7 @@ func TestDeltDivisorsReadOffPayloads(t *testing.T) {
 		ajrRaw, _ := GetGridField(grid, "ajr")
 		var posted string
 		_ = json.Unmarshal([]byte(ajrRaw), &posted)
-		v, ok := RowlessAjr(got, rand.New(rand.NewSource(1)), atoiOr(deltRaw, -1), "")
+		v, ok := RowlessAjr(got, rand.New(rand.NewSource(1)), atoiOr(deltRaw, -1), "", 0)
 		if !ok || v != posted {
 			t.Errorf("post %d: RowlessAjr = %q, akamai's own post says %q (delt %s)", i, v, posted, deltRaw)
 		}

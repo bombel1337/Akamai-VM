@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"strconv"
 	"strings"
 )
 
@@ -275,6 +276,16 @@ func gridInt(g, name string) int {
 		return 0
 	}
 	return atoiOr(strings.Trim(strings.TrimSpace(v), `"`), 0)
+}
+
+// gridInt64 reads a field as int64 (for values like sts, the ms epoch, that overflow a 32-bit int).
+func gridInt64(g, name string) int64 {
+	v, ok := GetGridField(g, name)
+	if !ok {
+		return 0
+	}
+	n, _ := strconv.ParseInt(strings.Trim(strings.TrimSpace(v), `"`), 10, 64)
+	return n
 }
 
 // mevlOf is the accumulator the script reports: 32 plus, for every row, idx + type + t + x + y.

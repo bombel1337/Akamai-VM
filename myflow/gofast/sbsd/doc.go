@@ -130,8 +130,18 @@ func CheckShape(plain string) (Shape, error) {
 	}
 	switch kind {
 	case "f":
-		if !equalStrings(keys, firstKeys) {
-			return Shape{}, fmt.Errorf("sbsd: first-post keys are %v, want %v", keys, firstKeys)
+		// firstKeys must come first, in order. Some builds then append late-resolving signals at the TOP
+		// level after tid — the 2026-12-08 build 3942775fafe0's embedded f (inside later posts) carries
+		// mH328 and mH469 there, duplicating two of its own signals. Tolerate extra trailing keys as long
+		// as each matches the strict signal-name pattern (<2 letters><3 digits>); a scrambled lookalike
+		// seed yields non-signal garbage there, so it is still rejected and seed disambiguation holds.
+		if !hasPrefixKeys(keys, firstKeys) {
+			return Shape{}, fmt.Errorf("sbsd: first-post keys are %v, want %v as a prefix", keys, firstKeys)
+		}
+		for _, k := range keys[len(firstKeys):] {
+			if !signalKey.MatchString(k) {
+				return Shape{}, fmt.Errorf("sbsd: unexpected first-post key %q after %v", k, firstKeys)
+			}
 		}
 		sig, err := ParseOrdered(string(get("signals")))
 		if err != nil {
@@ -192,6 +202,19 @@ func equalStrings(a, b []string) bool {
 	}
 	for i := range a {
 		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// hasPrefixKeys reports whether want is a prefix of got, in order.
+func hasPrefixKeys(got, want []string) bool {
+	if len(got) < len(want) {
+		return false
+	}
+	for i := range want {
+		if got[i] != want[i] {
 			return false
 		}
 	}

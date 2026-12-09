@@ -133,6 +133,10 @@ func clickAt(idx, t int, where *mouseRow, first mouseRow) mouseRow {
 //	clone_realtime_strict  clone_realtime that REFUSES the generator fallback: if the picked recording cannot be
 //	            retimed the session errors instead of serving a generator sensor, so a clone_realtime A/B bucket is
 //	            never polluted. For controlled experiments only — it can hard-fail a login, so keep it out of serve.
+//	clone_intel / clone_discrete  with grid_clone: draw only fast-first-post donors whose WebGL vendor is Intel
+//	            integrated / NVIDIA+AMD discrete. The two buckets differ only by GPU, to tell a flagged-discrete-GPU
+//	            gate apart from a live-browser wave (2026-12-05: ours cleared the lookup on an Intel donor, was
+//	            refused on an NVIDIA one, in the same window Hyper's common Intel machine passed throughout).
 //	clone_pin_<n>  grid_clone (implied) replaying pool session n in every session instead of one drawn per
 //	            session (Plan v3 S1, replay durability); n must be inside this build's pool. Add
 //	            clone_mouse_shift to match the default arm.
@@ -141,7 +145,7 @@ var experimentNames = map[string]bool{
 	"device_pool": true, "pool_screen": true, "pool_gpu": true, "pool_hw": true, "pool_perf": true, "sww_s024_300": true,
 	"s017_0": true, "s171_0": true, "short_age": true, "ajt_p2_1": true, "bypass_shape": true,
 	"mouse60": true, "grid_clone": true, "clone_sww_odd": true, "clone_meta_ours": true, "clone_device_ours": true,
-	"clone_f3_open": true, "clone_open2048": true,
+	"clone_f3_open": true, "clone_open2048": true, "clone_intel": true, "clone_discrete": true,
 	"clone_mouse_ours": true, "clone_misc_ours": true, "mouse_pool": true,
 	"mouse_pool_c": true, "clone_mouse_shift": true, "age_at_event": true, "clone_age_late": true,
 	"clone_device_pool": true, "clone_rich": true, "type_counters": true,

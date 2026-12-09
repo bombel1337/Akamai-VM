@@ -36,6 +36,12 @@ func sandboxAllowed(mode serveMode) bool {
 // running total in X-Gofast-New-Shapes so a monitor can watch it without parsing logs.
 var newShapeCount atomic.Int64
 
+// sbsdLearnFailCount is the process total of SBSD builds that fail-closed in static learning
+// (sbsdStaticLearnLocked). It is NOT a new-shape (no wrong body is ever shipped), so it is tracked
+// separately, but a rotation whose builds cannot learn halts protected actions, so /healthz exposes
+// it as X-Gofast-Sbsd-Learn-Fails for the canary to watch. See sbsd_static.go.
+var sbsdLearnFailCount atomic.Int64
+
 // alertNewShape emits ONE greppable stderr line and bumps newShapeCount. kind is "constants" or "ajr".
 // Grep target: "gofast serve: NEW-SHAPE". This fires only on a fail-closed refusal — never when a sensor
 // is actually shipped — so an alert always means a request was safely refused, not a wrong sensor served.
@@ -429,6 +435,10 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 	// Canary: running total of deliveries refused because no path could name their shape (B1). A monitor
 	// polling /healthz sees a new-shape outage as a rising number without parsing logs.
 	w.Header().Set("X-Gofast-New-Shapes", strconv.FormatInt(newShapeCount.Load(), 10))
+	// Running total of SBSD builds that fail-closed in static learning (sbsdStaticLearnLocked). Unlike a
+	// new shape this never ships a wrong body — but a rotation whose builds cannot learn silently halts
+	// protected actions (the Dec-3 passcode halt), so a monitor watches this climb the same way.
+	w.Header().Set("X-Gofast-Sbsd-Learn-Fails", strconv.FormatInt(sbsdLearnFailCount.Load(), 10))
 	w.Header().Set("content-type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, "ok")
@@ -486,6 +496,18 @@ type sensorRequest struct {
 	// 51, flow.har row 37); every other accounts post carries 0 (2048 on the page's opening one). Empty = an
 	// ordinary post.
 	Trigger string `json:"trigger,omitempty"`
+
+	// FieldSensor requests the REGISTRATION keyboard field-sensor mode (a real browser posts one before each
+	// protected registration step). The value is the field's DOM name: username | register-password |
+	// first_name | last_name. gofast replays a real decoded field-sensor donor into this session — populated
+	// kev, EMPTY mev, the `if` summary, f3 from the field (username 32768, the rest 16384). Empty = an
+	// ordinary sensor. accounts.zalando.com only. Distinct from Trigger (which only flips f3 on a mouse
+	// sensor for login/lookup). See sensor/regfield.go.
+	FieldSensor string `json:"fieldSensor,omitempty"`
+	// FieldIf optionally overrides the donor's `if` line to report THIS registration's typed field
+	// ("<width>,<name>,<len>,0,<len>,0,<timeMs>,<domIndex>"; build with sensor.FieldIf). Empty keeps the
+	// donor's own real `if`.
+	FieldIf string `json:"fieldIf,omitempty"`
 }
 
 // sensorTriggerFlags is the 4th prefix field (`3;0;1;<flags>;`) a trigger sets. Measured from a successful
@@ -600,6 +622,8 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 		AnchorMs:       req.AnchorMs,
 		Devl:           req.Devl,
 		Experiment:     req.Experiment,
+		FieldSensor:    req.FieldSensor,
+		FieldIf:        req.FieldIf,
 	}
 	if _, unknown := sensor.NormalizeExperiment(req.Experiment + "," + config.Get("GOFAST_EXP")); len(unknown) > 0 {
 		httpError(w, http.StatusBadRequest, fmt.Sprintf("unknown experiment toggle(s) %v (see sensor/experiment.go)", unknown))

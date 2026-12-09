@@ -75,6 +75,20 @@ type SensorInput struct {
 	// ordering is emitted and a warning is logged.
 	ScriptData ScriptData `json:"ScriptData,omitempty"`
 
+	// FieldSensor requests the REGISTRATION keyboard field-sensor mode instead of a mouse sensor: the value
+	// is the field's DOM name (username | register-password | first_name | last_name). It replays a real
+	// decoded field-sensor donor (regfield.go) into this session — populated kev, EMPTY mev, the `if` summary,
+	// f3 flagged from the field (username 32768, the rest 16384). Post ONE of these before each protected
+	// registration step, as a real browser does. Empty = an ordinary sensor. accounts.zalando.com only.
+	//
+	// This is distinct from Trigger ("submit"/"field-open"), which only flips the f3 flag on an ordinary
+	// MOUSE sensor for the login/lookup flow — do not confuse the two.
+	FieldSensor string `json:"FieldSensor,omitempty"`
+	// FieldIf, if set, overrides the donor's `if` line so the sensor reports THIS registration's typed field
+	// (format "<width>,<name>,<len>,0,<len>,0,<timeMs>,<domIndex>"; see sensor.FieldIf). Empty keeps the
+	// donor's own real `if`, which is already a valid value.
+	FieldIf string `json:"FieldIf,omitempty"`
+
 	// Devl is the LOGIN-flow per-delivery "devl" token (RE_STATE cont.24/Session6). It is a short segment
 	// of the akamai scriptUrl (hyper's devl "MHNfInI" == a segment of hyper's scriptUrl) — i.e. it is
 	// DELIVERY-BOUND, not device-bound, so the login grid must carry THIS session's devl, not the template's

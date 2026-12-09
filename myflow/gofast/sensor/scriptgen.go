@@ -1,7 +1,10 @@
 package sensor
 
 import (
+	"fmt"
+	"math/rand"
 	"strings"
+
 	"gofast/akamai/config"
 )
 
@@ -126,8 +129,112 @@ func addCurrentGenFields(g string) string {
 	if strings.Contains(g, `"s184":`) {
 		g = insertGridFieldBefore(g, "fwd", "rext", `"0"`)
 	}
-	if sww, ok := GetGridField(g, "sww"); ok && strings.Contains(sww, `"swrt":`) {
-		if nw := insertGridFieldBefore(sww, "swrt", "ext", `"1|0,0,0"`); nw != sww {
+	// sww.ext is NOT part of GEN1030 proper: the 2026-12-07/08 real deliveries (realbrows.har, CE8 sandbox)
+	// emit oed+rext but NO sww.ext — only the 2026-12-05/06 GEN1205 deliveries did. So add it only when the
+	// caller knows the delivery is GEN1205; otherwise stripScriptGenV2Fields removes any the donor carried.
+	if config.Get("GOFAST_GEN1205") == "on" {
+		if sww, ok := GetGridField(g, "sww"); ok && strings.Contains(sww, `"swrt":`) {
+			if nw := insertGridFieldBefore(sww, "swrt", "ext", `"1|0,0,0"`); nw != sww {
+				g = SetGridField(g, "sww", nw)
+			}
+		}
+	}
+	return g
+}
+
+// scriptGenV2SBlock is the contiguous s2xx run a 2026-12-05 accounts script (delivery Y9GcWPs4)
+// collects that our canonical AND the grid_pool donors predate — it sits immediately before `sde`.
+// Measured on the live Hyper payload (myflow/gofast/runs/abdiff/flow0*_hyper): ours omitted every one
+// of these and FAILED the zalando-solutions app 10/10, while Hyper sent them all and PASSED 10/10 in
+// the same window (not a wave — a wave halts Hyper too). So the field SET is the deficiency.
+//
+// VALUES — honest caveat (same spirit as currentGenFields; this file is about which keys EXIST):
+//   - s225 is Zalando's computed theme colors ("rgb(0, 117, 255)|rgb(16, 16, 16)") — page-level,
+//     device- and delivery-neutral, safe to replay.
+//   - s227/s231..s235/s236/s239/s240 are bare constants ("0"/"0,0"/""/"1") — environment-neutral.
+//   - s219 ("9802161a-45") is a SCRIPT/DELIVERY constant: it is byte-identical across two same-delivery
+//     (K6wHhVCc) sensors captured on DIFFERENT physical devices (Intel Arc vs AMD Radeon), so replaying
+//     it is correct for that delivery.
+//   - s222 is a DEVICE-FINGERPRINT hash, NOT delivery-keyed (2026-12-07 finding): the two same-delivery
+//     K6wHhVCc sensors above carry DIFFERENT s222 — Hyper's Intel device "24b9f740" vs our AMD device
+//     "e215b759" — so this hardcoded "e215b759" (from the Y9GcWPs4 device) is wrong on every device but
+//     that one, and on the grid_clone path it is bolted onto the donor's OWN (different) din/dsi, an
+//     internal inconsistency. It is NOT a hard gate (the 2026-12-05 live A/B passed ours 10/10 WITH this
+//     block, stale s222 included). Reversal is blocked offline: it is not a simple 32-bit hash
+//     (crc32/fnv/djb2/sdbm/murmur3/md5|sha-prefix) of any single device field (dsi.wre/wev, wsl, din,
+//     s148..s153) nor obvious concatenations — verified against BOTH ground-truth (device->s222) pairs.
+//     A true fix needs the VM decompiler on the s222 computation or a non-corrupting full-post akrun
+//     capture; deferred because it is not gating. Replayed as observed so the field set stays complete.
+//     (perf, which VARIES per session, is generated separately in addScriptGenV2Fields.)
+var scriptGenV2SBlock = []newTopLevelField{
+	{"s219", "sde", `"9802161a-45"`},
+	{"s222", "sde", `"e215b759"`},
+	{"s225", "sde", `"rgb(0, 117, 255)|rgb(16, 16, 16)"`},
+	{"s227", "sde", `"0,0"`},
+	{"s231", "sde", `"0"`},
+	{"s232", "sde", `"0"`},
+	{"s233", "sde", `"0"`},
+	{"s234", "sde", `"0"`},
+	{"s235", "sde", `"0"`},
+	{"s236", "sde", `""`},
+	{"s239", "sde", `""`},
+	{"s240", "sde", `"1"`},
+}
+
+// perfSteps are the quantised ratios the live `perf` object's three members were observed to take
+// (0.00..0.40 in 0.1 steps, varying per session across the 5 sampled Hyper posts).
+var perfSteps = []string{"0.00", "0.10", "0.20", "0.30", "0.40"}
+
+// addScriptGenV2Fields brings a grid up to the 2026-12-05 script generation: the nested `perf` object
+// (before `pev`) and the s2xx block (before `sde`). Both the grid_clone path (donors predate these) and
+// the fresh generator need it. DEFAULT ON since the 2026-12-05 live ours-vs-Hyper A/B (ours 10/10 with the
+// block vs 7/10 without); GOFAST_GEN1205=off reverts. `insertGridFieldBefore` no-ops on any field already
+// present or any anchor missing/ambiguous, so it can never corrupt a grid.
+func addScriptGenV2Fields(g string) string {
+	// PER-DELIVERY, default OFF. akamai serves MIXED script generations concurrently: the 2026-12-05/06
+	// deliveries (Y9GcWPs4; runs/abdiff + runs/confirm hyper) DID emit this block and GEN1205-on cleared the
+	// app 10/10 then — but the 2026-12-07 (CE8… sandbox) and 2026-12-08 (realbrows.har, Chrome 158) deliveries
+	// DO NOT emit perf/s219..s240/sww.ext at all (37-field full post, not 50). Blanket-adding them made our
+	// body structurally wrong for a non-GEN1205 delivery: it cleared _abck but FAILED username-lookup, while a
+	// request-based bypass passed on the same delivery. So add this block only when the caller KNOWS the live
+	// delivery is a GEN1205 one (GOFAST_GEN1205=on); otherwise ours tracks the current script, which omits it.
+	// stripScriptGenV2Fields drops any copy a grid_clone donor carried from its own (GEN1205) capture.
+	if config.Get("GOFAST_GEN1205") != "on" {
+		return g
+	}
+	// Full posts only. The opening post is REDUCED — the device/perf sweep has not run, so the live
+	// Hyper p0 carries none of this block (runs/abdiff/flow01_hyper/p0). s184 (the s1xx block) is present
+	// only on full posts, so its presence is the full-post marker — the signal addCurrentGenFields uses
+	// to gate `rext`.
+	if !strings.Contains(g, `"s184":`) {
+		return g
+	}
+	// The s2xx block first: the top-level s236/s239/s240 must be inserted BEFORE the perf object, because
+	// perf nests its own s236/s239/s240 and insertGridFieldBefore no-ops on any name already present.
+	// Forward order: each insert lands immediately before `sde`, so they accumulate s219..s240 in order.
+	for _, f := range scriptGenV2SBlock {
+		g = insertGridFieldBefore(g, f.before, f.name, f.value)
+	}
+	// perf: three small per-session ratios. Seed from the grid text so it is stable within a post but
+	// varies across sessions (no signature change to thread anchorMs through both call sites).
+	r := rand.New(rand.NewSource(djb2Signals(g)))
+	step := func() string { return perfSteps[r.Intn(len(perfSteps))] }
+	perf := fmt.Sprintf(`{"s236":%q,"s239":%q,"s240":%q}`, step(), step(), step())
+	g = insertGridFieldBefore(g, "pev", "perf", perf)
+	return g
+}
+
+// stripScriptGenV2Fields removes the GEN1205 block (perf + the s2xx run + sww.ext) from a grid, so a body
+// built for a NON-GEN1205 delivery carries none of it — even when a grid_clone donor was itself recorded on a
+// GEN1205 delivery and brought these fields along. It is the inverse of addScriptGenV2Fields; called whenever
+// GOFAST_GEN1205 is not "on". deleteObjectKey no-ops on an absent key, so this is safe on any grid.
+func stripScriptGenV2Fields(g string) string {
+	g = deleteObjectKey(g, "perf")
+	for _, f := range scriptGenV2SBlock {
+		g = deleteObjectKey(g, f.name)
+	}
+	if sww, ok := GetGridField(g, "sww"); ok {
+		if nw := deleteObjectKey(sww, "ext"); nw != sww {
 			g = SetGridField(g, "sww", nw)
 		}
 	}

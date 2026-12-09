@@ -64,6 +64,21 @@ func clonePick(anchorMs int64, activity []*LoginActivity) int {
 	if expOn(activity, "clone_rich") && len(richClones) > 0 {
 		return richClones[r.Intn(len(richClones))]
 	}
+	// clone_intel / clone_discrete: draw only from the fast-first-post donors (goodClones) whose WebGL vendor is
+	// Intel integrated / NVIDIA+AMD discrete. These two arms isolate the GPU vendor across MANY donors (the only
+	// thing differing between the buckets), to tell "discrete GPU is flagged" apart from a live-browser wave
+	// (under which both buckets track together). A-B-NEGATIVE (2026-12-05, local serve, `--exp-alt
+	// "clone_intel...|clone_discrete..."`, 20 flows same window): clone_intel username-lookup 5/10 == clone_discrete
+	// 5/10 — identical, and the failures split by DELIVERY (Yh6uyPKH 9/9 both, the `?` delivery 0/5 both), not by
+	// GPU. So GPU vendor is NOT the lookup gate; the earlier one-pair Intel-pass/NVIDIA-fail was coincidence. Kept
+	// as a documented negative-result diagnostic (default draw unchanged; do not curate the pool by GPU). Opt-in;
+	// an empty subset falls through to the normal pick, so turning one on with no matching donor is a no-op.
+	if expOn(activity, "clone_intel") && len(intelClones) > 0 {
+		return intelClones[r.Intn(len(intelClones))]
+	}
+	if expOn(activity, "clone_discrete") && len(discreteClones) > 0 {
+		return discreteClones[r.Intn(len(discreteClones))]
+	}
 	// Default to the fast-first-post recordings (goodClones). On the 2026-10-31 cold A/B every ours session that
 	// drew a slow-first-post recording (p0 delt 37-61 ms, the older fpc-4533 captures) was refused, while the
 	// <=10 ms ones cleared 6/6 — bypass's own first posts go out within a few ms. clone_slowp0 keeps the old
@@ -122,6 +137,48 @@ var richClones = func() []int {
 	}
 	return out
 }()
+
+// cloneGpuVendor reports a donor's WebGL vendor ("intel"/"nvidia"/"amd"/""), read from the first post that
+// carries a dsi.wev field (the opening post usually has none). It is the axis clone_intel / clone_discrete
+// split on.
+func cloneGpuVendor(p Progression) string {
+	for _, post := range p.Posts {
+		v, ok := GetGridField(post.Canon, "wev")
+		if !ok {
+			continue
+		}
+		s := strings.ToLower(v)
+		switch {
+		case strings.Contains(s, "(intel"):
+			return "intel"
+		case strings.Contains(s, "(nvidia"):
+			return "nvidia"
+		case strings.Contains(s, "(amd"), strings.Contains(s, "radeon"):
+			return "amd"
+		}
+	}
+	return ""
+}
+
+// cloneVendorSubset is the goodClones (fast-first-post) indices whose GPU vendor is one of want — so an A/B
+// between two subsets differs only by GPU, not by first-post speed.
+func cloneVendorSubset(want ...string) []int {
+	set := map[string]bool{}
+	for _, w := range want {
+		set[w] = true
+	}
+	var out []int
+	for _, i := range goodClones {
+		if set[cloneGpuVendor(gridPool[i])] {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// intelClones / discreteClones are the clone_intel / clone_discrete draw subsets (see clonePick).
+var intelClones = cloneVendorSubset("intel")
+var discreteClones = cloneVendorSubset("nvidia", "amd")
 
 // clonePinIndex reads a `clone_pin_<n>` toggle; ok only for an index inside this build's pool.
 func clonePinIndex(toggle string) (int, bool) {
@@ -251,7 +308,7 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 
 	delt := gridInt(g, "delt")
 	tovl := gridInt(g, "tovl")
-	ajrVal, _ := RowlessAjr(sd.Ajr, rng, delt, ua) // Rowless() was checked on entry
+	ajrVal, _ := RowlessAjr(sd.Ajr, rng, delt, ua, gridInt64(g, "sts")) // Rowless() was checked on entry
 	g = SetGridField(g, "ajr", strconv.Quote(ajrVal))
 	if v, ok := dvcPermFromCanonical(g); ok {
 		post := postIdx
@@ -273,6 +330,13 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 	swwAsChrome := config.Get("GOFAST_SWW") != "legacy"
 	if (swwAsChrome || expOn(activity, "clone_sww_odd")) && postIdx > 0 {
 		g = adaptSwwOnly(g)
+	}
+	// fwd.fmz: the pool recordings (and our canonical) carry a STALE "1" on full posts, but real Chrome 158 —
+	// and Hyper's passing same-delivery sensor — send "2" (the single systematic ours-vs-Hyper body-value diff
+	// isolated 2026-12-06: ours==our-old-capture=="1" across two different devices, Hyper=="2"). The opening
+	// post is "" on both sides and the donor already carries it, so only the full posts are corrected.
+	if postIdx > 0 {
+		g = SetGridField(g, "fmz", loginFullPostFmz)
 	}
 	// sww.s024: the cleared recordings AND Hyper say 0; our canonical (one real-Chrome capture) says 300. We used
 	// to override the recording's 0 with 300 by default. A same-delivery A/B (2026-11-26) measured ours (300)
@@ -314,14 +378,16 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 		}
 	}
 
-	g = addCurrentGenFields(g) // oed, rext — and sww.ext, which Chrome does not send:
-	if swwAsChrome {
-		// dropped here rather than skipped, because 101 of the 216 recordings carry `ext` themselves
-		if sww, ok := GetGridField(g, "sww"); ok {
-			if nw := deleteObjectKey(sww, "ext"); nw != sww {
-				g = SetGridField(g, "sww", nw)
-			}
-		}
+	g = addCurrentGenFields(g) // oed, rext always (the current script emits them); sww.ext only when GEN1205=on
+	// GEN1205 (perf + s219..s240 + sww.ext) is PER-DELIVERY. The 2026-12-05/06 deliveries emitted it (and
+	// GEN1205-on cleared the app 10/10 then); the 2026-12-07/08 deliveries (CE8 sandbox, realbrows.har Chrome
+	// 158) do NOT. So add it only when the caller knows the live delivery is GEN1205; otherwise STRIP it, which
+	// also removes any copy this grid_clone donor brought from its own (GEN1205) capture — a non-GEN1205
+	// delivery must ship none of it or the body is structurally wrong (clears _abck but fails username-lookup).
+	if config.Get("GOFAST_GEN1205") == "on" {
+		g = addScriptGenV2Fields(g)
+	} else {
+		g = stripScriptGenV2Fields(g)
 	}
 	// fct == 1 on ALL posts of a cleared session (login.go: the generator hard-codes 1; gofast once emitted
 	// 61-116, a bug). The grid_clone donor can carry its own fct (e.g. 3) — a stale value that does NOT match

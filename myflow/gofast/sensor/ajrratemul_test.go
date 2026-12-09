@@ -63,7 +63,7 @@ func TestRateMulReadOffPayloads(t *testing.T) {
 	grid := ratemulGrid(t, c)
 	deltRaw, _ := GetGridField(grid, "delt")
 	delt := atoiOr(deltRaw, 0)
-	v, ok := RowlessAjr(got, rand.New(rand.NewSource(1)), delt, "any UA: ratemul does not read it")
+	v, ok := RowlessAjr(got, rand.New(rand.NewSource(1)), delt, "any UA: ratemul does not read it", 0)
 	if !ok {
 		t.Fatal("RowlessAjr refused ratemul")
 	}
@@ -107,7 +107,7 @@ func TestRateMulDiv1ReadOffPayloads(t *testing.T) {
 	grid := ratemulGrid(t, c)
 	deltRaw, _ := GetGridField(grid, "delt")
 	delt := atoiOr(deltRaw, 0)
-	v, ok := RowlessAjr(got, rand.New(rand.NewSource(1)), delt, "any UA: ratemul does not read it")
+	v, ok := RowlessAjr(got, rand.New(rand.NewSource(1)), delt, "any UA: ratemul does not read it", 0)
 	if !ok {
 		t.Fatal("RowlessAjr refused ratemul div 1")
 	}

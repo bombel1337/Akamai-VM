@@ -80,7 +80,7 @@ func TestSbsdLearnStatic3ee9(t *testing.T) {
 			t.Errorf("%s: ver signal %s, real %s", host, gv["XD685"], rv["XD685"])
 		}
 	}
-	body, err := sbsd.BuildBodyFor(b, scriptURL, "https://www.zalando.pl/", "", sbsd.LevelFresh, time.Now(), rand.New(rand.NewSource(1)), nil)
+	body, err := sbsd.BuildBodyFor(b, scriptURL, "https://www.zalando.pl/", "", "", sbsd.LevelFresh, time.Now(), rand.New(rand.NewSource(1)), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

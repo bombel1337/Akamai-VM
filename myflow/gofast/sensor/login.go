@@ -193,6 +193,12 @@ func loginMeta(postIdx, b, f int) string {
 // For a sequence of snapshots, pass the same LoginActivity on every call.
 // Omitting it retains the standalone historical-fixture behavior; GenerateSession
 // always supplies it and persists it in the continuation context.
+// loginFullPostFmz is fwd.fmz on every FULL post (the opening post is ""). The genuine Chrome-158 session and
+// Hyper's passing same-delivery sensor both send "2"; our canonical and the grid_clone pool recordings carry a
+// stale "1" (an older Chrome/script). Correcting it was the single systematic ours-vs-Hyper body-value diff
+// isolated 2026-12-06 — see the SetGridField call sites in GenerateLoginSensor and gridclone.go.
+const loginFullPostFmz = `"2"`
+
 func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0, pageURL, scriptURL, ua, acceptLanguage string, sendMs, anchorMs int64, postIdx int, rng *rand.Rand, activity ...*LoginActivity) string {
 	// DEFAULT = fresh SYNTHESIS calibrated to hyper's WORKING sensors. A same-session A/B (sensor/hyper.json vs
 	// our.json, RE_STATE) proved hyper GENERATES fresh, self-consistent, per-post-evolving sensors — its mouse is
@@ -698,8 +704,8 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 	g = SetGridField(g, "dme", strconv.Quote(fmt.Sprintf("0,%d,-1,-1,-1,-1,-1,-1,-1,-1,-1;", dmvl)))
 	g = SetGridField(g, "doe", strconv.Quote(fmt.Sprintf("0,%d,-1,-1,-1;", devl)))
 	var ajrVal string // dvc hashes this exact ajr string below
-	if v, ok := RowlessAjr(sd.Ajr, rng, delt, ua); ok {
-		ajrVal = v // no row: commits to the delt written below
+	if v, ok := RowlessAjr(sd.Ajr, rng, delt, ua, gridInt64(g, "sts")); ok {
+		ajrVal = v // no row: commits to the delt written below (and, for sha256-btoa-delt-sts, the grid's sts)
 	} else {
 		ajrVal = synthAjr(rng, postIdx, rows, sd.Ajr)
 	}
@@ -850,8 +856,8 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		g = replaceBetween(g, `"dme":"`, `"`, "")
 		g = replaceBetween(g, `"doe":"`, `"`, "")
 		g = replaceBetween(g, `"per":"`, `"`, "8")
-		// fwd.fmz is empty on the opening post too — the genuine session carries "" there and "2" on
-		// every post after. We were emitting "2" from the start.
+		// fwd.fmz is empty on the opening post too — the genuine session carries "" there and
+		// loginFullPostFmz on every post after.
 		g = SetGridField(g, "fmz", `""`)
 		g = SetGridField(g, "ww8", "0")
 		// fwd.ssh is "0" on the opening post and the hash from post 1 on: the real browser (win_cleared p0)
@@ -871,9 +877,21 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		if !expOn(activity, "sww_s024_300") {
 			g = SetGridField(g, "s024", "0")
 		}
+		// fwd.fmz: the canonical carries a STALE "1" on full posts, but real Chrome 158 (and Hyper's passing
+		// same-delivery sensor) send "2" — the single systematic ours-vs-Hyper body-value diff isolated
+		// 2026-12-06. The opening post is "" (set above); the full posts take the current value. Same fix is
+		// applied on the grid_clone path (gridclone.go).
+		g = SetGridField(g, "fmz", loginFullPostFmz)
 	}
 
 	g = addCurrentGenFields(g)
+	// GEN1205 (perf + s219..s240 + sww.ext) is PER-DELIVERY: on only for the 2026-12-05/06 deliveries, off for
+	// the current (2026-12-07/08) ones. Add when the caller knows it is a GEN1205 delivery, else strip.
+	if config.Get("GOFAST_GEN1205") == "on" {
+		g = addScriptGenV2Fields(g)
+	} else {
+		g = stripScriptGenV2Fields(g)
+	}
 	transposed := transpose(g, ":", transposeSeed)
 	return loginPrefix(cipherSeed, postIdx) + encodeV3(section0, loginMeta(postIdx, sc.MetaB, sc.MetaF), cipherSeed, transposed)
 }

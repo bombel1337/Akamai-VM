@@ -49,7 +49,7 @@ func TestSqrtReadOffPayloads(t *testing.T) {
 	if _, err := AjrEncodingFromPayloads(c.Payloads[:1], c.TransposeSeed, c.Section0); err == nil {
 		t.Error("a single sqrt sample was accepted as a rule")
 	}
-	v, ok := RowlessAjr(got, rand.New(rand.NewSource(1)), 26, "any UA: sqrt does not read it")
+	v, ok := RowlessAjr(got, rand.New(rand.NewSource(1)), 26, "any UA: sqrt does not read it", 0)
 	if !ok {
 		t.Fatal("RowlessAjr refused sqrt")
 	}

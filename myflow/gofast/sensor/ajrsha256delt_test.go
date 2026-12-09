@@ -64,7 +64,7 @@ func TestSha256DeltReadOffPayloads(t *testing.T) {
 		ajrRaw, _ := GetGridField(grid, "ajr")
 		var posted string
 		_ = json.Unmarshal([]byte(ajrRaw), &posted)
-		v, ok := RowlessAjr(got, rand.New(rand.NewSource(1)), atoiOr(deltRaw, -1), "any UA: sha256-delt does not read it")
+		v, ok := RowlessAjr(got, rand.New(rand.NewSource(1)), atoiOr(deltRaw, -1), "any UA: sha256-delt does not read it", 0)
 		if !ok || v != posted {
 			t.Errorf("post %d: RowlessAjr = %q, akamai posted %q (delt %s)", i, v, posted, deltRaw)
 		}

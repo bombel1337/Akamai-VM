@@ -1,13 +1,13 @@
 package main
 
 import (
-	"hash/fnv"
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"math/rand"
 	"net/http"
@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"gofast/sbsd"
 	"gofast/akamai/config"
+	"gofast/sbsd"
 	"gofast/sensor"
 )
 
@@ -50,7 +50,7 @@ type sbsdExperimentRequest struct {
 	// caller passes a value that is STABLE across the journey's hosts and UNIQUE per session. Empty = fall back
 	// to sbsd_o (unchanged for every existing caller; production is untouched until it opts in).
 	DeviceKey string `json:"device_key"`
-	Cfi       *bool  `json:"cfi"`    // recompute the checksum pair (default on for fresh/device; false = the A/B control)
+	Cfi       *bool  `json:"cfi"` // recompute the checksum pair (default on for fresh/device; false = the A/B control)
 	Level     *int   `json:"level"`
 	// Template "static": take the build's template from the static store (sbsd_builds_static.json), learning it from
 	// the script if needed with the build's own real template excluded as a donor — the S5 A/B against the stored
@@ -388,73 +388,82 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 		}
 	}
 	sbsdPace(started)
-	var body string
-	switch sbsd.Level(level) {
-	case sbsd.LevelDevice:
-		body, err = sbsd.BuildBodyDevice(b, req.ScriptURL, req.URL, ua, req.AcceptLanguage, sbsdNow(req.NowMs), rand.New(rand.NewSource(time.Now().UnixNano())), sbsd.PoolFromStore(st))
-	case sbsd.LevelLiveRetimed:
-		// GOFAST_SBSD_LIVE_SHIFT_MS=<n>: move the live body's times by exactly n ms instead of placing them at now
-		// (0 = the live body re-encoded unchanged, the control; negative = older). Maps the edge's time rule.
-		var shift *int64
-		if v := config.Get("GOFAST_SBSD_LIVE_SHIFT_MS"); v != "" {
-			if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
-				shift = &n
+	// buildFor makes a body for a build at this request's level. It is a closure so the CFI self-heal path can
+	// rebuild with a freshly re-learned build through the EXACT same logic (no second copy to drift). It returns
+	// the (possibly settle-updated) build alongside the body.
+	buildFor := func(b sbsd.Build) (sbsd.Build, string, error) {
+		var body string
+		var err error
+		switch sbsd.Level(level) {
+		case sbsd.LevelDevice:
+			body, err = sbsd.BuildBodyDevice(b, req.ScriptURL, req.URL, ua, req.AcceptLanguage, sbsdNow(req.NowMs), rand.New(rand.NewSource(time.Now().UnixNano())), sbsd.PoolFromStore(st))
+		case sbsd.LevelLiveRetimed:
+			// GOFAST_SBSD_LIVE_SHIFT_MS=<n>: move the live body's times by exactly n ms instead of placing them at now
+			// (0 = the live body re-encoded unchanged, the control; negative = older). Maps the edge's time rule.
+			var shift *int64
+			if v := config.Get("GOFAST_SBSD_LIVE_SHIFT_MS"); v != "" {
+				if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
+					shift = &n
+				}
 			}
-		}
-		var moved int64
-		body, moved, err = sbsd.RetimeLiveBody(b, req.ScriptURL, live, sbsdNow(req.NowMs), rand.New(rand.NewSource(time.Now().UnixNano())), shift)
-		if err == nil {
-			mode := "placed at now"
-			if shift != nil {
-				mode = fmt.Sprintf("fixed shift %d ms", *shift)
+			var moved int64
+			body, moved, err = sbsd.RetimeLiveBody(b, req.ScriptURL, live, sbsdNow(req.NowMs), rand.New(rand.NewSource(time.Now().UnixNano())), shift)
+			if err == nil {
+				mode := "placed at now"
+				if shift != nil {
+					mode = fmt.Sprintf("fixed shift %d ms", *shift)
+				}
+				fmt.Fprintf(os.Stderr, "gofast serve: sbsd live_retimed %s: epoch moved %+d ms (%s)\n", sbsd.HostOf(req.ScriptURL), moved, mode)
 			}
-			fmt.Fprintf(os.Stderr, "gofast serve: sbsd live_retimed %s: epoch moved %+d ms (%s)\n", sbsd.HostOf(req.ScriptURL), moved, mode)
-		}
-	case sbsd.LevelFresh:
-		// A fresh real device per session, its session-unique values GENERATED (sbsd/donor.go): a donor GPU +
-		// media + OS + memory limit, with heap/6-digit-list/hashes generated so nothing is replayed. DEFAULT since
-		// 2026-11-04: a 50/50 A/B had all 50 ours bodies on ONE device (RTX 5060 Ti) while bypass drew a new one
-		// each session — a cluster signal at the protected call (runs\ab-2026-11-04 valtable: GY122/596/272 "ours
-		// fixed ×50"). The 10-31 rotation was off because it copied donors' per-session values verbatim and
-		// replayed seen identifiers; generating them is what makes it safe. GOFAST_SBSD_ROTATE=0 reverts to the
-		// stored template's one device.
-		if config.Get("GOFAST_SBSD_ROTATE") == "0" {
+		case sbsd.LevelFresh:
+			// A fresh real device per session, its session-unique values GENERATED (sbsd/donor.go): a donor GPU +
+			// media + OS + memory limit, with heap/6-digit-list/hashes generated so nothing is replayed. DEFAULT since
+			// 2026-11-04: a 50/50 A/B had all 50 ours bodies on ONE device (RTX 5060 Ti) while bypass drew a new one
+			// each session — a cluster signal at the protected call (runs\ab-2026-11-04 valtable: GY122/596/272 "ours
+			// fixed ×50"). The 10-31 rotation was off because it copied donors' per-session values verbatim and
+			// replayed seen identifiers; generating them is what makes it safe. GOFAST_SBSD_ROTATE=0 reverts to the
+			// stored template's one device.
+			if config.Get("GOFAST_SBSD_ROTATE") == "0" {
+				body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
+			} else {
+				now := sbsdNow(req.NowMs) // seeds the per-call draws as sbsdMakeBody does, so a pinned nowMs pins the body
+				// The DEVICE is seeded from the SESSION, not per-call `now`, so every /sbsd call of one session (www
+				// then accounts) lands on the SAME device. Seeding it from `now` made the device jump mid-session
+				// (2026-11-29 bypass A/B: www SBSD DPR1/Intel vs accounts SBSD DPR1.25/NVIDIA in ONE session) — an
+				// impossible-for-one-browser signal the protected lookup reads.
+				// Prefer device_key (stable across the journey's hosts) over sbsd_o: sbsd_o differs per host, so keying
+				// on it unifies the device only WITHIN a host and still shows two devices across www+accounts in one
+				// journey. device_key makes the whole journey one device, which is what "a fresh real device PER
+				// SESSION" always meant. Empty device_key keeps the sbsd_o behaviour verified live on 2026-11-30.
+				devSeedKey := req.SbsdO
+				if req.DeviceKey != "" {
+					devSeedKey = req.DeviceKey
+				}
+				deviceRng := rand.New(rand.NewSource(sbsdDeviceSeed(devSeedKey)))
+				body, err = sbsd.BuildBodyRotated(b, req.ScriptURL, req.URL, ua, req.AcceptLanguage, now, rand.New(rand.NewSource(now.UnixNano())), deviceRng, sbsd.EmbeddedDonors())
+				if err != nil { // a build whose device the rotator cannot read: keep serving with the stored template
+					fmt.Fprintf(os.Stderr, "gofast serve: sbsd rotate fell back to the stored template: %v\n", err)
+					body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
+				}
+			}
+		default:
 			body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
-		} else {
-			now := sbsdNow(req.NowMs) // seeds the per-call draws as sbsdMakeBody does, so a pinned nowMs pins the body
-			// The DEVICE is seeded from the SESSION, not per-call `now`, so every /sbsd call of one session (www
-			// then accounts) lands on the SAME device. Seeding it from `now` made the device jump mid-session
-			// (2026-11-29 bypass A/B: www SBSD DPR1/Intel vs accounts SBSD DPR1.25/NVIDIA in ONE session) — an
-			// impossible-for-one-browser signal the protected lookup reads.
-			// Prefer device_key (stable across the journey's hosts) over sbsd_o: sbsd_o differs per host, so keying
-			// on it unifies the device only WITHIN a host and still shows two devices across www+accounts in one
-			// journey. device_key makes the whole journey one device, which is what "a fresh real device PER
-			// SESSION" always meant. Empty device_key keeps the sbsd_o behaviour verified live on 2026-11-30.
-			devSeedKey := req.SbsdO
-			if req.DeviceKey != "" {
-				devSeedKey = req.DeviceKey
-			}
-			deviceRng := rand.New(rand.NewSource(sbsdDeviceSeed(devSeedKey)))
-			body, err = sbsd.BuildBodyRotated(b, req.ScriptURL, req.URL, ua, req.AcceptLanguage, now, rand.New(rand.NewSource(now.UnixNano())), deviceRng, sbsd.EmbeddedDonors())
-			if err != nil { // a build whose device the rotator cannot read: keep serving with the stored template
-				fmt.Fprintf(os.Stderr, "gofast serve: sbsd rotate fell back to the stored template: %v\n", err)
+		}
+		var ambiguous *sbsd.AmbiguousSeedError
+		if errors.As(err, &ambiguous) && level == int(sbsd.LevelFewer) && autolearn {
+			// this rung changes the piece count and the seed is still ambiguous: get more real bodies until one with
+			// another piece count settles it
+			if settled, serr := sbsdSettle(st, id, string(script), req.ScriptURL, raw, gz, apiKey); serr != nil {
+				fmt.Fprintf(os.Stderr, "gofast serve: sbsd autolearn build %s: %v\n", id, serr)
+			} else {
+				b = settled
 				body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
 			}
 		}
-	default:
-		body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
+		return b, body, err
 	}
-	var ambiguous *sbsd.AmbiguousSeedError
-	if errors.As(err, &ambiguous) && level == int(sbsd.LevelFewer) && autolearn {
-		// this rung changes the piece count and the seed is still ambiguous: get more real bodies until one with
-		// another piece count settles it
-		if settled, serr := sbsdSettle(st, id, string(script), req.ScriptURL, raw, gz, apiKey); serr != nil {
-			fmt.Fprintf(os.Stderr, "gofast serve: sbsd autolearn build %s: %v\n", id, serr)
-		} else {
-			b = settled
-			body, err = sbsdMakeBody(st, b, req.ScriptURL, req.URL, ua, sbsd.Level(level), sbsdNow(req.NowMs))
-		}
-	}
+
+	b, body, err := buildFor(b)
 	if err != nil {
 		return sbsdReply{}, http.StatusUnprocessableEntity, err
 	}
@@ -476,10 +485,24 @@ func solveSbsd(req sbsdExperimentRequest, level int, raw []byte, gz bool, apiKey
 		}
 	}
 	if sbsdCfiWanted(req, level) {
-		fixed, info, cerr := sbsdFixChecksums(script, req.ScriptURL, req.URL, ua, req.SbsdO, body, b.Constants.TransposeSeed)
+		check := func(bld sbsd.Build, bdy string) (string, sbsdCfi, error) {
+			return sbsdFixChecksums(script, req.ScriptURL, req.URL, ua, req.SbsdO, bdy, bld.Constants.TransposeSeed)
+		}
+		fixed, info, cerr := check(b, body)
 		if cerr != nil {
-			// no silent fallback: a body with the template's checksums is the known-refused case
-			return sbsdReply{}, http.StatusUnprocessableEntity, fmt.Errorf("build %s checksums: %w", id, cerr)
+			// A static template that yields a CFI-failing body is a stale/bad learn (an older learner version, or a
+			// first-request warm-up on a just-learned build — the 2026-12-05 "no epoch signal" 9/10 window, where the
+			// same builds were healthy once re-learned). Self-heal: re-learn the build once and retry through the same
+			// buildFor/check, rather than 422 a body we can mint correctly. Strictly additive on the already-failing
+			// path — the passing path above never reaches here, so it cannot regress.
+			if hb, hbody, hfixed, hinfo, ok := sbsdHealCfi(st, id, b, script, req.ScriptURL, buildFor, check); ok {
+				fmt.Fprintf(os.Stderr, "gofast serve: sbsd build %s: CFI failed on the stored template (%v) — re-learned and recovered\n", id, cerr)
+				b, body, fixed, info = hb, hbody, hfixed, hinfo
+			} else {
+				// no silent fallback: a body with the template's checksums is the known-refused case
+				dumpSbsdCfiFailure(id, b, req, ua, body, script, cerr)
+				return sbsdReply{}, http.StatusUnprocessableEntity, fmt.Errorf("build %s checksums: %w", id, cerr)
+			}
 		}
 		body = fixed
 		cfiNote = fmt.Sprintf("cfi %s=%s %s=%s", info.Chain1Key, info.Chain1, info.Chain2Key, info.Chain2)

@@ -416,6 +416,16 @@ try {
       _P.stdout.write('SHAGRID=' + ((global.__GRID || '').length) + ' -> ' + gp + '\n');
     } catch (e) { _P.stdout.write('SHAGRID write failed: ' + e.message + '\n'); }
   }
+  // Unconditional dump of the clean PRE-TRANSPOSE grid (global.__GRID, caught by the split/join hooks before
+  // akamai's node-detection can corrupt the transposed wire). Survives even when V3SENSORS won't decode, so it is
+  // the one reliable place to read raw field VALUES (e.g. s222) for the delivery this run built.
+  if (global.__GRID) {
+    try {
+      const gfp = require('path').join(__dirname, '_grid_full.json');
+      require('fs').writeFileSync(gfp, global.__GRID);
+      _P.stdout.write('GRIDFULL=' + global.__GRID.length + ' -> ' + gfp + '\n');
+    } catch (e) { _P.stdout.write('GRIDFULL write failed: ' + e.message + '\n'); }
+  }
   // V3POSTS (generator): the real sensors in POST/TIME order (dedup preserving first occurrence), each with its
   // field3 state flag (the `3;0;1;<field3>;` token: 0 on page-load posts, 32768 on the clearing/submit post).
   const seen = new Set(), v3posts = [];

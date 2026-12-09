@@ -136,6 +136,7 @@ func generateFieldSetCapture(t *testing.T, post int) (map[string]string, map[str
 
 func TestLoginFieldSetMatchesWindowsCleared(t *testing.T) {
 	t.Setenv("GOFAST_GEN1030", "off") // the reference predates the 2026-10-30 fields (scriptgen.go addCurrentGenFields)
+	t.Setenv("GOFAST_GEN1205", "off") // and the 2026-12-05 s219..s240 + perf block (scriptgen.go addScriptGenV2Fields)
 	t.Setenv("GOFAST_POOL", "0")
 	t.Setenv("GOFAST_S1XX", "")
 	t.Setenv("GOFAST_SWW", "")

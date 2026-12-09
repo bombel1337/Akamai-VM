@@ -52,7 +52,7 @@ func TestResolveSha256BtoaDeltFromCapture(t *testing.T) {
 			t.Errorf("%s: resolved encoding is not Valid(): %v", filepath.Base(path), enc.Valid())
 		}
 		// and ours must GENERATE this kind (RowlessAjr), not only recognise it, so /sensor produces a real body
-		if got, ok := RowlessAjr(enc, rand.New(rand.NewSource(0)), 25, ""); !ok || got != Sha256BtoaDeltAjr(25) {
+		if got, ok := RowlessAjr(enc, rand.New(rand.NewSource(0)), 25, "", 0); !ok || got != Sha256BtoaDeltAjr(25) {
 			t.Errorf("%s: RowlessAjr did not build sha256-btoa-delt (ok=%v got=%s)", filepath.Base(path), ok, got)
 		}
 		// every payload's ajr must reproduce from Sha256BtoaDeltAjr of its own delt

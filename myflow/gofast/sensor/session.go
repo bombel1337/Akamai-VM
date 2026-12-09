@@ -219,6 +219,21 @@ func GenerateSession(in SensorInput, ctxIn string) (sensorData, ctxOut string, e
 				tseed = n
 			}
 		}
+		// REGISTRATION keyboard field-sensor mode: replay a real decoded donor into THIS session instead of
+		// synthesizing a mouse sensor (regfield.go). The registration flow is a different script gen whose
+		// integrity accumulators we don't synthesize, so a real donor carries them correct. Selected by the
+		// field's DOM name; f3 and `if` come from the donor (FieldIf overrides the `if`).
+		if in.FieldSensor != "" {
+			donor, ok := RegFieldDonorByName(in.FieldSensor)
+			if !ok {
+				return "", "", fmt.Errorf("unknown FieldSensor %q; have %v", in.FieldSensor, RegFieldNames())
+			}
+			fsd, ferr := GenerateRegFieldSensor(donor, in.Section0, c.Seed, tseed, c.AnchorMs, in.FieldIf)
+			if ferr != nil {
+				return "", "", ferr
+			}
+			return fsd, encodeContext(c), nil
+		}
 		sd := GenerateLoginSensor(c.Seed, tseed, in.ScriptData, in.Section0, in.PageUrl, in.ScriptUrl, in.UserAgent, in.AcceptLanguage, sendMs, c.AnchorMs, c.Seq, rng, c.Activity)
 		// clone_realtime_strict (controlled A/B only) refuses to serve a generator sensor when retiming missed,
 		// so its measurement bucket stays pure. Plain clone_realtime keeps the fallback GenerateLoginSensor already

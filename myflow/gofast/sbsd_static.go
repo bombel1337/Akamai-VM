@@ -513,6 +513,11 @@ func sbsdStaticLearnLocked(st *sbsd.Store, id string, script []byte, scriptURL s
 	b, err := sbsdLearnStatic(script, scriptURL)
 	sbsdRecordFailure(id, err)
 	if err != nil {
+		// A new SBSD build that fail-closes here is invisible to the canary unless we count it: the
+		// sensor path bumps newShapeCount via alertNewShape, but a static-learn refusal only lands in
+		// failed.json. A rotation whose builds cannot learn (deterministic donor/shape mispairs — see
+		// failed.json) silently halts protected actions until someone notices, so surface it on /healthz.
+		sbsdLearnFailCount.Add(1)
 		return b, err
 	}
 	if err := st.Put(b); err != nil {

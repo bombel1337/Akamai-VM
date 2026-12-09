@@ -93,9 +93,20 @@ Exit 0 = healthy; 1 = WARN (down, non-200, or a new unnameable shape); 2 = usage
 	}
 
 	newShapes, _ := strconv.ParseInt(resp.Header.Get("X-Gofast-New-Shapes"), 10, 64)
+	sbsdFails, _ := strconv.ParseInt(resp.Header.Get("X-Gofast-Sbsd-Learn-Fails"), 10, 64)
 	build := resp.Header.Get("X-Gofast-Build")
 	if build == "" {
 		build = "(no build stamp — binary older than B1)"
+	}
+
+	// An SBSD build that cannot learn fail-closes the /sbsd call (dashboard "sbsd Failed") and halts the
+	// protected action — the Dec-3 passcode halt. This is not a wrong-body "new shape", so it does not
+	// fail the probe on its own; but a monitor watching this climb catches a rotation wave early, when
+	// the builds can still be pulled and settled (gofast sbsd pull/doctor), not days later via halts.
+	if sbsdFails > 0 {
+		fmt.Printf("NOTE  %s  gofast canary: %s X-Gofast-Sbsd-Learn-Fails=%d — SBSD build(s) fail-closed in static learning since this server started.\n",
+			stamp, base, sbsdFails)
+		fmt.Printf("      -> on the SERVER: data\\sbsdstatic\\failed.json lists each build + reason; `gofast sbsd pull <build>` then `gofast sbsd doctor <build>` to settle it.\n")
 	}
 
 	if newShapes > 0 {

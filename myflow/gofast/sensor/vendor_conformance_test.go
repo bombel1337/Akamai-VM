@@ -211,6 +211,12 @@ func TestVendorShape(t *testing.T) {
 	if os.Getenv("GOFAST_S1XX") != "off" {
 		wantFull += len(currentGenFields)
 	}
+	// GEN1205 (per-delivery, default OFF): addScriptGenV2Fields adds the s219..s240 run plus the `perf` object
+	// — all new top-level keys — on full posts, but ONLY for a delivery known to be GEN1205. The current
+	// (2026-12-07/08) deliveries omit them, so account for them only when the knob is explicitly on.
+	if os.Getenv("GOFAST_GEN1205") == "on" {
+		wantFull += len(scriptGenV2SBlock) + 1 // s2xx block + perf
+	}
 	for i := 1; i < len(ours); i++ {
 		if got := oursTop(ours[i]); got != wantFull {
 			t.Errorf("our post %d has %d top-level keys, want %d (vendor fixture %d + %d added since)",

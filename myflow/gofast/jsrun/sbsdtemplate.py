@@ -144,7 +144,16 @@ def build_template(new_static, new_vm, ver, hosts, donor_id, donor_static, store
                     donor = next((x for x in (donor.values() if isinstance(donor, dict) else donor)
                                   if isinstance(x, str) and NAV_HASH.match(x)), None)
                 if not (isinstance(donor, str) and NAV_HASH.match(donor)):
-                    raise ValueError('%s: an array with the navigator hash, but the donor has no hash for it (%r)' % (n, donor))
+                    # the mapped donor signal carries no hash (4490/Oj602: it paired to a scalar like '48'). The
+                    # navigator hash is the BROWSER's and identical across every signal that carries it, so take
+                    # it from anywhere in this donor (the same fallback the weak-pairing path uses below).
+                    donor = next((x for x in dsig.values() if isinstance(x, str) and NAV_HASH.match(x)), None)
+                if not (isinstance(donor, str) and NAV_HASH.match(donor)):
+                    # this donor carries no hash at all: keep node's own array (node ran THIS build, so same[n]
+                    # is the right shape with node's navigator hash) rather than fail-closing the whole build.
+                    # A hashless-but-well-shaped body beats no SBSD at all (which halts the protected action).
+                    out.setdefault('fromNodeHash', []).append(n)
+                    return same[n]
                 return [donor if NAV_HASH.match(e) else e for e in same[n]]
             if n in same:
                 return same[n]
@@ -190,6 +199,15 @@ def build_template(new_static, new_vm, ver, hosts, donor_id, donor_static, store
                     and CODED_SEP.search(nv) and isinstance(v, str):
                 for joiner in (',', ';'):
                     if joiner in v and len(v.split(joiner)) - 1 == len(nv):
+                        out.setdefault('fromNodeSep', []).append(n)
+                        return nv[0].join(v.split(joiner))
+                # the donor's items were themselves joined by the DONOR's own coded separator (a cross-build donor
+                # whose inline separator differs from this build's, e.g. "fine@fine" where node ran THIS build and
+                # gave "^"): split on the donor's separator and re-join with node's. Without this the value falls
+                # through to the foreign donor separator (ad106 shipped "fine@fine" vs the build's "fine^fine").
+                # Guarded by the exact item-count match, so a value that merely contains a stray separator is left be.
+                for joiner in sorted(set(CODED_SEP.findall(v))):
+                    if len(v.split(joiner)) - 1 == len(nv):
                         out.setdefault('fromNodeSep', []).append(n)
                         return nv[0].join(v.split(joiner))
             if m[n][1] < WEAK_MATCH and node_answered(nv) and form(v) != form(nv):
