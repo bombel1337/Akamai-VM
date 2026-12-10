@@ -36,16 +36,26 @@ username-lookup, OTP). **Read this before touching anything.**
 
 ## Current status (keep this short; details in the dated memory files)
 
-- **10/10 PASS** on plain flow, local AND hosted (akm.kubap.pl). Our API generates
-  correct sensor + SBSD values.
 - Default sensor arm = `grid_clone` (replays a donor recording + patches identity).
-  10/10 vs bypass 10/10.
-- SBSD: static reading of new builds; settled + `check:"ok"`, template-mapped from a
-  real donor.
-- OTP mode: lookup + OTP sent; the occasional 3/10 miss is IP velocity, not our values.
+- **Sensor adapts PER-DELIVERY (12-10).** The GEN1205 generation is two independent,
+  sandbox-detected signals — the doubled sww + `sww.ext` (clears `_abck`) and the
+  top-level `s219..s240` block — cached per version (`ScriptData.Gen1205` /
+  `ScriptGenV2`). No static env. Needs `GOFAST_SENSOR_AUTOSANDBOX=1` + the wred binary
+  on the host, or a fresh GEN1205 delivery is served the wrong (odd-only) sww and
+  `_abck` won't clear. Live-proven on deliveries `ECdASLc2` (fixed the 0/3 regression)
+  and `UT2Jr45w` (ours 3/3, bypass 1/3). See `SENSOR_STATUS.md` + the
+  `gen1205-per-delivery` memory. Validity = `_abck` ends `~0~` AND lookup passes — NOT
+  HTTP 200.
+- SBSD: static reading of new builds, template-mapped from a real donor; learned on the
+  first request and cached, with a warm python worker (sub-1s template step) and a
+  self-heal for a new VM opcode the reference build lacks (`resolve_unmapped`). Ceiling:
+  a novel opcode that can't be pinned from node still refuses (no in-serve SBSD body
+  producer — wred solves the sensor only). See `SBSD_STATUS.md`.
 - Known ceiling: under a Zalando "wave", protected actions can be **live-browser-only**
   — real Chrome feeds a 2nd Akamai sensor inside a GTM service-worker iframe; a headless
   caller feeds one. That is not fixable in our values. See `HALT_INVESTIGATION.md`.
+- Debug method of record when a delivery stops clearing: same-delivery A/B vs bypass
+  (`flow --alternate --save-sensors <dir>` → `decodeposts <dir>`), diff the grids.
 
 ---
 

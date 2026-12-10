@@ -1,22 +1,32 @@
 # Sensor (`_abck`) status: what stands between us and a working API (2026-10-04)
 
-> **12-10: GEN1205 is now AUTO-DETECTED per delivery — no static env, the generator self-heals.** The GEN1205
-> field block (`perf`, top-level `s219..s240`, `sww.ext`, and the DOUBLED sww — every even member `s026..s074`
-> repeats its odd twin) is PER-DELIVERY: Akamai serves mixed/rotating generations, and emitting it on a
-> non-GEN1205 delivery (or omitting it on a GEN1205 one) clears `_abck` but FAILS username-lookup. It cannot be
-> read statically (the obfuscated script hides the field set). Serve now classifies each login delivery ONCE
-> from a wred-sandbox sensor and caches the verdict (`ScriptData.Gen1205Known` → `scriptdata_cache.json`), so
-> every later request on that version adapts with no sandbox call and no static flag. The generator reads it via
-> `sensor.gen1205For(sd)` (`GOFAST_GEN1205=on|off` is a debug override only). Wiring: `sensor/gen1205detect.go`
-> (`DetectGen1205FromPayloads` + `gridIsGen1205` — needs BOTH the top-level `s219` block AND the doubled sww),
-> `deliveryFromSandboxPayloads` sets it on every sandbox solve, and `serve.go` classifies once per version
-> (gated by `GOFAST_SENSOR_AUTOSANDBOX=1` + a wred binary; without the sandbox the verdict stays false = the
-> current non-GEN1205 generation). **Live-validated** (`--addr :18080`, `AUTOSANDBOX=1`, `GOFAST_GEN1205` unset):
-> `flow --flows 5 --otp --emails` → 4/4 valid flows cleared `_abck ~0~` by p3, lookup200 4/4, OTP 4/4 across two
-> deliveries, the generator adapting on its own. See the `gen1205-per-delivery` memory. Companion SBSD self-heal
-> (a new VM opcode): `SBSD_STATUS.md` 12-10 note.
+> **12-10: GEN1205 is TWO independent per-delivery signals, auto-detected in the sandbox — no static env.** The
+> generation varies per delivery (Akamai serves mixed rotations), and the obfuscated script hides the field set,
+> so it cannot be read statically — serve classifies each login delivery ONCE from a wred-sandbox sensor and
+> caches the verdict (`ScriptData.Gen1205Known` → `scriptdata_cache.json`); every later request on that version
+> adapts with no sandbox call and no static flag. The two signals are read and APPLIED INDEPENDENTLY (this is the
+> key correction — an earlier note required both together, which mis-classified a real delivery):
+> - **doubled sww + `sww.ext`** — every even member `s026..s074` repeats its odd twin. This is the marker that
+>   governs whether `_abck` CLEARS. Detected by sww `s026` alone (`gridIsGen1205`); drives `expandSwwPairs` +
+>   `sww.ext`; resolved by `sensor.gen1205For(sd)` (`GOFAST_GEN1205=on|off` debug override only).
+> - **top-level `s219..s240` block** — a SEPARATE feature some GEN1205 deliveries carry and some do NOT. Detected
+>   by top-level `s219` (`gridHasScriptGenV2`); drives `addScriptGenV2Fields`; resolved by `scriptGenV2For(sd)`
+>   (`GOFAST_SCRIPTGENV2` debug override). `sww.ext` is owned by `addCurrentGenFields` (the sww feature), NOT by
+>   `stripScriptGenV2Fields` — decoupling them was the 12-10 fix.
+>
+> Wiring: `sensor/gen1205detect.go` (`DetectGen1205FromPayloads` returns both), `deliveryFromSandboxPayloads` sets
+> both on every sandbox solve, `serve.go` classifies once per version (gated by `GOFAST_SENSOR_AUTOSANDBOX=1` + a
+> wred binary; without the sandbox the verdict stays false and serve WARNS loudly on a login flow). **Live fix
+> (commit 45f6193, deployed to akm):** a same-delivery A/B vs bypass on delivery `ECdASLc2` found ours `_abck`
+> 0/3 vs bypass 3/3 — ours was serving odd-only sww on a GEN1205 delivery because the old AND-both predicate
+> mis-classified it (it had the doubled sww but NO `s219`). After the split, a later live run (delivery
+> `UT2Jr45w`, a non-GEN1205 one) had ours clear `_abck ~0~` 3/3 and lookup200 3/3 (bypass 1/3 — it over-sends the
+> doubled sww there), confirming ours adapts per delivery. Only these two deliveries are live-proven; broader
+> coverage accrues as deliveries rotate. See the `gen1205-per-delivery` memory. Companion SBSD notes: `SBSD_STATUS.md`.
 
-> **11-16: four shape fixes in `sensor/gridclone.go`, not yet measured live (no A/B).** Build and targeted tests pass.
+> **11-16 (SUPERSEDED by the 12-10 note above — sww is PER-DELIVERY: doubled+ext on a GEN1205 delivery, odd-only
+> and no ext otherwise; do not treat "28 keys, no ext" as the fixed shape). four shape fixes in
+> `sensor/gridclone.go`, not yet measured live (no A/B).** Build and targeted tests pass.
 > (1) Opening-post `f3` flag 0 → **2048** (Chrome's value, confirmed by 3 sources). (2) `sww` 54 → **28 keys**: the 25
 > legacy even keys are stripped; `clone_sww_odd` is now the default, `GOFAST_SWW=legacy` restores the old set for A/B.
 > (3) `sww.ext` is no longer sent on the clone path (Chrome does not send it). Concern: bypass was measured sending
