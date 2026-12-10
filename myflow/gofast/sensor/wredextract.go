@@ -147,12 +147,13 @@ func deliveryFromSandboxPayloads(out WredDelivery) (WredDelivery, error) {
 		return WredDelivery{}, fmt.Errorf("wred delivery: %w", err)
 	}
 	sd.Ajr, out.AjrErr = AjrEncodingFromPayloads(out.Payloads, sd.Key, sd.Ver, divisorLoopHint(out.Script))
-	// Learn the delivery's generation from the sensor the sandbox's own browser built. GEN1205 presence is a
-	// PER-DELIVERY shape that cannot be read statically, so this sandbox solve is where we detect it; the
-	// verdict then rides ScriptData into the per-version ImportScriptData cache and the generator adapts with
-	// no static env flag. ok=false (no decodable payload) leaves Gen1205 at its false zero value.
-	if g1205, ok := DetectGen1205FromPayloads(out.Payloads, sd.Key); ok {
-		sd.Gen1205, sd.Gen1205Known = g1205, true
+	// Learn the delivery's generation from the sensor the sandbox's own browser built. The doubled sww (Gen1205)
+	// and the top-level s219 block (ScriptGenV2) are INDEPENDENT per-delivery shapes that cannot be read
+	// statically, so this sandbox solve is where we detect both; the verdicts then ride ScriptData into the
+	// per-version ImportScriptData cache and the generator gates each feature on its own signal, with no static
+	// env flag. ok=false (no decodable payload) leaves both at their false zero value.
+	if g1205, gv2, ok := DetectGen1205FromPayloads(out.Payloads, sd.Key); ok {
+		sd.Gen1205, sd.ScriptGenV2, sd.Gen1205Known = g1205, gv2, true
 	}
 	out.Data = sd
 	return out, nil

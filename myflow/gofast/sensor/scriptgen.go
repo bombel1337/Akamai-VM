@@ -129,14 +129,21 @@ func addCurrentGenFields(g string, gen1205 bool) string {
 	if strings.Contains(g, `"s184":`) {
 		g = insertGridFieldBefore(g, "fwd", "rext", `"0"`)
 	}
-	// sww.ext is NOT part of GEN1030 proper: the 2026-12-07/08 real deliveries (realbrows.har, CE8 sandbox)
-	// emit oed+rext but NO sww.ext — only the 2026-12-05/06 GEN1205 deliveries did. So add it only when the
-	// caller knows the delivery is GEN1205; otherwise stripScriptGenV2Fields removes any the donor carried.
+	// sww.ext is NOT part of GEN1030 proper and belongs to the DOUBLED-SWW (gen1205) feature, NOT the s219 block:
+	// the 2026-12-07/08 non-GEN1205 deliveries (realbrows.har, CE8 sandbox) emit oed+rext but NO sww.ext, while
+	// the doubled-sww deliveries (2026-12-05/06 and ECdASLc2 12-10) do. So own ext entirely here, keyed on
+	// gen1205: add it when the delivery doubles sww, else strip any a grid_clone donor carried from its own
+	// (doubled-sww) capture. stripScriptGenV2Fields no longer touches ext — that was the 12-10 coupling bug that,
+	// after the gen1205/scriptGenV2 split, let a doubled-sww-but-no-s219 delivery lose the ext it needs.
 	if gen1205 {
 		if sww, ok := GetGridField(g, "sww"); ok && strings.Contains(sww, `"swrt":`) {
 			if nw := insertGridFieldBefore(sww, "swrt", "ext", `"1|0,0,0"`); nw != sww {
 				g = SetGridField(g, "sww", nw)
 			}
+		}
+	} else if sww, ok := GetGridField(g, "sww"); ok {
+		if nw := deleteObjectKey(sww, "ext"); nw != sww {
+			g = SetGridField(g, "sww", nw)
 		}
 	}
 	return g
@@ -224,19 +231,15 @@ func addScriptGenV2Fields(g string, gen1205 bool) string {
 	return g
 }
 
-// stripScriptGenV2Fields removes the GEN1205 block (perf + the s2xx run + sww.ext) from a grid, so a body
-// built for a NON-GEN1205 delivery carries none of it — even when a grid_clone donor was itself recorded on a
-// GEN1205 delivery and brought these fields along. It is the inverse of addScriptGenV2Fields; called whenever
-// GOFAST_GEN1205 is not "on". deleteObjectKey no-ops on an absent key, so this is safe on any grid.
+// stripScriptGenV2Fields removes the s219..s240 block (perf + the s2xx run) from a grid, so a body built for a
+// delivery WITHOUT that block carries none of it — even when a grid_clone donor was itself recorded on a delivery
+// that had it and brought these fields along. It is the inverse of addScriptGenV2Fields; called whenever
+// scriptGenV2 is off. It does NOT touch sww.ext — that belongs to the doubled-sww (gen1205) feature and is owned
+// by addCurrentGenFields (12-10 split). deleteObjectKey no-ops on an absent key, so this is safe on any grid.
 func stripScriptGenV2Fields(g string) string {
 	g = deleteObjectKey(g, "perf")
 	for _, f := range scriptGenV2SBlock {
 		g = deleteObjectKey(g, f.name)
-	}
-	if sww, ok := GetGridField(g, "sww"); ok {
-		if nw := deleteObjectKey(sww, "ext"); nw != sww {
-			g = SetGridField(g, "sww", nw)
-		}
 	}
 	return g
 }

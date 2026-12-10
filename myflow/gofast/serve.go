@@ -975,7 +975,7 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 			// browser's sensor shows). Carry it through so the block below finds it already classified and
 			// does not launch a second sandbox.
 			if solved.Data.Gen1205Known {
-				in.ScriptData.Gen1205, in.ScriptData.Gen1205Known = solved.Data.Gen1205, true
+				in.ScriptData.Gen1205, in.ScriptData.ScriptGenV2, in.ScriptData.Gen1205Known = solved.Data.Gen1205, solved.Data.ScriptGenV2, true
 			}
 		}
 		if encoding == nil {
@@ -1018,19 +1018,24 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 	// verdict stays at its false zero value (the current, non-GEN1205 generation), exactly as before.
 	if req.Context == "" && wredSource == nil && sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) && !in.ScriptData.Gen1205Known {
 		if got, ok := sensor.ScriptDataForSection0(in.ScriptData.Ver); ok && got.Gen1205Known {
-			in.ScriptData.Gen1205, in.ScriptData.Gen1205Known = got.Gen1205, true
+			in.ScriptData.Gen1205, in.ScriptData.ScriptGenV2, in.ScriptData.Gen1205Known = got.Gen1205, got.ScriptGenV2, true
 		} else if sandboxAllowed(mode) {
 			if solved, serr := sandboxDelivery(req.PageUrl, ua, req.ScriptUrl, req.Script, in.ScriptData.Ver); serr != nil {
 				fmt.Fprintf(os.Stderr, "gofast serve: gen1205: could not classify the delivery via the sandbox: %v (serving the current, non-GEN1205 shape)\n", serr)
 			} else if solved.Data.Gen1205Known {
-				in.ScriptData.Gen1205, in.ScriptData.Gen1205Known = solved.Data.Gen1205, true
-				fmt.Fprintf(os.Stderr, "gofast serve: gen1205: section0=%s classified GEN1205=%v via the sandbox (cached per version)\n", in.ScriptData.Ver, in.ScriptData.Gen1205)
+				in.ScriptData.Gen1205, in.ScriptData.ScriptGenV2, in.ScriptData.Gen1205Known = solved.Data.Gen1205, solved.Data.ScriptGenV2, true
+				fmt.Fprintf(os.Stderr, "gofast serve: gen1205: section0=%s classified sww-doubled=%v scriptGenV2=%v via the sandbox (cached per version)\n", in.ScriptData.Ver, in.ScriptData.Gen1205, in.ScriptData.ScriptGenV2)
 				if req.Script != "" {
 					if err := sensor.ImportScriptData(req.Script, in.ScriptData); err != nil {
 						fmt.Fprintf(os.Stderr, "gofast serve: warning: could not cache the gen1205 verdict: %v\n", err)
 					}
 				}
 			}
+		} else if sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) {
+			// The sandbox is the ONLY way to read this per-delivery shape; without it we serve the non-doubled
+			// sww, which does not clear _abck on a GEN1205 delivery. Warn loudly so a missing AUTOSANDBOX/wred on
+			// the server is visible instead of silently serving the wrong shape (2026-12-10 hosted regression).
+			fmt.Fprintf(os.Stderr, "gofast serve: gen1205: section0=%s NOT classified — sandbox disabled (set GOFAST_SENSOR_AUTOSANDBOX=1 and install wred); serving the non-doubled-sww shape, which may not clear _abck on a GEN1205 delivery\n", in.ScriptData.Ver)
 		}
 	}
 

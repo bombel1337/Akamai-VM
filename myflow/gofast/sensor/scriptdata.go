@@ -36,19 +36,25 @@ type ScriptData struct {
 	// Optional for old fixtures. serve resolves it from the current script before
 	// generating a new login session, then carries it in the session context.
 	Ajr *AjrEncoding `json:"ajr,omitempty"`
-	// Gen1205 is TRUE when this delivery emits the GEN1205 field block (perf, s219..s240, sww.ext, and the
-	// doubled sww pairs). It is PER-DELIVERY — Akamai rotates generations and the obfuscated script hides the
-	// field set, so it cannot be read statically; serve detects it by solving the script once in the sandbox
-	// (DetectGen1205FromPayloads) and caches the verdict with the rest of this delivery's ScriptData. The
-	// generator reads it via gen1205For, so no static env flag is needed to track the live generation.
+	// Gen1205 is TRUE when this delivery emits the DOUBLED SWW (even members s026..s074 repeat their odd twins)
+	// plus sww.ext — the marker that governs whether _abck clears (ECdASLc2 A/B, 2026-12-10). It is PER-DELIVERY
+	// — Akamai rotates generations and the obfuscated script hides the field set, so it cannot be read
+	// statically; serve detects it by solving the script once in the sandbox (DetectGen1205FromPayloads) and
+	// caches the verdict with the rest of this delivery's ScriptData. The generator reads it via gen1205For.
 	Gen1205 bool `json:"gen1205,omitempty"`
 	// Gen1205Known distinguishes "detected, and it is non-GEN1205" (Gen1205=false, Known=true) from "not yet
 	// classified" (both false). It is the per-version memo that lets serve sandbox-classify a delivery ONCE
-	// per rotation (like the ajr format) instead of on every request. Only a sandbox solve sets it.
+	// per rotation (like the ajr format) instead of on every request. Only a sandbox solve sets it. The same
+	// Known flag covers ScriptGenV2 below — both are read in one sandbox solve.
 	Gen1205Known bool `json:"gen1205Known,omitempty"`
+	// ScriptGenV2 is TRUE when this delivery carries the top-level s219..s240 block — a generation feature
+	// INDEPENDENT of the doubled sww: some GEN1205 deliveries have it, some (ECdASLc2, 2026-12-10) do not. It is
+	// detected in the same sandbox solve as Gen1205 (gridHasScriptGenV2) and drives addScriptGenV2Fields; gating
+	// it on its own signal, not on Gen1205, is what the 2026-12-10 split fixed. Known-ness rides Gen1205Known.
+	ScriptGenV2 bool `json:"scriptGenV2,omitempty"`
 }
 
-// gen1205For resolves whether to emit the GEN1205 block for a delivery. The per-delivery detected value
+// gen1205For resolves whether to emit the DOUBLED SWW + sww.ext for a delivery. The per-delivery detected value
 // (sd.Gen1205, from the sandbox probe, cached per version) is the source of truth; GOFAST_GEN1205 is only a
 // manual debug override ("on"/"off"), never set in production — serve adapts per delivery on its own.
 func gen1205For(sd ScriptData) bool {
@@ -59,6 +65,19 @@ func gen1205For(sd ScriptData) bool {
 		return false
 	}
 	return sd.Gen1205
+}
+
+// scriptGenV2For resolves whether to emit the top-level s219..s240 block, independently of the sww doubling.
+// sd.ScriptGenV2 (sandbox-detected, cached per version) is the source of truth; GOFAST_SCRIPTGENV2 is a debug
+// override only.
+func scriptGenV2For(sd ScriptData) bool {
+	switch config.Get("GOFAST_SCRIPTGENV2") {
+	case "on":
+		return true
+	case "off":
+		return false
+	}
+	return sd.ScriptGenV2
 }
 
 // dinFieldCount is the number of device fields in the din block.

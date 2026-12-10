@@ -389,13 +389,13 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 		g = expandSwwPairs(g) // even sww members (s026..s074) := their odd twins, after all identity patching
 	}
 	g = addCurrentGenFields(g, gen1205) // oed, rext always (the current script emits them); sww.ext only when GEN1205
-	// GEN1205 (perf + s219..s240 + sww.ext) is PER-DELIVERY. The 2026-12-05/06 deliveries emitted it (and
-	// GEN1205-on cleared the app 10/10 then); the 2026-12-07/08 deliveries (CE8 sandbox, realbrows.har Chrome
-	// 158) do NOT. So add it only when the caller knows the live delivery is GEN1205; otherwise STRIP it, which
-	// also removes any copy this grid_clone donor brought from its own (GEN1205) capture — a non-GEN1205
-	// delivery must ship none of it or the body is structurally wrong (clears _abck but fails username-lookup).
-	if gen1205 {
-		g = addScriptGenV2Fields(g, gen1205)
+	// The top-level s219..s240 block is a SEPARATE per-delivery feature from the doubled sww — some GEN1205
+	// deliveries carry it, ECdASLc2 (2026-12-10) does not. Gate it on its OWN signal (scriptGenV2), not on
+	// gen1205: the ECdASLc2 A/B showed the doubled sww clears _abck while that delivery ships NO s219 block, so
+	// adding s219 off the gen1205 verdict made the body structurally wrong (cleared _abck but failed lookup).
+	// Otherwise STRIP it, which also removes any copy a grid_clone donor brought from its own (s219) capture.
+	if scriptGenV2For(sd) {
+		g = addScriptGenV2Fields(g, true)
 	} else {
 		g = stripScriptGenV2Fields(g)
 	}
