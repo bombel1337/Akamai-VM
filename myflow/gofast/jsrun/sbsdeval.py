@@ -368,6 +368,16 @@ OPS = {54: '===', 172: '!==', 193: '+', 190: '-', 209: '*', 229: '%', 243: '>', 
        65: '<<', 114: 'in', 9999: ''}
 OPS.pop(114); OPS.pop(9999)
 
+# SYNTHETIC opcodes (sentinel ids > 255, so they can never collide with a genuine reference instruction, which is
+# a byte): the binary operators BIN implements but the reference build never used, so they have no reference opcode
+# of their own. They exist ONLY as candidates for resolve_unmapped (sbsdtemplate) to pin a NEW build opcode akamai
+# rotated in that maps to one of them — e.g. a division or a bitwise op the 3ee9 reference lacks. run() dispatches
+# them through the same `op in OPS` binary path. Adding candidates is strictly conservative: an extra operator can
+# only make a pin AMBIGUOUS (two ops reproduce node's one value -> refused), never make a wrong pin win. Division is
+# non-commutative, so both operand orders are offered ('/r' = second/top); if both fit the test is refused.
+BIN['/r'] = lambda a, b: js_num(b) / js_num(a) if js_num(a) != 0 else float('nan')
+OPS.update({1001: '/', 1002: '/r', 1003: '==', 1004: '!=', 1005: '|', 1006: '^', 1007: '&'})
+
 
 def native(name):
     return JSFunc(name, None)

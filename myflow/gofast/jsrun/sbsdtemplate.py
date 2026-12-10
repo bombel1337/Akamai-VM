@@ -80,10 +80,13 @@ def node_values(B, rot, uncomputable, node):
 
 
 # The reference operations the emulator can execute and whose result resolve_unmapped can match against node's
-# value: the binary OPS table (+, -, *, %, ===, <, …), the two short-circuit ops (62 &&, 215 ||), and the two
-# unary value producers (211 !, 76 typeof). A new opcode the reference build lacks is pinned only if it is one
-# of these AND uniquely reproduces node's observed value — an arity mismatch (e.g. a unary candidate for a
-# binary op) misaligns the stack and fails to match, so a wrong arity can never be chosen.
+# value: the binary OPS table — the operators the reference build itself uses (+, -, *, %, ===, <, …) PLUS the
+# synthetic sentinels for the operators BIN implements but the reference lacks (/, ==, !=, |, ^, &, and division's
+# reversed operand order) — the two short-circuit ops (62 &&, 215 ||), and the two unary value producers
+# (211 !, 76 typeof). A new opcode the reference build lacks is pinned only if exactly one of these reproduces
+# node's observed value across every test that uses it. An arity mismatch (e.g. a unary candidate for a binary op)
+# misaligns the stack and fails to match, so a wrong arity can never be chosen; and widening this set can only make
+# a pin ambiguous (two operators fit node's one value -> refused), never make a wrong operator win.
 RESOLVABLE_OPS = sorted(set(sbsdeval.OPS) | {62, 215, 211, 76})
 
 
