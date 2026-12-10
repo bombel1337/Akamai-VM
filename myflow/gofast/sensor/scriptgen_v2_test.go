@@ -14,23 +14,20 @@ const v2TestGrid = `{"mc":5,"pev":"0,0","s184":"1,0","sde":"x","tab":1}`
 const v2OpeningGrid = `{"mc":5,"pev":"0,0","sde":"x","tab":1}`
 
 func TestScriptGenV2OffIsNoop(t *testing.T) {
-	t.Setenv("GOFAST_GEN1205", "off")
-	if got := addScriptGenV2Fields(v2TestGrid); got != v2TestGrid {
-		t.Fatalf("default/off must be a no-op, got %q", got)
+	if got := addScriptGenV2Fields(v2TestGrid, false); got != v2TestGrid {
+		t.Fatalf("non-GEN1205 must be a no-op, got %q", got)
 	}
 }
 
-// the opening post (no s184) is reduced and must not grow, even with the toggle on.
+// the opening post (no s184) is reduced and must not grow, even on a GEN1205 delivery.
 func TestScriptGenV2SkipsOpeningPost(t *testing.T) {
-	t.Setenv("GOFAST_GEN1205", "on")
-	if got := addScriptGenV2Fields(v2OpeningGrid); got != v2OpeningGrid {
+	if got := addScriptGenV2Fields(v2OpeningGrid, true); got != v2OpeningGrid {
 		t.Fatalf("opening post (no s184) must be left reduced, got %q", got)
 	}
 }
 
 func TestScriptGenV2AddsOrderedValidBlock(t *testing.T) {
-	t.Setenv("GOFAST_GEN1205", "on")
-	got := addScriptGenV2Fields(v2TestGrid)
+	got := addScriptGenV2Fields(v2TestGrid, true)
 
 	// still valid JSON
 	var m map[string]json.RawMessage
@@ -77,9 +74,8 @@ func TestScriptGenV2AddsOrderedValidBlock(t *testing.T) {
 
 // idempotent: running twice must not double-insert (insertGridFieldBefore no-ops on present keys).
 func TestScriptGenV2Idempotent(t *testing.T) {
-	t.Setenv("GOFAST_GEN1205", "on")
-	once := addScriptGenV2Fields(v2TestGrid)
-	twice := addScriptGenV2Fields(once)
+	once := addScriptGenV2Fields(v2TestGrid, true)
+	twice := addScriptGenV2Fields(once, true)
 	if strings.Count(twice, `"s219":`) != 1 {
 		t.Fatalf("s219 inserted more than once:\n%s", twice)
 	}

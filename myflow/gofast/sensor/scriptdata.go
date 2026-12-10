@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"gofast/akamai/config"
 )
 
 // scriptdata.go models the PER-DELIVERY constant set that Akamai's script decodes at runtime and
@@ -34,6 +36,29 @@ type ScriptData struct {
 	// Optional for old fixtures. serve resolves it from the current script before
 	// generating a new login session, then carries it in the session context.
 	Ajr *AjrEncoding `json:"ajr,omitempty"`
+	// Gen1205 is TRUE when this delivery emits the GEN1205 field block (perf, s219..s240, sww.ext, and the
+	// doubled sww pairs). It is PER-DELIVERY — Akamai rotates generations and the obfuscated script hides the
+	// field set, so it cannot be read statically; serve detects it by solving the script once in the sandbox
+	// (DetectGen1205FromPayloads) and caches the verdict with the rest of this delivery's ScriptData. The
+	// generator reads it via gen1205For, so no static env flag is needed to track the live generation.
+	Gen1205 bool `json:"gen1205,omitempty"`
+	// Gen1205Known distinguishes "detected, and it is non-GEN1205" (Gen1205=false, Known=true) from "not yet
+	// classified" (both false). It is the per-version memo that lets serve sandbox-classify a delivery ONCE
+	// per rotation (like the ajr format) instead of on every request. Only a sandbox solve sets it.
+	Gen1205Known bool `json:"gen1205Known,omitempty"`
+}
+
+// gen1205For resolves whether to emit the GEN1205 block for a delivery. The per-delivery detected value
+// (sd.Gen1205, from the sandbox probe, cached per version) is the source of truth; GOFAST_GEN1205 is only a
+// manual debug override ("on"/"off"), never set in production — serve adapts per delivery on its own.
+func gen1205For(sd ScriptData) bool {
+	switch config.Get("GOFAST_GEN1205") {
+	case "on":
+		return true
+	case "off":
+		return false
+	}
+	return sd.Gen1205
 }
 
 // dinFieldCount is the number of device fields in the din block.

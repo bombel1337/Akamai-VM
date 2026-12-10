@@ -1,5 +1,24 @@
 # SBSD status — handoff (2026-10-03)
 
+> **12-10: static learning now SELF-HEALS a new VM opcode the reference build lacks.** A rotated-in build
+> (`3ad1f1fa81a2`, accounts.zalando) 422'd every flow: `sbsdtemplate.py ... Gu285: opcode not in the reference
+> table (14), and it reads the browser … so node cannot stand in`. The rotating-test emulator
+> (`jsrun/sbsdrot.py` + `sbsdeval.py`) aligns each build's opcodes to a FIXED reference build; this build's
+> opcode 14 is numeric `+`-and-push, which the reference has no simple form of, so it stayed unmapped and the
+> test `document.location.origin.length + document.location.host.length` couldn't be read. **Fix**
+> (`jsrun/sbsdtemplate.py` `resolve_unmapped`): node's own run of the build is ground truth (`Gu285="48"` =
+> 28+20 for accounts), so for each unmapped opcode we search the reference ops the emulator can execute (binary
+> OPS + `&&`/`||` + unary `!`/`typeof`) for the UNIQUE one that reproduces node's value across every test using
+> it, map it, and compute the test PER HOST by the emulator (48 on accounts, 36 on www) — not a baked constant.
+> Iterative (resolving one opcode can unblock a test that had it plus another); strictly additive (only moves
+> tests OUT of `uncomputable`); SAFE by construction — a wrong arity misaligns the stack and fails to match, and
+> anything not uniquely pinned (several ops fit, device/clock reads node can't match, ≥2 unknowns that never
+> reduce) stays refused, because a wrong checksum is worse than a 422. **Live-validated** 12-10: after serve
+> restart the build serves `sbsd ... 200` on every flow, `flow --flows 5` → lookup200 4/4; `failed.json`
+> self-cleared. Serve already passes `--node` and retries failed builds, so this heals on the next request with
+> no Go change. CEILING: no in-serve SBSD *body* producer exists (wred's `akamai` client solves the sensor
+> only), so a truly novel non-pinnable opcode still refuses. See the `sbsd-opcode-selfheal` memory.
+
 > **Current (10-28): SBSD is fully ours; work follows [PLAN.md](PLAN.md) "Plan v6".** Since the 10-27 note below:
 > static v3 (answer codes of 2–4 characters — d0e6 answers in 4, e.g. `2UIU`), static v4 (each build's own list
 > separators, read right after `"CustomErrorAfterFunctionCall"`: `& ! ^`, `! # @`, `^ $ !` …) and static v5 (the

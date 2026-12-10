@@ -1,5 +1,21 @@
 # Sensor (`_abck`) status: what stands between us and a working API (2026-10-04)
 
+> **12-10: GEN1205 is now AUTO-DETECTED per delivery — no static env, the generator self-heals.** The GEN1205
+> field block (`perf`, top-level `s219..s240`, `sww.ext`, and the DOUBLED sww — every even member `s026..s074`
+> repeats its odd twin) is PER-DELIVERY: Akamai serves mixed/rotating generations, and emitting it on a
+> non-GEN1205 delivery (or omitting it on a GEN1205 one) clears `_abck` but FAILS username-lookup. It cannot be
+> read statically (the obfuscated script hides the field set). Serve now classifies each login delivery ONCE
+> from a wred-sandbox sensor and caches the verdict (`ScriptData.Gen1205Known` → `scriptdata_cache.json`), so
+> every later request on that version adapts with no sandbox call and no static flag. The generator reads it via
+> `sensor.gen1205For(sd)` (`GOFAST_GEN1205=on|off` is a debug override only). Wiring: `sensor/gen1205detect.go`
+> (`DetectGen1205FromPayloads` + `gridIsGen1205` — needs BOTH the top-level `s219` block AND the doubled sww),
+> `deliveryFromSandboxPayloads` sets it on every sandbox solve, and `serve.go` classifies once per version
+> (gated by `GOFAST_SENSOR_AUTOSANDBOX=1` + a wred binary; without the sandbox the verdict stays false = the
+> current non-GEN1205 generation). **Live-validated** (`--addr :18080`, `AUTOSANDBOX=1`, `GOFAST_GEN1205` unset):
+> `flow --flows 5 --otp --emails` → 4/4 valid flows cleared `_abck ~0~` by p3, lookup200 4/4, OTP 4/4 across two
+> deliveries, the generator adapting on its own. See the `gen1205-per-delivery` memory. Companion SBSD self-heal
+> (a new VM opcode): `SBSD_STATUS.md` 12-10 note.
+
 > **11-16: four shape fixes in `sensor/gridclone.go`, not yet measured live (no A/B).** Build and targeted tests pass.
 > (1) Opening-post `f3` flag 0 → **2048** (Chrome's value, confirmed by 3 sources). (2) `sww` 54 → **28 keys**: the 25
 > legacy even keys are stripped; `clone_sww_odd` is now the default, `GOFAST_SWW=legacy` restores the old set for A/B.

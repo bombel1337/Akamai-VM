@@ -971,6 +971,12 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 				return
 			}
 			encoding, source = solved.Data.Ajr, "sandbox"
+			// The same solve reveals the delivery's GEN1205 generation (a per-delivery shape only a real
+			// browser's sensor shows). Carry it through so the block below finds it already classified and
+			// does not launch a second sandbox.
+			if solved.Data.Gen1205Known {
+				in.ScriptData.Gen1205, in.ScriptData.Gen1205Known = solved.Data.Gen1205, true
+			}
 		}
 		if encoding == nil {
 			// KEEP THE SCRIPT, for the same reason the constants path does: a version whose ajr format the
@@ -1002,6 +1008,30 @@ func serveSensor(w http.ResponseWriter, r *http.Request, mode serveMode) {
 			}
 		}
 		fmt.Fprintf(os.Stderr, "gofast serve: ajr encoding via %s: %s\n", source, encoding.Describe())
+	}
+
+	// GEN1205 generation (the perf + s219..s240 + doubled-sww field block) is PER-DELIVERY and cannot be read
+	// statically — only a sensor the delivery's own code built reveals it. Classify each login-flow version
+	// ONCE via the sandbox (reusing the ajr solve when it already ran — cached per section0 — so this launches
+	// no second browser), memoise it on ScriptData.Gen1205Known, and persist it so every later request on this
+	// version adapts with no sandbox and no static env flag. When the sandbox is not allowed/available the
+	// verdict stays at its false zero value (the current, non-GEN1205 generation), exactly as before.
+	if req.Context == "" && wredSource == nil && sensor.IsLoginFlow(req.PageUrl, req.ScriptUrl) && !in.ScriptData.Gen1205Known {
+		if got, ok := sensor.ScriptDataForSection0(in.ScriptData.Ver); ok && got.Gen1205Known {
+			in.ScriptData.Gen1205, in.ScriptData.Gen1205Known = got.Gen1205, true
+		} else if sandboxAllowed(mode) {
+			if solved, serr := sandboxDelivery(req.PageUrl, ua, req.ScriptUrl, req.Script, in.ScriptData.Ver); serr != nil {
+				fmt.Fprintf(os.Stderr, "gofast serve: gen1205: could not classify the delivery via the sandbox: %v (serving the current, non-GEN1205 shape)\n", serr)
+			} else if solved.Data.Gen1205Known {
+				in.ScriptData.Gen1205, in.ScriptData.Gen1205Known = solved.Data.Gen1205, true
+				fmt.Fprintf(os.Stderr, "gofast serve: gen1205: section0=%s classified GEN1205=%v via the sandbox (cached per version)\n", in.ScriptData.Ver, in.ScriptData.Gen1205)
+				if req.Script != "" {
+					if err := sensor.ImportScriptData(req.Script, in.ScriptData); err != nil {
+						fmt.Fprintf(os.Stderr, "gofast serve: warning: could not cache the gen1205 verdict: %v\n", err)
+					}
+				}
+			}
+		}
 	}
 
 	// PACING, now OFF by default (2026-09-18). It was added on the reasoning that firing three posts

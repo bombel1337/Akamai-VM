@@ -128,6 +128,13 @@ GOFAST_ADDR=127.0.0.1:8190
 # production calls no external API: no BYPASS_API_KEY, GOFAST_SBSD_AUTOLEARN or GOFAST_DEBUG_EXTERNAL here
 # GOFAST_NODE_WORKER is ON by default (warm node host for the SBSD oracle; ~1.5-2 s/body -> fast). Set to 0 to opt out.
 # GOFAST_PYTHON=C:\Python312\python.exe
+# GEN1205 (the perf/s219..s240/sww.ext block + doubled sww) is PER-DELIVERY and now AUTO-DETECTED per script
+#   version: serve classifies each login delivery once from a wred-sandbox sensor and caches the verdict
+#   (ScriptData.gen1205Known), so no static value is set here — it adapts as Akamai rotates generations.
+#   Requires the sandbox: GOFAST_SENSOR_AUTOSANDBOX=1 (below) AND the wred binary present (not GOFAST_NO_WRED).
+#   Without the sandbox the verdict stays false (the current non-GEN1205 generation). GOFAST_GEN1205=on|off is a
+#   manual override for debugging only; leave it unset in production.
+GOFAST_SENSOR_AUTOSANDBOX=1
 '@ | Set-Content -Encoding ascii (Join-Path $stage '.env.example')
 
 $zip = Join-Path $out "akm-$commit$dirty.zip"

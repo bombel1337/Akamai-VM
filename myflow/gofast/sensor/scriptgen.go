@@ -121,7 +121,7 @@ func adaptToCurrentScriptGen(canon string) string {
 //
 // Ours had none of the three (129 fields against 131 on a full post). Fields already present are left
 // alone. GOFAST_GEN1030=off leaves the grid as it was.
-func addCurrentGenFields(g string) string {
+func addCurrentGenFields(g string, gen1205 bool) string {
 	if config.Get("GOFAST_GEN1030") == "off" {
 		return g
 	}
@@ -132,7 +132,7 @@ func addCurrentGenFields(g string) string {
 	// sww.ext is NOT part of GEN1030 proper: the 2026-12-07/08 real deliveries (realbrows.har, CE8 sandbox)
 	// emit oed+rext but NO sww.ext — only the 2026-12-05/06 GEN1205 deliveries did. So add it only when the
 	// caller knows the delivery is GEN1205; otherwise stripScriptGenV2Fields removes any the donor carried.
-	if config.Get("GOFAST_GEN1205") == "on" {
+	if gen1205 {
 		if sww, ok := GetGridField(g, "sww"); ok && strings.Contains(sww, `"swrt":`) {
 			if nw := insertGridFieldBefore(sww, "swrt", "ext", `"1|0,0,0"`); nw != sww {
 				g = SetGridField(g, "sww", nw)
@@ -190,7 +190,7 @@ var perfSteps = []string{"0.00", "0.10", "0.20", "0.30", "0.40"}
 // the fresh generator need it. DEFAULT ON since the 2026-12-05 live ours-vs-Hyper A/B (ours 10/10 with the
 // block vs 7/10 without); GOFAST_GEN1205=off reverts. `insertGridFieldBefore` no-ops on any field already
 // present or any anchor missing/ambiguous, so it can never corrupt a grid.
-func addScriptGenV2Fields(g string) string {
+func addScriptGenV2Fields(g string, gen1205 bool) string {
 	// PER-DELIVERY, default OFF. akamai serves MIXED script generations concurrently: the 2026-12-05/06
 	// deliveries (Y9GcWPs4; runs/abdiff + runs/confirm hyper) DID emit this block and GEN1205-on cleared the
 	// app 10/10 then — but the 2026-12-07 (CE8… sandbox) and 2026-12-08 (realbrows.har, Chrome 158) deliveries
@@ -199,7 +199,7 @@ func addScriptGenV2Fields(g string) string {
 	// request-based bypass passed on the same delivery. So add this block only when the caller KNOWS the live
 	// delivery is a GEN1205 one (GOFAST_GEN1205=on); otherwise ours tracks the current script, which omits it.
 	// stripScriptGenV2Fields drops any copy a grid_clone donor carried from its own (GEN1205) capture.
-	if config.Get("GOFAST_GEN1205") != "on" {
+	if !gen1205 {
 		return g
 	}
 	// Full posts only. The opening post is REDUCED — the device/perf sweep has not run, so the live

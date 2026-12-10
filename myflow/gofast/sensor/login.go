@@ -884,11 +884,12 @@ func GenerateLoginSensor(cipherSeed, transposeSeed int, sd ScriptData, section0,
 		g = SetGridField(g, "fmz", loginFullPostFmz)
 	}
 
-	g = addCurrentGenFields(g)
+	gen1205 := gen1205For(sd) // PER-DELIVERY, detected in the sandbox and cached on ScriptData; env is debug-only
+	g = addCurrentGenFields(g, gen1205)
 	// GEN1205 (perf + s219..s240 + sww.ext) is PER-DELIVERY: on only for the 2026-12-05/06 deliveries, off for
 	// the current (2026-12-07/08) ones. Add when the caller knows it is a GEN1205 delivery, else strip.
-	if config.Get("GOFAST_GEN1205") == "on" {
-		g = addScriptGenV2Fields(g)
+	if gen1205 {
+		g = addScriptGenV2Fields(g, gen1205)
 	} else {
 		g = stripScriptGenV2Fields(g)
 	}

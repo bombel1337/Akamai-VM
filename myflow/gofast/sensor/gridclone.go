@@ -328,7 +328,14 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 	// (s024 swrt wrt + the odd s025..s073), the recordings carry 53-54. clone_sww_odd is kept as a name so old
 	// arms still parse. GOFAST_SWW=legacy replays the recording's sww as it was (the pre-11-16 default), for A/B.
 	swwAsChrome := config.Get("GOFAST_SWW") != "legacy"
-	if (swwAsChrome || expOn(activity, "clone_sww_odd")) && postIdx > 0 {
+	gen1205 := gen1205For(sd) // PER-DELIVERY, detected in the sandbox and cached on ScriptData; env is debug-only
+	// A GEN1205 delivery sends the FULL doubled sww (every even member s026..s074 repeats its odd twin), NOT
+	// the reduced odd-only shape the non-GEN1205 deliveries use. So strip to odds only when the delivery is
+	// NOT GEN1205; for a GEN1205 one keep the donor's pairs (expandSwwPairs below mirrors each patched odd
+	// value into its even twin after identity patching). Confirmed 2026-12-09 on delivery 9nf: Hyper passed
+	// username-lookup 8/8 with the doubled sww + GEN1205 block; ours, which stripped BOTH, cleared _abck but
+	// failed lookup 2/9 — the same "clears abck, fails lookup" signature a shape mismatch always leaves.
+	if !gen1205 && (swwAsChrome || expOn(activity, "clone_sww_odd")) && postIdx > 0 {
 		g = adaptSwwOnly(g)
 	}
 	// fwd.fmz: the pool recordings (and our canonical) carry a STALE "1" on full posts, but real Chrome 158 —
@@ -378,14 +385,17 @@ func genGridClone(cipherSeed, transposeSeed int, sd ScriptData, section0, pageUR
 		}
 	}
 
-	g = addCurrentGenFields(g) // oed, rext always (the current script emits them); sww.ext only when GEN1205=on
+	if gen1205 && postIdx > 0 {
+		g = expandSwwPairs(g) // even sww members (s026..s074) := their odd twins, after all identity patching
+	}
+	g = addCurrentGenFields(g, gen1205) // oed, rext always (the current script emits them); sww.ext only when GEN1205
 	// GEN1205 (perf + s219..s240 + sww.ext) is PER-DELIVERY. The 2026-12-05/06 deliveries emitted it (and
 	// GEN1205-on cleared the app 10/10 then); the 2026-12-07/08 deliveries (CE8 sandbox, realbrows.har Chrome
 	// 158) do NOT. So add it only when the caller knows the live delivery is GEN1205; otherwise STRIP it, which
 	// also removes any copy this grid_clone donor brought from its own (GEN1205) capture — a non-GEN1205
 	// delivery must ship none of it or the body is structurally wrong (clears _abck but fails username-lookup).
-	if config.Get("GOFAST_GEN1205") == "on" {
-		g = addScriptGenV2Fields(g)
+	if gen1205 {
+		g = addScriptGenV2Fields(g, gen1205)
 	} else {
 		g = stripScriptGenV2Fields(g)
 	}
@@ -634,6 +644,37 @@ func cloneShiftMouse(g string, anchorMs int64, preserveTime bool) string {
 	g = SetGridField(g, "mevl", strconv.Itoa(newMevl))
 	g = SetGridField(g, "tovl", strconv.Itoa(tovl))
 	g = SetGridField(g, "tst", strconv.Itoa(tst))
+	return g
+}
+
+// expandSwwPairs is the inverse of adaptSwwOnly for a GEN1205 delivery: it keeps every even sww member
+// (s026..s074) and sets it to the SAME value as its odd twin (s025..s073). That is exactly the shape the
+// live GEN1205 delivery and Hyper send — the pairs are byte-identical (verified 2026-12-09 on delivery 9nf:
+// Hyper's sww carried s025==s026, s069==s070, ... s073==s074). The donor already holds the even keys in the
+// right order, but identity patching only touches the odd members, so mirroring the odd value into the even
+// twin here keeps the device identity internally consistent (e.g. s069 and s070 the same rotated GPU). It
+// runs after all patching, so it is a value overwrite, not an insert; a key the donor lacks is left absent.
+func expandSwwPairs(g string) string {
+	sww, ok := GetGridField(g, "sww")
+	if !ok {
+		return g
+	}
+	orig := sww
+	for _, even := range legacySwwKeys { // s026, s028, ... s074
+		n, err := strconv.Atoi(strings.TrimPrefix(even, "s"))
+		if err != nil {
+			continue
+		}
+		odd := "s0" + strconv.Itoa(n-1) // n-1 is 25..73 (two digits): s026 -> s025, s074 -> s073
+		if v, ok := GetGridField(sww, odd); ok {
+			if _, has := GetGridField(sww, even); has {
+				sww = SetGridField(sww, even, v)
+			}
+		}
+	}
+	if sww != orig {
+		g = SetGridField(g, "sww", sww)
+	}
 	return g
 }
 

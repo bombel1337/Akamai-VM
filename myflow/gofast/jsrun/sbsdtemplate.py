@@ -79,6 +79,113 @@ def node_values(B, rot, uncomputable, node):
     return out
 
 
+# The reference operations the emulator can execute and whose result resolve_unmapped can match against node's
+# value: the binary OPS table (+, -, *, %, ===, <, …), the two short-circuit ops (62 &&, 215 ||), and the two
+# unary value producers (211 !, 76 typeof). A new opcode the reference build lacks is pinned only if it is one
+# of these AND uniquely reproduces node's observed value — an arity mismatch (e.g. a unary candidate for a
+# binary op) misaligns the stack and fails to match, so a wrong arity can never be chosen.
+RESOLVABLE_OPS = sorted(set(sbsdeval.OPS) | {62, 215, 211, 76})
+
+
+def node_host_profile(node):
+    """A browser+page profile for the host node ran the real script on, so a resolved opcode is checked against
+    node's value on the SAME page node measured it on. node emits the page URL verbatim (unshifted), so the
+    first https value in its run names the host; default accounts.zalando.com when none is found."""
+    import urllib.parse
+    host = None
+    for v in (node or {}).values():
+        if isinstance(v, str) and v.startswith('https://'):
+            h = urllib.parse.urlparse(v).netloc
+            if h:
+                host = h
+                break
+    p = dict(sbsdeval.CHROME)
+    p.update(sbsdeval.page('https://' + (host or 'accounts.zalando.com') + '/'))
+    return sbsdeval.profile_globals(p), (host or 'accounts.zalando.com')
+
+
+def resolve_unmapped(B, R, rot, uncomputable, node):
+    """Rescue rotating tests left uncomputable because they use an opcode the REFERENCE build lacks — a new VM
+    operation akamai rotated in (build 3ad1f1fa81a2, 2026-12-10: opcode 14 = `+`, which the reference has no
+    simple push-form of, so alignment left it unmapped and the test `document.location.origin.length +
+    document.location.host.length` could not be read).
+
+    node ran THIS build's real script, so node[sig] is the test's TRUE value on node's page. The reference
+    operation that reproduces it under that page IS the opcode's operation. We pin opcodes ITERATIVELY: in each
+    pass, an opcode is mapped when a SINGLE candidate op (RESOLVABLE_OPS — binary, short-circuit or unary)
+    reproduces node's value for EVERY rotating test whose only remaining unknown is that opcode (cross-test
+    consistency); resolving one opcode can drop another test to a single unknown, so the next pass may pin more.
+    A pinned test then computes in reference numbering, per host, by the emulator — like any aligned rotating
+    test (so Gu285 is 48 on accounts, 36 on www, not a baked constant). Anything not uniquely pinned — several
+    operators fit, the operands are device/clock data node's mock cannot match, or a test keeps two-plus
+    unknowns that never reduce to one — stays uncomputable and is refused as before. Never guessed: a wrong
+    checksum is worse than a refused build.
+
+    Returns {opB: opR} resolved, and moves every now-computable test from `uncomputable` into `rot`."""
+    if not node:
+        return {}
+    pi, _, _ = sbsdrot.perm(B, R)
+    G, _host = node_host_profile(node)
+    rotfn = dict(B.rot)
+
+    def body_of(sig):
+        f = B.funcs.get(rotfn.get(sig)) or []
+        return f[0] if len(f) == 1 else None
+
+    resolved = {}
+    pending = [sig for sig, reason in uncomputable.items()
+               if reason.startswith('opcode not in the reference table') and sig in node]
+
+    def missing_for(sig):
+        """Opcodes `sig`'s test still can't name GIVEN what is resolved so far (and the test body), or None."""
+        fb = body_of(sig)
+        if not fb:
+            return None, None
+        _, start, _, body = fb
+        c = sbsdrot.canon(B, {**pi, **resolved}, body, start)
+        return sorted({int(x.split(' ', 1)[0][1:]) for x in c if x.startswith('?')}), fb
+
+    def reproduces(sig, op, cand):
+        _, start, _, body = body_of(sig)
+        v = sbsdeval.js_str(sbsdeval.run(sbsdrot.canon(B, {**pi, **resolved, op: cand}, body, start),
+                                         sbsdrot.pcs(body, start), G))
+        return str(v) == str(sbsdeval.js_str(node[sig]))
+
+    # Iterate: each pass pins any opcode for which a SINGLE candidate op reproduces node's value for EVERY
+    # test whose only remaining unknown is that opcode (cross-test consistency). Resolving one opcode can drop
+    # another test to a single unknown, so loop until a pass pins nothing new. A test with two or more unknowns
+    # that never reduce to one stays unresolved (refused) — never a joint guess.
+    changed = True
+    while changed:
+        changed = False
+        constraints = {}  # op -> [sigs whose ONLY remaining unknown is this op]
+        for sig in pending:
+            miss, fb = missing_for(sig)
+            if fb is not None and len(miss) == 1 and miss[0] not in resolved:
+                constraints.setdefault(miss[0], []).append(sig)
+        for op, sigs in constraints.items():
+            good = []
+            for cand in RESOLVABLE_OPS:
+                try:
+                    if all(reproduces(sig, op, cand) for sig in sigs):
+                        good.append(cand)
+                except Exception:
+                    pass
+            if len(good) == 1:
+                resolved[op] = good[0]
+                changed = True
+
+    # Move every test that now canons clean (no unmapped opcode left) into rot.
+    for sig in list(pending):
+        _, start, _, body = body_of(sig)
+        c = sbsdrot.canon(B, {**pi, **resolved}, body, start)
+        if any(x.startswith('?') for x in c):
+            continue
+        rot[sig] = (c, sbsdrot.pcs(body, start))
+        del uncomputable[sig]
+    return resolved
+
+
 def build_template(new_static, new_vm, ver, hosts, donor_id, donor_static, store, ref, node=None):
     new = xv.load(new_static)
     don = xv.load(donor_static)
@@ -92,6 +199,10 @@ def build_template(new_static, new_vm, ver, hosts, donor_id, donor_static, store
     for n in [n for n, (code, _) in rot.items() if sbsdeval.uses_params(code)]:
         uncomputable[n] = 'reads the arguments the script passes it'
         del rot[n]
+    # Self-heal a new VM opcode the reference build lacks: pin it from node's observed value and compute the
+    # test per host, instead of refusing the whole build. Strictly additive — only moves tests OUT of
+    # uncomputable, never changes an already-computable one (resolve_unmapped docstring).
+    resolvedOps = resolve_unmapped(B, ref, rot, uncomputable, node)
     fixed = node_values(B, rot, uncomputable, node)
     # a signal whose value is an object of other signals (f2b6: EU583 = {EU227, EU474, EU655}, three tests every
     # older build sends at the top level): it is made of its parts, which are not sent on their own
@@ -119,7 +230,8 @@ def build_template(new_static, new_vm, ver, hosts, donor_id, donor_static, store
     if enc.partial():
         raise ValueError('this build encodes its device values, but the static read found %s' % enc.partial())
     out = {'donor': donor_id, 'bases': {}, 'rotating': {}, 'fromNode': sorted(fixed), 'nodeTests': sorted(same),
-           'newTests': sorted(newtests), 'overruled': [], 'mapped': len(m), 'warnings': warnings}
+           'newTests': sorted(newtests), 'overruled': [], 'mapped': len(m), 'warnings': warnings,
+           'resolvedOps': {str(k): v for k, v in resolvedOps.items()}}
     for host in hosts:
         dbase = donor_base(store[donor_id], host)
         if dbase is None:
