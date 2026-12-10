@@ -16,8 +16,14 @@
 > reduce) stays refused, because a wrong checksum is worse than a 422. **Live-validated** 12-10: after serve
 > restart the build serves `sbsd ... 200` on every flow, `flow --flows 5` → lookup200 4/4; `failed.json`
 > self-cleared. Serve already passes `--node` and retries failed builds, so this heals on the next request with
-> no Go change. CEILING: no in-serve SBSD *body* producer exists (wred's `akamai` client solves the sensor
-> only), so a truly novel non-pinnable opcode still refuses. See the `sbsd-opcode-selfheal` memory.
+> no Go change. **Widened (2266e90):** the resolver could only pin to an operator the reference build itself
+> uses; added synthetic candidate opcodes for the six binary operators the emulator's `BIN` implements but the
+> reference lacks (`/`, `==`, `!=`, `|`, `^`, `&`, plus reversed-order division), so a build rotating in one of
+> those is now pinnable too — strictly conservative (an extra candidate can only make a pin ambiguous→refused,
+> never wrong). Offline-validated only; no build has rotated one in yet. CEILING: no in-serve SBSD *body*
+> producer exists (wred's `akamai` client solves the sensor only), so an opcode that is a novel unary/ternary
+> op, two new opcodes in one test, or reads device/clock data node can't match still refuses. See the
+> `sbsd-opcode-selfheal` memory.
 
 > **Current (10-28): SBSD is fully ours; work follows [PLAN.md](PLAN.md) "Plan v6".** Since the 10-27 note below:
 > static v3 (answer codes of 2–4 characters — d0e6 answers in 4, e.g. `2UIU`), static v4 (each build's own list
