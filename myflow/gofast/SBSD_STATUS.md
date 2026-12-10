@@ -25,6 +25,15 @@
 > op, two new opcodes in one test, or reads device/clock data node can't match still refuses. See the
 > `sbsd-opcode-selfheal` memory.
 
+> **12-10: static learn is now sub-second (warm python worker).** Learning an unknown build on its first request
+> reconstructs its template from the pool of *previously-learned* bodies (`donor_statics` globs real-body donors
+> AND statically-learned builds) and caches it — the learn-on-run + learn-from-previous-bodies loop was already
+> there; the only gap was speed. Shelling `python sbsdtemplate.py` per learn paid the numpy/scipy import (~1.2s
+> cold) every time (~1.5–2.5s template step). New `pythonWorker` (sbsd_pyworker.go) + `jsrun/sbsdtemplateworker.py`
+> keep one python process warm (mirrors the node oracle worker), paying that import once; `GOFAST_PYTHON_WORKER`
+> default on, falls back to the per-request spawn on any failure (byte-identical, graceful). Offline-validated:
+> three different builds back-to-back through one worker == their spawns, warm calls 0.8–0.9s vs spawn 1.5–2.5s.
+
 > **Current (10-28): SBSD is fully ours; work follows [PLAN.md](PLAN.md) "Plan v6".** Since the 10-27 note below:
 > static v3 (answer codes of 2–4 characters — d0e6 answers in 4, e.g. `2UIU`), static v4 (each build's own list
 > separators, read right after `"CustomErrorAfterFunctionCall"`: `& ! ^`, `! # @`, `^ $ !` …) and static v5 (the
