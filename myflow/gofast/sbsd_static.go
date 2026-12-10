@@ -229,7 +229,7 @@ func sbsdStaticTemplates(ctx context.Context, readDir, ver, host string, allHost
 		return nil, "", err
 	}
 	out := filepath.Join(readDir, "template.json")
-	args := []string{tool, "build", "--static", filepath.Join(readDir, "static.json"), "--vm", filepath.Join(readDir, "vm.json"),
+	args := []string{"build", "--static", filepath.Join(readDir, "static.json"), "--vm", filepath.Join(readDir, "vm.json"),
 		"--ver", ver, "--host", host, "--donors", sd, "--refvm", filepath.Join(sd, "vm", sbsdStaticRef+".json"),
 		"--store", store, "--out", out}
 	if allHosts {
@@ -246,11 +246,9 @@ func sbsdStaticTemplates(ctx context.Context, readDir, ver, host string, allHost
 			args = append(args, "--exclude", e)
 		}
 	}
-	cmd := proc.Hidden(exec.CommandContext(ctx, sbsdPython(), args...)) // every path is absolute: cwd does not matter
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, "", fmt.Errorf("sbsdtemplate.py: %w: %s", err, stderrTail(stderr.String()))
+	// every path is absolute: cwd does not matter. Warm python worker if enabled, else a per-request spawn.
+	if err := runSbsdTemplate(ctx, tool, args); err != nil {
+		return nil, "", err
 	}
 	raw, err := os.ReadFile(out)
 	if err != nil {

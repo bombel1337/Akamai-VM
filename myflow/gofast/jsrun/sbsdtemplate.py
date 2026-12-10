@@ -728,7 +728,11 @@ def cmd_check(a):
         print(k, c, ex[c])
 
 
-def main():
+def main(argv=None):
+    """Run one sbsdtemplate command. argv defaults to sys.argv[1:]; the warm worker (sbsdtemplateworker.py) passes
+    an explicit list so one long-lived process serves many builds without paying python + numpy/scipy startup each
+    time. Every path dispatched here takes its inputs from explicit file arguments and mutates no module state, so a
+    worker call is identical to a fresh `python sbsdtemplate.py` spawn."""
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest='cmd', required=True)
     b = sp.add_parser('build')
@@ -740,7 +744,7 @@ def main():
     b.add_argument('--node', help="node's own signal values for this build (node.json), for rotating tests the emulator cannot run")
     c = sp.add_parser('check')
     c.add_argument('--donors', required=True); c.add_argument('--vms', required=True); c.add_argument('--refvm', required=True)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     {'build': cmd_build, 'check': cmd_check}[a.cmd](a)
 
 

@@ -104,6 +104,7 @@ func init() {
 	def("sbsd", "GOFAST_SBSD_CFI", "on", `"0" sends the template's checksum pair uncorrected (A/B control only)`)
 	def("sbsd", "GOFAST_SBSD_FAIL_DUMP", "on", `"0" stops dumping a CFI-422 failing body/plain/script to debug/sbsd_fail (sbsd_cfi.go)`)
 	def("sbsd", "GOFAST_NODE_WORKER", "on", `DEFAULT ON: runs the SBSD oracle (jsrun/sbsdrun.js) in one warm, persistent node worker instead of spawning node per request (~1.5-2 s/body -> ~fast); "0" opts out; falls back to a per-request spawn if the worker fails`)
+	def("sbsd", "GOFAST_PYTHON_WORKER", "on", `DEFAULT ON: runs the SBSD static-learn template builder (jsrun/sbsdtemplate.py) in one warm, persistent python worker instead of spawning python per learn, paying the numpy/scipy import once (~1.5-2.5 s cold -> ~0.8 s warm); "0" opts out; falls back to a per-request spawn if the worker fails`)
 	def("sbsd", "GOFAST_SBSD_CFI_CHECK", "off", `"1" checks every request's checksums against a provider body (one provider call each)`)
 	def("sbsd", "GOFAST_SBSD_DELAY_MS", "500-900", `response pacing "min-max" in ms; "0" turns it off`)
 	def("sbsd", "GOFAST_SBSD_ROTATE", "off", `"1" gives every level-1 body a donor device + drawn Chrome patch + rtt fix (research; off by default, see serve_sbsd.go)`)
